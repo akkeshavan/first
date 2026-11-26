@@ -1,0 +1,24 @@
+import * "HashMap"
+import * "Prelude"
+
+interaction main() -> Unit {
+  // String-keyed map (explicit annotation)
+  let ms: HashMap<String, Int> = newMap();
+  mapInsert(ms, "hello", 1);
+  let got: Int = mapGet(ms, "hello");
+  println(intToString(got));
+
+  // Int-keyed map
+  let mi: HashMap<Int, Int> = newMap();
+  mapInsert(mi, 42, 100);
+  let found: Bool = mapContains(mi, 42);
+  if (found) {
+    println("found")
+  } else {
+    println("not found")
+  };
+  let v: Int = mapGet(mi, 42);
+  println(intToString(v));
+  let sz: Int = mapSize(mi);
+  println(intToString(sz));
+}

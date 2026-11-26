@@ -22,15 +22,39 @@ include_directories(${CMAKE_SOURCE_DIR}/include)
 include_directories(${CMAKE_BINARY_DIR}/generated)
 
 # Find required packages
-# Hint for LLVM when not set (e.g. Homebrew on macOS)
+# Hint for LLVM when not set (e.g. manual builds on macOS).
+# When installed via the Homebrew formula, LLVM_DIR is passed explicitly via -DLLVM_DIR.
+# Probe unversioned first, then versioned (newest to oldest).
 if(NOT LLVM_DIR)
-  if(EXISTS "/opt/homebrew/opt/llvm/lib/cmake/llvm/LLVMConfig.cmake")
-    set(LLVM_DIR "/opt/homebrew/opt/llvm/lib/cmake/llvm")
-  elseif(EXISTS "/usr/local/opt/llvm/lib/cmake/llvm/LLVMConfig.cmake")
-    set(LLVM_DIR "/usr/local/opt/llvm/lib/cmake/llvm")
-  endif()
+  foreach(_llvm_candidate
+      "/opt/homebrew/opt/llvm/lib/cmake/llvm"
+      "/opt/homebrew/opt/llvm@22/lib/cmake/llvm"
+      "/opt/homebrew/opt/llvm@21/lib/cmake/llvm"
+      "/opt/homebrew/opt/llvm@20/lib/cmake/llvm"
+      "/opt/homebrew/opt/llvm@19/lib/cmake/llvm"
+      "/opt/homebrew/opt/llvm@18/lib/cmake/llvm"
+      "/opt/homebrew/opt/llvm@17/lib/cmake/llvm"
+      "/usr/local/opt/llvm/lib/cmake/llvm"
+      "/usr/local/opt/llvm@22/lib/cmake/llvm"
+      "/usr/local/opt/llvm@17/lib/cmake/llvm"
+  )
+    if(EXISTS "${_llvm_candidate}/LLVMConfig.cmake")
+      set(LLVM_DIR "${_llvm_candidate}")
+      break()
+    endif()
+  endforeach()
 endif()
 find_package(LLVM REQUIRED CONFIG)
+
+# Z3 SMT solver (optional) — used for static refinement predicate discharge.
+find_path(Z3_INCLUDE_DIR
+    NAMES z3.h
+    PATHS /opt/homebrew/include /usr/local/include /usr/include
+)
+find_library(Z3_LIBRARY
+    NAMES z3
+    PATHS /opt/homebrew/lib /usr/local/lib /usr/lib
+)
 
 # ANTLR4 runtime: use manual find_path/find_library (Ubuntu libantlr4-runtime-dev
 # does not provide a CMake config; Homebrew and pkg-config paths work below)
@@ -172,10 +196,22 @@ target_compile_definitions(firstc PRIVATE
 if(FIRST_USE_GC)
     target_compile_definitions(firstc PRIVATE FIRST_RUNTIME_USES_GC)
 endif()
+# Z3 optional integration
+if(Z3_INCLUDE_DIR AND Z3_LIBRARY)
+    message(STATUS "Found Z3 include: ${Z3_INCLUDE_DIR}")
+    message(STATUS "Found Z3 library: ${Z3_LIBRARY}")
+    target_include_directories(firstc PRIVATE ${Z3_INCLUDE_DIR})
+    target_compile_definitions(firstc PRIVATE FIRST_HAS_Z3)
+    set(Z3_LINK_FLAG ${Z3_LIBRARY})
+else()
+    message(STATUS "Z3 not found — refinement static discharge disabled (runtime checks still active)")
+    set(Z3_LINK_FLAG "")
+endif()
 target_link_libraries(firstc
     first_parser
     ${ANTLR4_LIBRARY}
     ${llvm_libs}
+    ${Z3_LINK_FLAG}
 )
 # Ensure first_runtime is built when building firstc (needed for fir build / linking user programs)
 add_dependencies(firstc first_runtime)

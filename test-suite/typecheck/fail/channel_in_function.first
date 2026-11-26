@@ -1,0 +1,3 @@
+function bad() -> Unit {
+  let ch: Channel<Int> = channel();
+}

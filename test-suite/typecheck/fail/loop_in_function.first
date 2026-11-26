@@ -1,0 +1,6 @@
+function bad() -> Int {
+  loop {
+    return 1;
+  };
+  return 0;
+}

@@ -1,0 +1,7 @@
+import * "Vec"
+
+function f() -> Unit {
+  let a: Vec<Int, 3> = [1, 2, 3];
+  let b: Vec<Int, 3> = [4, 5, 6];
+  let zipped = vzip(a, b);
+}

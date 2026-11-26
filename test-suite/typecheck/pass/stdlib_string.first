@@ -1,0 +1,15 @@
+import * "Prelude"
+import * "Strings"
+
+function f() -> Int {
+  let s = "Hello, World!";
+  let n = length(s);
+  let lo = toLower(s);
+  let up = toUpper(s);
+  let tr = trim("  hi  ");
+  let parts = split(s, ", ");
+  let joined = joinWith(parts, " | ");
+  let replaced = replace(s, "World", "First");
+  let ls = lines("a\nb\nc");
+  return n;
+}

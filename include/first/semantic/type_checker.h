@@ -138,6 +138,23 @@ private:
     // Resolve a declared type (possibly a GenericType alias) to a RefinementType, or null.
     ast::RefinementType* resolveToRefinementType(ast::Type* type);
 
+    // Termination checking for 'total function' declarations (structural decreasing)
+    void checkTermination(ast::FunctionDecl* func);
+
+    // Nat helpers for Vec<T, n> dependent types
+    std::string getNatArg(ast::Type* t);
+    int64_t evalNat(const std::string& natStr, const std::map<std::string, int64_t>& subst);
+    void buildNatSubst(ast::Type* paramType, ast::Type* actualType,
+                       std::map<std::string, int64_t>& subst);
+    std::unique_ptr<ast::Type> applyNatSubst(ast::Type* type,
+                                              const std::map<std::string, int64_t>& subst);
+    // Symbolic nat subst: bind $nat_var:n -> $nat_ref:k (variable reference)
+    std::unique_ptr<ast::Type> applySymbolicNatSubst(
+        ast::Type* type, const std::map<std::string, std::string>& symSubst);
+    // Termination helpers
+    ast::DecreasingStmt* findDecreasingInBody(
+        const std::vector<std::unique_ptr<ast::Stmt>>& body);
+
     // Higher-kinded types: get type constructor name (for ParameterizedType or GenericType)
     static std::string getTypeConstructorName(ast::Type* type);
     ast::InterfaceDecl* findInterface(const std::string& name);

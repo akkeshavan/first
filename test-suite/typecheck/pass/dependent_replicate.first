@@ -1,0 +1,6 @@
+import * "Vec"
+
+function f() -> Unit {
+  let v: Vec<Int, 5> = replicate(5, 0);
+  let w = vecConcat(v, v);
+}

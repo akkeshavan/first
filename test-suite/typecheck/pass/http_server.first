@@ -1,0 +1,9 @@
+import * "HttpServer"
+import * "Prelude"
+
+interaction main() -> Unit {
+  let srv: ServerHandle = create("localhost", 8080);
+  let path: String = reqPath(0);
+  let body: String = reqBody(0);
+  println(path);
+}

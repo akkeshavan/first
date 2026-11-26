@@ -2,6 +2,7 @@
  #include "first/error_reporter.h"
  #include "FirstLexer.h"
  #include <antlr4-runtime.h>
+ #include <cctype>
 
  using namespace antlr4;
 
@@ -514,6 +515,15 @@
                 }
             }
         }
+        // total function name(...) — pure function with totality checking
+        if (current().kind == TokenKind::Identifier && current().lexeme == "total") {
+            const Token& nxt = tokens_.lookahead(1);
+            if (nxt.kind == TokenKind::KwFunction) {
+                advance(); // consume "total"
+                parseFunctionDecl(program, false, true);
+                break;
+            }
+        }
         // extern function / extern interaction
         if (current().kind == TokenKind::Identifier && current().lexeme == "extern") {
             parseExternDecl(program);
@@ -613,9 +623,15 @@
 
  void FirstParser::parseExportFunctionDecl(ast::Program& program) {
      // export function ...
+     // export total function ...
      expect(TokenKind::KwExport, "expected 'export'");
+     bool exportIsTotal = false;
+     if (current().kind == TokenKind::Identifier && current().lexeme == "total") {
+         exportIsTotal = true;
+         advance(); // consume "total"
+     }
      if (current().kind == TokenKind::KwFunction) {
-         parseFunctionDecl(program, true);
+         parseFunctionDecl(program, true, exportIsTotal);
      } else if (current().kind == TokenKind::KwInteraction) {
          // export interaction name(...) -> T { ... }
          SourceLocation loc = current().loc;
@@ -723,7 +739,7 @@
      }
  }
 
- void FirstParser::parseFunctionDecl(ast::Program& program, bool exported) {
+ void FirstParser::parseFunctionDecl(ast::Program& program, bool exported, bool isTotal) {
     // function name<T,...>(...) -> Type { ... }
      SourceLocation loc = current().loc;
      expect(TokenKind::KwFunction, "expected 'function'");
@@ -836,9 +852,11 @@
          expect(TokenKind::RBrace, "expected '}' at end of function body");
      }
 
-    program.addFunction(std::make_unique<ast::FunctionDecl>(
+    auto funcDecl = std::make_unique<ast::FunctionDecl>(
         loc, name, std::move(genericParams), std::move(params),
-        std::move(retType), std::move(body), exported));
+        std::move(retType), std::move(body), exported);
+    if (isTotal) funcDecl->setTotal(true);
+    program.addFunction(std::move(funcDecl));
  }
 
 void FirstParser::parseInterfaceDecl(ast::Program& program) {
@@ -1437,8 +1455,44 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
                         SourceLocation argLoc = current().loc;
                         std::string natVal = current().lexeme;
                         advance();
-                        // Store the nat value as a GenericType with a special "$nat:" prefix.
-                        typeArgs.push_back(std::make_unique<ast::GenericType>(argLoc, "$nat:" + natVal));
+                        // Handle nat arithmetic: 3+n, 3-1, etc.
+                        if (current().kind == TokenKind::OpPlus || current().kind == TokenKind::OpMinus) {
+                            bool isPlus = (current().kind == TokenKind::OpPlus);
+                            advance();
+                            std::string rhs;
+                            if (current().kind == TokenKind::IntLiteral || current().kind == TokenKind::Identifier) {
+                                rhs = current().lexeme;
+                                advance();
+                            }
+                            std::string exprStr = natVal + (isPlus ? "+" : "-") + rhs;
+                            typeArgs.push_back(std::make_unique<ast::GenericType>(argLoc, "$nat_expr:" + exprStr));
+                        } else {
+                            // Store the nat value as a GenericType with a special "$nat:" prefix.
+                            typeArgs.push_back(std::make_unique<ast::GenericType>(argLoc, "$nat:" + natVal));
+                        }
+                    } else if (current().kind == TokenKind::Identifier &&
+                               !current().lexeme.empty() &&
+                               std::islower((unsigned char)current().lexeme[0])) {
+                        // Lowercase identifier in type position → nat variable (e.g. n in Vec<T, n>)
+                        SourceLocation argLoc = current().loc;
+                        std::string natVarName = current().lexeme;
+                        advance();
+                        if (current().kind == TokenKind::OpPlus || current().kind == TokenKind::OpMinus) {
+                            bool isPlus = (current().kind == TokenKind::OpPlus);
+                            advance();
+                            std::string rhs;
+                            if (current().kind == TokenKind::IntLiteral || current().kind == TokenKind::Identifier) {
+                                rhs = current().lexeme;
+                                advance();
+                            }
+                            std::string exprStr = natVarName + (isPlus ? "+" : "-") + rhs;
+                            typeArgs.push_back(std::make_unique<ast::GenericType>(argLoc, "$nat_expr:" + exprStr));
+                        } else if (current().kind == TokenKind::Comma || current().kind == TokenKind::OpGt) {
+                            typeArgs.push_back(std::make_unique<ast::GenericType>(argLoc, "$nat_var:" + natVarName));
+                        } else {
+                            // Not a simple nat var — treat as a regular type name
+                            typeArgs.push_back(std::make_unique<ast::GenericType>(argLoc, natVarName));
+                        }
                     } else {
                         auto argType = parseType();
                         if (argType) {
@@ -1540,6 +1594,20 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
         }
         if (current().kind == TokenKind::Identifier && current().lexeme == "break") {
             return parseBreakStmt();
+        }
+        // decreasing(expr) — termination measure annotation for 'total function'
+        if (current().kind == TokenKind::Identifier && current().lexeme == "decreasing") {
+            SourceLocation loc = current().loc;
+            advance(); // consume 'decreasing'
+            if (current().kind != TokenKind::LParen) {
+                reportSyntaxError("expected '(' after 'decreasing'");
+                return nullptr;
+            }
+            advance(); // consume '('
+            auto measure = parseExpression();
+            if (current().kind == TokenKind::RParen) advance();
+            if (current().kind == TokenKind::Semicolon) advance();
+            return std::make_unique<ast::DecreasingStmt>(loc, std::move(measure));
         }
         // Handle assignment vs expression statements.
         auto expr = parseExpression();
@@ -2694,6 +2762,9 @@ std::unique_ptr<ast::Expr> FirstParser::parseMatchExpr() {
     std::vector<std::unique_ptr<ast::MatchCase>> cases;
     while (current().kind != TokenKind::RBrace &&
            current().kind != TokenKind::EndOfFile) {
+        // Optional leading | before each case (Haskell/ML style)
+        match(TokenKind::OpPipe);
+        if (current().kind == TokenKind::RBrace) break;
         auto pat = parsePattern();
         if (!pat) {
             // Recovery: skip until next potential case or end of match.

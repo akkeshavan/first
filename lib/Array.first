@@ -1,0 +1,73 @@
+// Array module: higher-order functions over arrays.
+// Import with: import * "Array"
+// Note: filter, reduce, reduceRight, insertAt, deleteAt, arrayLength are built-ins
+// and don't require this import.
+module Array;
+import * "Prelude";
+
+export function map<T, U>(arr: Array<T>, f: function(T) -> U) -> Array<U> {
+  return reduce(arr, [], function(acc: Array<U>, cur: T) -> Array<U> {
+    match insertAt(acc, f(cur), arrayLength(acc)) {
+      Some(newArr) => newArr,
+      None => acc
+    }
+  });
+}
+
+export function flatMap<T, U>(arr: Array<T>, f: function(T) -> Array<U>) -> Array<U> {
+  return reduce(arr, [], function(acc: Array<U>, cur: T) -> Array<U> {
+    return reduce(f(cur), acc, function(a: Array<U>, x: U) -> Array<U> {
+      match insertAt(a, x, arrayLength(a)) {
+        Some(r) => r,
+        None => a
+      }
+    });
+  });
+}
+
+export function find<T>(arr: Array<T>, p: function(T) -> Bool) -> Option<T> {
+  return reduce(arr, none(), function(acc: Option<T>, cur: T) -> Option<T> {
+    match acc {
+      Some(x) => Some(x),
+      None => if (p(cur)) { Some(cur) } else { none() }
+    }
+  });
+}
+
+export function any<T>(arr: Array<T>, p: function(T) -> Bool) -> Bool {
+  return reduce(arr, false, function(acc: Bool, cur: T) -> Bool {
+    return acc || p(cur);
+  });
+}
+
+export function all<T>(arr: Array<T>, p: function(T) -> Bool) -> Bool {
+  return reduce(arr, true, function(acc: Bool, cur: T) -> Bool {
+    return acc && p(cur);
+  });
+}
+
+export function concat<T>(a: Array<T>, b: Array<T>) -> Array<T> {
+  return reduce(b, a, function(acc: Array<T>, cur: T) -> Array<T> {
+    match insertAt(acc, cur, arrayLength(acc)) {
+      Some(newArr) => newArr,
+      None => acc
+    }
+  });
+}
+
+export function reverse<T>(arr: Array<T>) -> Array<T> {
+  return reduce(arr, [], function(acc: Array<T>, cur: T) -> Array<T> {
+    match insertAt(acc, cur, 0) {
+      Some(newArr) => newArr,
+      None => acc
+    }
+  });
+}
+
+export function take<T>(arr: Array<T>, n: Int) -> Array<T> {
+  return arrayTake(arr, n);
+}
+
+export function drop<T>(arr: Array<T>, n: Int) -> Array<T> {
+  return arrayDrop(arr, n);
+}

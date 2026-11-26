@@ -65,10 +65,11 @@ public:
                  std::vector<std::unique_ptr<Parameter>> parameters,
                  std::unique_ptr<Type> returnType,
                  std::vector<std::unique_ptr<Stmt>> body,
-                 bool isExported = false)
+                 bool isExported = false,
+                 bool isExtern = false)
         : ASTNode(location), name_(name), genericParams_(std::move(genericParams)),
           parameters_(std::move(parameters)), returnType_(std::move(returnType)),
-          body_(std::move(body)), isExported_(isExported) {}
+          body_(std::move(body)), isExported_(isExported), isExtern_(isExtern) {}
 
     const std::string& getName() const { return name_; }
     const std::vector<GenericParam>& getGenericParams() const { return genericParams_; }
@@ -80,13 +81,16 @@ public:
     const std::vector<std::unique_ptr<Parameter>>& getParameters() const { return parameters_; }
     Type* getReturnType() const { return returnType_.get(); }
     const std::vector<std::unique_ptr<Stmt>>& getBody() const { return body_; }
-    bool isSignature() const { return body_.empty(); } // Function signature without body
+    bool isSignature() const { return body_.empty(); }
     bool isExported() const { return isExported_; }
-    
+    bool isExtern() const { return isExtern_; }
+    bool isTotal() const { return isTotal_; }
+    void setTotal(bool v) { isTotal_ = v; }
+
     void accept(ASTVisitor& visitor) override {
         visitor.visitFunctionDecl(this);
     }
-    
+
     std::string getNodeType() const override { return "FunctionDecl"; }
 
 private:
@@ -96,6 +100,8 @@ private:
     std::unique_ptr<Type> returnType_;
     std::vector<std::unique_ptr<Stmt>> body_;
     bool isExported_;
+    bool isExtern_;
+    bool isTotal_ = false;
 };
 
 // Interaction declaration  
@@ -107,10 +113,11 @@ public:
                     std::vector<std::unique_ptr<Parameter>> parameters,
                     std::unique_ptr<Type> returnType,
                     std::vector<std::unique_ptr<Stmt>> body,
-                    bool isExported = false)
+                    bool isExported = false,
+                    bool isExtern = false)
         : ASTNode(location), name_(name), genericParams_(std::move(genericParams)),
           parameters_(std::move(parameters)), returnType_(std::move(returnType)),
-          body_(std::move(body)), isExported_(isExported) {}
+          body_(std::move(body)), isExported_(isExported), isExtern_(isExtern) {}
 
     const std::string& getName() const { return name_; }
     const std::vector<GenericParam>& getGenericParams() const { return genericParams_; }
@@ -122,12 +129,14 @@ public:
     const std::vector<std::unique_ptr<Parameter>>& getParameters() const { return parameters_; }
     Type* getReturnType() const { return returnType_.get(); }
     const std::vector<std::unique_ptr<Stmt>>& getBody() const { return body_; }
+    bool isSignature() const { return body_.empty(); }
     bool isExported() const { return isExported_; }
-    
+    bool isExtern() const { return isExtern_; }
+
     void accept(ASTVisitor& visitor) override {
         visitor.visitInteractionDecl(this);
     }
-    
+
     std::string getNodeType() const override { return "InteractionDecl"; }
 
 private:
@@ -137,6 +146,7 @@ private:
     std::unique_ptr<Type> returnType_;
     std::vector<std::unique_ptr<Stmt>> body_;
     bool isExported_;
+    bool isExtern_;
 };
 
 // Type declaration: type Name = Type; or type Name<T,...> = Type; (alias or sum type)

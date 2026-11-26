@@ -1,0 +1,12 @@
+{
+  "name": "first-compiler",
+  "version": "0.1.0",
+  "description": "The First programming language compiler, standard library, and package manager",
+  "author": "Anand Kumar Keshavan",
+  "license": "MIT",
+  "homepage": "https://github.com/akkeshavan/first",
+  "main": "src/main.cpp",
+  "build": "cmake",
+  "dependencies": {},
+  "_note": "This fir.json is metadata only. The compiler itself is a C++/CMake project; use 'cmake -S . -B build && cmake --build build' to build. 'fir build' is for First source projects."
+}

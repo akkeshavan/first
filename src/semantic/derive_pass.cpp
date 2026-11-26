@@ -4,6 +4,7 @@
 #include "first/ast/statements.h"
 #include "first/ast/types.h"
 #include "first/ast/program.h"
+#include "first/error_reporter.h"
 #include "first/source_location.h"
 #include <memory>
 #include <string>
@@ -85,13 +86,21 @@ static void deriveToStringForRecord(Program* program, TypeDecl* typeDecl) {
     program->addImplementation(std::make_unique<ImplementationDecl>(ploc, "ToString", std::move(implTypeArgs), std::move(members)));
 }
 
-void runDerivePass(ast::Program* program) {
+void runDerivePass(ast::Program* program, ErrorReporter* errorReporter) {
     if (!program) return;
     for (const auto& typeDecl : program->getTypeDecls()) {
         if (!typeDecl) continue;
         for (const std::string& iface : typeDecl->getDerivedInterfaces()) {
             if (iface == "ToString") {
-                if (typeDecl->isGeneric()) continue; // TODO: derive ToString for generic types with constraint
+                if (typeDecl->isGeneric()) {
+                    if (errorReporter) {
+                        errorReporter->error(
+                            typeDecl->getLocation(),
+                            "derive(ToString) is not yet supported for generic types ('" +
+                            typeDecl->getTypeName() + "' is generic)");
+                    }
+                    continue;
+                }
                 deriveToStringForRecord(program, typeDecl.get());
                 break;
             }

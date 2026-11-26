@@ -14,6 +14,7 @@
 #include <string>
 #include <utility>
 #include <unordered_map>
+#include <unordered_set>
 #include <map>
 #include <set>
 
@@ -82,6 +83,7 @@ public:
     void visitSelectExpr(ast::SelectExpr* node) override;
     void visitBlockExpr(ast::BlockExpr* node) override;
     void visitIfExpr(ast::IfExpr* node) override;
+    void visitPropagateExpr(ast::PropagateExpr* node) override;
     void visitVariableDecl(ast::VariableDecl* node) override;
     void visitReturnStmt(ast::ReturnStmt* node) override;
     void visitExprStmt(ast::ExprStmt* node) override;
@@ -89,6 +91,8 @@ public:
     void visitAssignmentStmt(ast::AssignmentStmt* node) override;
     void visitForInStmt(ast::ForInStmt* node) override;
     void visitSelectStmt(ast::SelectStmt* node) override;
+    void visitLoopStmt(ast::LoopStmt* node) override;
+    void visitBreakStmt(ast::BreakStmt* node) override;
     void visitImportDecl(ast::ImportDecl* node) override;
     void visitTypeDecl(ast::TypeDecl* node) override;
     
@@ -131,8 +135,12 @@ private:
     std::unordered_map<std::string, llvm::AllocaInst*> localVars_;
     // Track variable types for proper loading (needed with opaque pointers)
     std::unordered_map<std::string, llvm::Type*> localVarTypes_;
+    // Names of local variables that hold closure structs (set by lambda let-bindings)
+    std::unordered_set<std::string> closureVarNames_;
     // When evaluating a refinement predicate, map refinement variable name -> parameter alloca
     std::unordered_map<std::string, llvm::AllocaInst*> refinementVarOverrides_;
+    // Loop exit block stack (innermost loop's exit at back); used by break codegen
+    std::vector<llvm::BasicBlock*> loopExitBlocks_;
     
     // Array metadata: maps array pointer to (elementType, arraySize)
     struct ArrayMetadata {
@@ -203,6 +211,8 @@ private:
     void generateAssignmentStmt(ast::AssignmentStmt* stmt);
     void generateForInStmt(ast::ForInStmt* stmt);
     void generateSelectStmt(ast::SelectStmt* stmt);
+    void generateLoopStmt(ast::LoopStmt* stmt);
+    void generateBreakStmt(ast::BreakStmt* stmt);
     
     // Short-circuit evaluation helpers
     llvm::Value* evaluateShortCircuitAnd(ast::BinaryExpr* expr);

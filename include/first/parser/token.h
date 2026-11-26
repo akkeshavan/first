@@ -46,6 +46,9 @@
     KwSelect,
     KwFor,
     KwIn,
+    KwExtern,
+    KwLoop,
+    KwBreak,
 
     // Primitive types / builtins
      KwInt,
@@ -108,6 +111,7 @@
      // Misc pattern tokens
      Underscore, // _
      At,         // @
+     OpQuestion, // ? (error propagation operator)
  };
 
  struct Token {

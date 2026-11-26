@@ -1,0 +1,8 @@
+type List<T> = Nil | Cons(T, List<T>);
+
+total function sumList(xs: List<Int>) -> Int {
+  return match xs {
+    | Nil => 0
+    | Cons(h, t) => h + sumList(t)
+  };
+}

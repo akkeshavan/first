@@ -1,0 +1,7 @@
+import * "Prelude"
+
+interaction main() -> Unit {
+  let ch: Channel<Int> = channel();
+  send(ch, 1);
+  let v: Int = recv(ch);
+}

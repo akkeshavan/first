@@ -1,0 +1,17 @@
+import * "Prelude"
+import * "Stdio"
+import * "IO"
+import * "OS"
+
+interaction main() -> Unit {
+  let line = readLine();
+  let n = readInt();
+  eprintln("stderr msg");
+  let content = readFile("/tmp/test.txt");
+  writeFile("/tmp/out.txt", content);
+  appendFile("/tmp/out.txt", "\nmore");
+  let found = fileExists("/tmp/out.txt");
+  let entries = listDir("/tmp");
+  let args = getArgs();
+  let home = getEnv("HOME");
+}

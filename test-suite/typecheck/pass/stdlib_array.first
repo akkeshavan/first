@@ -1,0 +1,15 @@
+import * "Prelude"
+import * "Array"
+
+function f() -> Bool {
+  let arr = [1, 2, 3, 4, 5];
+  let doubled = map(arr, function(x: Int) -> Int { return x * 2; });
+  let evens = filter(arr, function(x: Int) -> Bool { return x > 2; });
+  let hasNeg = any(arr, function(x: Int) -> Bool { return x < 0; });
+  let allPos = all(arr, function(x: Int) -> Bool { return x > 0; });
+  let front = take(arr, 3);
+  let tail = drop(arr, 2);
+  let rev = reverse(arr);
+  let cat = concat(arr, [6, 7]);
+  return allPos && !hasNeg;
+}

@@ -1,0 +1,3 @@
+total function loop(n: Int) -> Int {
+  return loop(n);
+}

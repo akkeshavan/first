@@ -1,0 +1,4 @@
+total function bad(n: Int) -> Int {
+  decreasing(n);
+  return bad(n);
+}

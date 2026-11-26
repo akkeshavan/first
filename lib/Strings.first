@@ -1,0 +1,65 @@
+// String utilities module.
+// Import with: import * "Strings"
+module Strings;
+import * "Prelude";
+
+export function length(s: String) -> Int {
+  return strLength(s);
+}
+
+export function substring(s: String, start: Int, end: Int) -> String {
+  return strSlice(s, start, end);
+}
+
+export function trim(s: String) -> String {
+  return strTrim(s);
+}
+
+export function trimLeft(s: String) -> String {
+  return strTrimStart(s);
+}
+
+export function trimRight(s: String) -> String {
+  return strTrimEnd(s);
+}
+
+export function toUpper(s: String) -> String {
+  return strToUpper(s);
+}
+
+export function toLower(s: String) -> String {
+  return strToLower(s);
+}
+
+export function startsWith(s: String, prefix: String) -> Bool {
+  return strStartsWith(s, prefix, 0);
+}
+
+export function endsWith(s: String, suffix: String) -> Bool {
+  return strEndsWith(s, suffix, strLength(s));
+}
+
+export function indexOf(s: String, sub: String) -> Option<Int> {
+  let i = strIndexOf(s, sub, 0);
+  return if (i < 0) { none() } else { Some(i) };
+}
+
+export function split(s: String, sep: String) -> Array<String> {
+  return strSplit(s, sep);
+}
+
+export function replace(s: String, from: String, to: String) -> String {
+  return strReplace(s, from, to);
+}
+
+export function replaceAll(s: String, from: String, to: String) -> String {
+  return strReplaceAll(s, from, to);
+}
+
+export function joinWith(parts: Array<String>, sep: String) -> String {
+  return strJoin(parts, sep);
+}
+
+export function lines(s: String) -> Array<String> {
+  return strLines(s);
+}

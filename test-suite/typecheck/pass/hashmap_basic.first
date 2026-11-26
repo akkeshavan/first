@@ -1,0 +1,16 @@
+import * "HashMap"
+import * "Prelude"
+
+interaction main() -> Unit {
+  let m = newMap();
+  mapInsert(m, "key", 42);
+  mapInsert(m, "other", 7);
+  let n = mapSize(m);
+  println(intToString(n));
+  let found = mapContains(m, "key");
+  if (found) {
+    println("found")
+  } else {
+    println("not found")
+  };
+}

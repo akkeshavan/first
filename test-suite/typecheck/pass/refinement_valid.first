@@ -1,0 +1,6 @@
+import * "Prelude"
+
+function f() -> Unit {
+  let n: {{ x: Int where x > 0 }} = 5;
+  let m: {{ x: Int where x >= 0 }} = 0;
+}

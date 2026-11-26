@@ -1,0 +1,9 @@
+function vzip<T, U, n>(a: Vec<T, n>, b: Vec<U, n>) -> Vec<T, n> {
+  return a;
+}
+
+function f() -> Unit {
+  let a: Vec<Int, 3> = [1, 2, 3];
+  let b: Vec<Int, 3> = [4, 5, 6];
+  let _ = vzip(a, b);
+}

@@ -1,0 +1,6 @@
+import * "Prelude"
+
+function f() -> Unit {
+  let n: Nat = 42;
+  let m: Pos = 1;
+}

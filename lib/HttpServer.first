@@ -1,0 +1,50 @@
+// HttpServer module: HTTP server.
+// Import with: import * "HttpServer"
+// All functions are interactions (they perform I/O).
+module HttpServer;
+import * "Prelude";
+
+// ServerHandle is an opaque server handle (Int).
+type ServerHandle = Int;
+// ReqHandle is an opaque request handle (Int).
+type ReqHandle = Int;
+
+export interaction create(host: String, port: Int) -> ServerHandle {
+  return httpServerCreate(host, port);
+}
+
+export interaction onGet(server: ServerHandle, route: String, handler: Int) -> Unit {
+  httpServerGet(server, route, handler);
+}
+
+export interaction onPost(server: ServerHandle, route: String, handler: Int) -> Unit {
+  httpServerPost(server, route, handler);
+}
+
+export interaction listen(server: ServerHandle) -> Unit {
+  httpServerListen(server);
+}
+
+export interaction close(server: ServerHandle) -> Unit {
+  httpServerClose(server);
+}
+
+export function reqMethod(r: ReqHandle) -> String {
+  return httpReqMethod(r);
+}
+
+export function reqPath(r: ReqHandle) -> String {
+  return httpReqPath(r);
+}
+
+export function reqBody(r: ReqHandle) -> String {
+  return httpReqBody(r);
+}
+
+export function reqParamsJson(r: ReqHandle) -> String {
+  return httpReqParamsJson(r);
+}
+
+export function reqHeadersJson(r: ReqHandle) -> String {
+  return httpReqHeadersJson(r);
+}

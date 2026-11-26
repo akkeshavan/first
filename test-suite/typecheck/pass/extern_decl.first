@@ -1,0 +1,7 @@
+extern function add_ints(a: Int, b: Int) -> Int;
+extern interaction io_write(s: String) -> Unit;
+
+interaction main() -> Unit {
+  let n = add_ints(1, 2);
+  io_write("done");
+}

@@ -5,12 +5,54 @@ module Vec;
 import * "Prelude";
 import * "Array";
 
-export function head<T>(v: Array<T>) -> T {
+// head: requires Vec to be non-empty (n >= 1).
+export function head<T>(v: Vec<T, n>) -> T {
   return v[0];
 }
 
-export function tail<T>(v: Array<T>) -> Array<T> {
+// tail: drop the first element
+export function tail<T>(v: Vec<T, n>) -> Array<T> {
   return drop(v, 1);
+}
+
+// vecConcat: concatenate two Vecs, return Vec with length m+n
+export function vecConcat<T, m, n>(a: Vec<T, m>, b: Vec<T, n>) -> Vec<T, m+n> {
+  return concat(a, b);
+}
+
+// vzip: zip two Vecs of SAME length n (enforced by type checker)
+export function vzip<T, U>(a: Vec<T, n>, b: Vec<U, n>) -> Array<{ first: T, second: U }> {
+  return vzipHelper(a, b, arrayLength(a), 0, []);
+}
+
+function vzipHelper<T, U>(a: Array<T>, b: Array<U>, len: Int, i: Int,
+                          acc: Array<{ first: T, second: U }>) -> Array<{ first: T, second: U }> {
+  return if (i >= len) { acc } else {
+    let pair: { first: T, second: U } = { first: a[i], second: b[i] };
+    match insertAt(acc, pair, arrayLength(acc)) {
+      Some(newAcc) => vzipHelper(a, b, len, i + 1, newAcc),
+      None => vzipHelper(a, b, len, i + 1, acc)
+    }
+  };
+}
+
+// replicate: create a Vec of length n filled with x.
+// n is a VALUE parameter that also determines the return type Vec<T, n>.
+export function replicate<T>(n: Int, x: T) -> Vec<T, n> {
+  return replicateHelper(n, x, []);
+}
+
+function replicateHelper<T>(n: Int, x: T, acc: Array<T>) -> Array<T> {
+  return if (n <= 0) { acc } else {
+    match insertAt(acc, x, arrayLength(acc)) {
+      Some(arr) => replicateHelper(n - 1, x, arr),
+      None => acc
+    }
+  };
+}
+
+export function singleton<T>(x: T) -> Vec<T, 1> {
+  return [x];
 }
 
 export function safeGet<T>(v: Array<T>, i: Int) -> Option<T> {
@@ -20,12 +62,4 @@ export function safeGet<T>(v: Array<T>, i: Int) -> Option<T> {
   } else {
     return none();
   }
-}
-
-export function singleton<T>(x: T) -> Array<T> {
-  return [x];
-}
-
-export function vecConcat<T>(a: Array<T>, b: Array<T>) -> Array<T> {
-  return concat(a, b);
 }

@@ -1,0 +1,10 @@
+// File I/O module: reading and writing files.
+// All declarations are interactions (they perform I/O).
+module IO;
+
+export interaction readFile(path: String) -> String;
+export interaction writeFile(path: String, content: String) -> Unit;
+export interaction appendFile(path: String, content: String) -> Unit;
+export interaction fileExists(path: String) -> Bool;
+export interaction deleteFile(path: String) -> Unit;
+export interaction listDir(path: String) -> Array<String>;

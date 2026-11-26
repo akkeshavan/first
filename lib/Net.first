@@ -1,0 +1,34 @@
+// Net module: TCP socket I/O.
+// Import with: import * "Net"
+// All functions are interactions (they perform I/O).
+module Net;
+import * "Prelude";
+
+// TcpStream is an opaque socket handle (Int, underlying OS fd).
+type TcpStream = Int;
+// TcpListener is an opaque listening socket handle (Int).
+type TcpListener = Int;
+
+export interaction connect(host: String, port: Int) -> TcpStream {
+  return tcpConnect(host, port);
+}
+
+export interaction sendStr(stream: TcpStream, data: String) -> Int {
+  return tcpSend(stream, data);
+}
+
+export interaction recvStr(stream: TcpStream) -> String {
+  return tcpRecv(stream);
+}
+
+export interaction closeStream(stream: TcpStream) -> Unit {
+  tcpClose(stream);
+}
+
+export interaction bindListen(host: String, port: Int) -> TcpListener {
+  return tcpListen(host, port);
+}
+
+export interaction acceptConn(listener: TcpListener) -> TcpStream {
+  return tcpAccept(listener);
+}

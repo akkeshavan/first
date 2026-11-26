@@ -1,0 +1,8 @@
+// Standard I/O: reading from stdin, writing to stderr.
+// All declarations are interactions (they perform I/O).
+module Stdio;
+
+export interaction readLine() -> String;
+export interaction readInt() -> Int;
+export interaction readFloat() -> Float;
+export interaction eprintln(s: String) -> Unit;

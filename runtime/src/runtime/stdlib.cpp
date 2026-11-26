@@ -10,11 +10,15 @@
 #include <fstream>
 #include <sstream>
 #include <cstdlib>
+#include <cstdio>
 #include <algorithm>
 #include <limits>
 #include <map>
 #include <vector>
 #include <string>
+#ifndef _WIN32
+#include <dirent.h>
+#endif
 
 #ifndef _WIN32
 #include <sys/socket.h>
@@ -491,6 +495,191 @@ void* first_array_delete_at(const void* arr, int64_t len, int64_t pos, size_t el
     return out;
 }
 
+// Create an empty heap array (used by the IR for empty array literals [])
+void* first_array_create_empty(int64_t elem_size) {
+    if (elem_size <= 0) elem_size = 8;
+    return first_array_alloc_with_len(0, static_cast<size_t>(elem_size));
+}
+
+// Allocate a heap array of n elements (used by the IR for non-empty array literals)
+void* first_array_alloc(int64_t len, int64_t elem_size) {
+    if (len < 0) len = 0;
+    if (elem_size <= 0) elem_size = 8;
+    return first_array_alloc_with_len(len, static_cast<size_t>(elem_size));
+}
+
+// Take first n elements of an array
+void* first_array_take(const void* arr, int64_t n, int64_t elem_size) {
+    if (!arr || elem_size <= 0) return first_array_alloc_with_len(0, elem_size > 0 ? static_cast<size_t>(elem_size) : 8);
+    int64_t len = first_array_len_from_ptr(arr);
+    if (n <= 0) return first_array_alloc_with_len(0, static_cast<size_t>(elem_size));
+    int64_t take_len = (n < len) ? n : len;
+    char* out = first_array_alloc_with_len(take_len, static_cast<size_t>(elem_size));
+    if (!out) return first_array_alloc_with_len(0, static_cast<size_t>(elem_size));
+    std::memcpy(out, arr, static_cast<size_t>(take_len) * static_cast<size_t>(elem_size));
+    return out;
+}
+
+// Drop first n elements of an array
+void* first_array_drop(const void* arr, int64_t n, int64_t elem_size) {
+    if (!arr || elem_size <= 0) return first_array_alloc_with_len(0, elem_size > 0 ? static_cast<size_t>(elem_size) : 8);
+    int64_t len = first_array_len_from_ptr(arr);
+    if (n <= 0) {
+        char* out = first_array_alloc_with_len(len, static_cast<size_t>(elem_size));
+        if (!out) return first_array_alloc_with_len(0, static_cast<size_t>(elem_size));
+        std::memcpy(out, arr, static_cast<size_t>(len) * static_cast<size_t>(elem_size));
+        return out;
+    }
+    if (n >= len) return first_array_alloc_with_len(0, static_cast<size_t>(elem_size));
+    int64_t out_len = len - n;
+    char* out = first_array_alloc_with_len(out_len, static_cast<size_t>(elem_size));
+    if (!out) return first_array_alloc_with_len(0, static_cast<size_t>(elem_size));
+    std::memcpy(out, static_cast<const char*>(arr) + static_cast<size_t>(n) * static_cast<size_t>(elem_size),
+        static_cast<size_t>(out_len) * static_cast<size_t>(elem_size));
+    return out;
+}
+
+// --- New String built-ins ---
+void* first_string_split(const char* s, const char* sep) {
+    if (!s || !sep) return first_array_alloc_with_len(0, sizeof(char*));
+    std::string str(s), delim(sep);
+    std::vector<std::string> parts;
+    if (delim.empty()) {
+        for (char c : str) parts.push_back(std::string(1, c));
+    } else {
+        size_t pos = 0, found;
+        while ((found = str.find(delim, pos)) != std::string::npos) {
+            parts.push_back(str.substr(pos, found - pos));
+            pos = found + delim.size();
+        }
+        parts.push_back(str.substr(pos));
+    }
+    int64_t n = static_cast<int64_t>(parts.size());
+    char* out = first_array_alloc_with_len(n, sizeof(char*));
+    if (!out) return first_array_alloc_with_len(0, sizeof(char*));
+    char** arr = reinterpret_cast<char**>(out);
+    for (int64_t i = 0; i < n; ++i) arr[i] = strdup_heap(parts[static_cast<size_t>(i)].c_str());
+    return out;
+}
+
+void* first_string_lines(const char* s) {
+    return first_string_split(s, "\n");
+}
+
+char* first_string_replace(const char* s, const char* from, const char* to) {
+    if (!s || !from || !to) return strdup_heap(s ? s : "");
+    std::string str(s), f(from), t(to);
+    size_t pos = str.find(f);
+    if (pos == std::string::npos) return strdup_heap(s);
+    str.replace(pos, f.size(), t);
+    return strdup_heap(str.c_str());
+}
+
+char* first_string_replace_all(const char* s, const char* from, const char* to) {
+    if (!s || !from || !to) return strdup_heap(s ? s : "");
+    std::string str(s), f(from), t(to);
+    if (f.empty()) return strdup_heap(s);
+    size_t pos = 0;
+    while ((pos = str.find(f, pos)) != std::string::npos) {
+        str.replace(pos, f.size(), t);
+        pos += t.size();
+    }
+    return strdup_heap(str.c_str());
+}
+
+char* first_string_join(const void* parts, const char* sep) {
+    if (!parts) return strdup_heap("");
+    int64_t n = first_array_len_from_ptr(parts);
+    const char* const* arr = reinterpret_cast<const char* const*>(parts);
+    std::string result, delim(sep ? sep : "");
+    for (int64_t i = 0; i < n; ++i) {
+        if (i > 0) result += delim;
+        if (arr[i]) result += arr[i];
+    }
+    return strdup_heap(result.c_str());
+}
+
+// --- Stdio additions ---
+int64_t first_read_int() {
+    int64_t v = 0;
+    std::cin >> v;
+    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    return v;
+}
+
+double first_read_float() {
+    double v = 0.0;
+    std::cin >> v;
+    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    return v;
+}
+
+void first_eprintln(const char* s) {
+    if (s) std::fprintf(stderr, "%s\n", s);
+}
+
+// --- IO additions ---
+void first_append_file(const char* path, const char* content) {
+    if (!path || !content) return;
+    std::ofstream f(path, std::ios::app);
+    if (f.is_open()) f << content;
+}
+
+int64_t first_file_exists(const char* path) {
+    if (!path) return 0;
+    std::ifstream f(path);
+    return f.good() ? 1 : 0;
+}
+
+void first_delete_file(const char* path) {
+    if (path) std::remove(path);
+}
+
+void* first_list_dir(const char* path) {
+    if (!path) return first_array_alloc_with_len(0, sizeof(char*));
+    std::vector<std::string> entries;
+#ifndef _WIN32
+    DIR* dir = opendir(path);
+    if (!dir) return first_array_alloc_with_len(0, sizeof(char*));
+    struct dirent* entry;
+    while ((entry = readdir(dir)) != nullptr) {
+        std::string name(entry->d_name);
+        if (name != "." && name != "..") entries.push_back(name);
+    }
+    closedir(dir);
+#endif
+    int64_t n = static_cast<int64_t>(entries.size());
+    char* out = first_array_alloc_with_len(n, sizeof(char*));
+    if (!out) return first_array_alloc_with_len(0, sizeof(char*));
+    char** arr = reinterpret_cast<char**>(out);
+    for (int64_t i = 0; i < n; ++i) arr[i] = strdup_heap(entries[static_cast<size_t>(i)].c_str());
+    return out;
+}
+
+// --- OS additions ---
+static int g_first_argc = 0;
+static char** g_first_argv = nullptr;
+void first_set_args(int argc, char** argv) { g_first_argc = argc; g_first_argv = argv; }
+
+void* first_get_args() {
+    int64_t n = static_cast<int64_t>(g_first_argc);
+    char* out = first_array_alloc_with_len(n, sizeof(char*));
+    if (!out) return first_array_alloc_with_len(0, sizeof(char*));
+    char** arr = reinterpret_cast<char**>(out);
+    for (int64_t i = 0; i < n; ++i) arr[i] = strdup_heap(g_first_argv[i]);
+    return out;
+}
+
+char* first_get_env(const char* key) {
+    if (!key) return strdup_heap("");
+    const char* val = std::getenv(key);
+    return strdup_heap(val ? val : "");
+}
+
+void first_exit(int64_t code) {
+    std::exit(static_cast<int>(code));
+}
+
 // --- Socket (TCP client) ---
 int64_t first_socket_connect(const char* host, int64_t port) {
 #ifndef _WIN32
@@ -564,6 +753,37 @@ void first_socket_close(int64_t fd) {
     if (fd >= 0) close(static_cast<int>(fd));
 #else
     (void)fd;
+#endif
+}
+
+int64_t first_socket_listen(const char* host, int64_t port) {
+#ifndef _WIN32
+    if (port <= 0 || port > 65535) return -1;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int opt = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<uint16_t>(port));
+    addr.sin_addr.s_addr = (host && host[0]) ? inet_addr(host) : htonl(INADDR_ANY);
+    if (bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) { close(fd); return -1; }
+    if (listen(fd, 64) != 0) { close(fd); return -1; }
+    return static_cast<int64_t>(fd);
+#else
+    (void)host; (void)port;
+    return -1;
+#endif
+}
+
+int64_t first_socket_accept(int64_t listener) {
+#ifndef _WIN32
+    if (listener < 0) return -1;
+    int cfd = accept(static_cast<int>(listener), nullptr, nullptr);
+    return static_cast<int64_t>(cfd);
+#else
+    (void)listener;
+    return -1;
 #endif
 }
 

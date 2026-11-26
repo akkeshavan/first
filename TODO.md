@@ -51,9 +51,18 @@
 
 ### 2.6 Dependent types — length-indexed Vec<T, n>
 - [x] **Parser** — integer literals accepted in type argument position (`Vec<Int, 3>`); stored as `GenericType("$nat:3")` in `ParameterizedType`
+- [x] **Parser** — nat variables (`n`, `m`) and arithmetic (`m+n`) accepted in type arg position for function signatures
 - [x] **Type checker** — `Vec<T, n>` is structurally equivalent to `Array<T>` at runtime; length checked at var-decl site against array literal count
 - [x] **Vec<T,n> ↔ Array<T> assignability** — `isAssignable` treats Vec<T,n> as Array<T> for structural checks
-- [x] **`lib/Vec.first`** — `head`, `tail`, `safeGet`, `singleton`, `vecConcat` built on top of `Array` module
+- [x] **Nat unification at call sites** — `inferFunctionCall` unifies nat variables across Vec parameters; reports error when same variable bound to conflicting lengths
+- [x] **`lib/Vec.first`** — `head<T>(Vec<T,1>)`, `tail<T,n>(Vec<T,n>)`, `singleton<T> -> Vec<T,1>`, `vecConcat<T,m,n>(Vec<T,m>, Vec<T,n>) -> Vec<T,m+n>`
+
+### 2.7 Totality checking
+- [x] **`total function` keyword** — contextual keyword parsed without grammar changes; sets `isTotal_` flag on `FunctionDecl`
+- [x] **Exhaustiveness for ADTs** — reports all missing constructors (not just first)
+- [x] **Exhaustiveness for Bool** — detects missing `true` / `false` cases; IR generator also recognizes `true`+`false` coverage as exhaustive
+- [x] **Structural termination** — for `total function`, verifies at least one recursive call passes a value extracted from a pattern-match of a parameter; reports error otherwise
+- [x] **Leading `|` in match arms** — parser now accepts optional `|` before each match case (ML/Haskell style)
 
 ---
 

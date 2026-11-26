@@ -1,0 +1,10 @@
+import * "Json"
+
+interaction main() -> Unit {
+  let n = jsonNull();
+  let s = toJson(n);
+  println(s);
+  let v = parseJson("{\"x\": 42}");
+  let x = getField(v, "x");
+  println(toJson(x));
+}

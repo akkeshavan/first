@@ -1,0 +1,11 @@
+import * "Http"
+import * "Prelude"
+
+interaction main() -> Unit {
+  let h: HttpHandle = get("http://example.com/");
+  let status: Int = respStatus(h);
+  let body: String = respBody(h);
+  let isOk: Bool = ok(h);
+  println(intToString(status));
+  println(body);
+}

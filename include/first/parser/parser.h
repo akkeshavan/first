@@ -76,7 +76,8 @@
      void parseModuleDecl(ast::Program& program);
      void parseImportDecl(ast::Program& program);
      void parseExportFunctionDecl(ast::Program& program);
-     void parseFunctionDecl(ast::Program& program, bool exported);
+     void parseFunctionDecl(ast::Program& program, bool exported, bool isTotal = false);
+     void parseExternDecl(ast::Program& program);
     void parseInterfaceDecl(ast::Program& program);
     void parseImplementationDecl(ast::Program& program);
     void parseTypeDecl(ast::Program& program, const std::vector<std::string>& derivedInterfaces = {});
@@ -94,6 +95,8 @@
      std::unique_ptr<ast::IfStmt> parseIfStmt();
      std::unique_ptr<ast::AssignmentStmt> parseAssignmentStmt();
      std::unique_ptr<ast::SelectStmt> parseSelectStmt();
+     std::unique_ptr<ast::LoopStmt> parseLoopStmt();
+     std::unique_ptr<ast::BreakStmt> parseBreakStmt();
 
      // Expressions (Pratt / precedence climbing)
      std::unique_ptr<ast::Expr> parseExpression();

@@ -1,0 +1,6 @@
+import * "Vec"
+
+function f() -> Unit {
+  let v: Vec<Int, 0> = [];
+  let x = head(v);
+}

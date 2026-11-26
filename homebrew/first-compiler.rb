@@ -27,9 +27,13 @@ class FirstCompiler < Formula
     antlr_bin = Formula["antlr"].opt_bin
     ENV.prepend_path "PATH", antlr_bin
 
+    # Pass LLVM_DIR explicitly so CMakeLists.txt doesn't need to probe versioned paths.
+    llvm_cmake_dir = "#{Formula["llvm"].opt_lib}/cmake/llvm"
+
     system "cmake", "-S", ".", "-B", "build",
                     "-DCMAKE_BUILD_TYPE=Release",
                     "-DCMAKE_INSTALL_PREFIX=#{prefix}",
+                    "-DLLVM_DIR=#{llvm_cmake_dir}",
                     "-DBUILD_TESTS=OFF",
                     "-DBUILD_EXAMPLES=OFF",
                     "-DFIRST_USE_GC=ON"

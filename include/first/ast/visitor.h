@@ -25,6 +25,7 @@ namespace ast {
     class SelectExpr;
     class BlockExpr;
     class IfExpr;
+    class PropagateExpr;
     class VariableDecl;
     class ReturnStmt;
     class ExprStmt;
@@ -32,6 +33,8 @@ namespace ast {
     class AssignmentStmt;
     class ForInStmt;
     class SelectStmt;
+    class LoopStmt;
+    class BreakStmt;
     class FunctionDecl;
     class InteractionDecl;
     class TypeDecl;
@@ -72,6 +75,7 @@ public:
     virtual void visitSelectExpr(SelectExpr* node) {}
     virtual void visitBlockExpr(BlockExpr* node) {}
     virtual void visitIfExpr(IfExpr* node) {}
+    virtual void visitPropagateExpr(PropagateExpr* node) {}
 
     // Statement nodes
     virtual void visitVariableDecl(VariableDecl* node) {}
@@ -81,6 +85,8 @@ public:
     virtual void visitAssignmentStmt(AssignmentStmt* node) {}
     virtual void visitForInStmt(ForInStmt* node) {}
     virtual void visitSelectStmt(SelectStmt* node) {}
+    virtual void visitLoopStmt(LoopStmt* node) {}
+    virtual void visitBreakStmt(BreakStmt* node) {}
     
     // Declaration nodes
     virtual void visitFunctionDecl(FunctionDecl* node) {}

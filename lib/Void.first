@@ -1,0 +1,11 @@
+// Void — the empty type. No values of Void can be constructed.
+// absurd: given a proof of Void (which can never happen), produce any type.
+// This models the logical principle ex falso quodlibet.
+module Void;
+import * "Prelude"
+
+// absurd: from an impossible Bool false value, produce anything.
+// The type T is inferred from context; at runtime this panics.
+export interaction absurd<T>(impossible: Bool) -> T {
+  exitProgram(1);
+}

@@ -1,0 +1,28 @@
+import * "DPair"
+import * "Eq"
+import * "Fin"
+import * "Vec"
+import * "Prelude"
+
+// Pi type: dependent function type — replicate is the canonical example
+// replicate(n: Nat, x: T) -> Vec<T, n> where n flows from value to type index
+function testPi() -> Int {
+  let v: Vec<Int, 4> = replicate(4, 0);
+  return arrayLength(v);
+}
+
+// Sigma type: dependent pair { len: Int, vec: Array<Int> }
+function packVec(v: Array<Int>) -> { len: Int, vec: Array<Int> } {
+  return vecWithLen(v);
+}
+
+// Eq proofs
+function testEq() -> Bool {
+  let proof = refl(42);
+  return proof;
+}
+
+// Fin: bounded index
+function testFin() -> Option<Int> {
+  return mkFin(3, 10);
+}

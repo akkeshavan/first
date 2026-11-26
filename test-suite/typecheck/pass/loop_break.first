@@ -1,0 +1,12 @@
+import * "Prelude"
+
+interaction countdown(n: Int) -> Unit {
+  var i = n;
+  loop {
+    if (i <= 0) {
+      break;
+    } else {
+      i = i - 1;
+    };
+  };
+}

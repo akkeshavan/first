@@ -57,23 +57,50 @@ int FirstString::compare(const FirstString& other) const {
     return 0;
 }
 
+// Returns the byte offset of the nth code point (or data.size() if n >= length).
+static size_t codePointToByteOffset(const std::string& data, size_t cpIndex) {
+    size_t cp = 0;
+    size_t i = 0;
+    while (i < data.size() && cp < cpIndex) {
+        unsigned char c = static_cast<unsigned char>(data[i]);
+        if      ((c & 0x80) == 0x00) i += 1;
+        else if ((c & 0xE0) == 0xC0) i += 2;
+        else if ((c & 0xF0) == 0xE0) i += 3;
+        else if ((c & 0xF8) == 0xF0) i += 4;
+        else                          i += 1; // invalid/continuation byte
+        cp++;
+    }
+    return i;
+}
+
 FirstString FirstString::slice(size_t start, size_t end) const {
     FirstString result;
-    // Simple byte-level slicing for now
-    // TODO: Implement proper UTF-8 code point slicing
-    if (start <= data_.size() && end <= data_.size() && start <= end) {
-        result.data_ = data_.substr(start, end - start);
+    size_t byteStart = codePointToByteOffset(data_, start);
+    size_t byteEnd   = codePointToByteOffset(data_, end);
+    if (byteStart <= data_.size() && byteEnd <= data_.size() && byteStart <= byteEnd) {
+        result.data_ = data_.substr(byteStart, byteEnd - byteStart);
     }
     return result;
 }
 
 char32_t FirstString::charAt(size_t index) const {
-    // Simple implementation - returns byte value
-    // TODO: Implement proper UTF-8 code point extraction
-    if (index < data_.size()) {
-        return static_cast<char32_t>(static_cast<unsigned char>(data_[index]));
-    }
-    return 0;
+    size_t i = codePointToByteOffset(data_, index);
+    if (i >= data_.size()) return 0;
+    unsigned char c = static_cast<unsigned char>(data_[i]);
+    if ((c & 0x80) == 0x00) return static_cast<char32_t>(c);
+    if ((c & 0xE0) == 0xC0 && i + 1 < data_.size())
+        return ((c & 0x1F) << 6)
+             | (static_cast<unsigned char>(data_[i+1]) & 0x3F);
+    if ((c & 0xF0) == 0xE0 && i + 2 < data_.size())
+        return ((c & 0x0F) << 12)
+             | ((static_cast<unsigned char>(data_[i+1]) & 0x3F) << 6)
+             |  (static_cast<unsigned char>(data_[i+2]) & 0x3F);
+    if ((c & 0xF8) == 0xF0 && i + 3 < data_.size())
+        return ((c & 0x07) << 18)
+             | ((static_cast<unsigned char>(data_[i+1]) & 0x3F) << 12)
+             | ((static_cast<unsigned char>(data_[i+2]) & 0x3F) << 6)
+             |  (static_cast<unsigned char>(data_[i+3]) & 0x3F);
+    return static_cast<char32_t>(c);
 }
 
 int64_t FirstString::toInt() const {

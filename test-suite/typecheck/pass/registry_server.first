@@ -1,0 +1,55 @@
+// fir-registry: minimal First package registry server.
+// Runs an HTTP server that serves package metadata for the fir package manager.
+//
+// Usage: fir-registry [port] [packages-dir]
+//   port         Port to listen on (default: 8080)
+//   packages-dir Path to packages directory (default: ./packages)
+//
+// Package layout:
+//   <packages-dir>/<name>/<version>/meta.json
+//   <packages-dir>/<name>/<version>/<name>-<version>.tar.gz
+//
+// meta.json: { "name": "...", "version": "...", "description": "...", "integrity": "sha256:..." }
+
+import * "HttpServer"
+import * "Prelude"
+import * "Strings"
+import * "IO"
+import * "OS"
+
+interaction jsonOk(body: String) -> Int {
+  return httpResponseCreate(200, "{\"Content-Type\":\"application/json\"}", body);
+}
+
+interaction jsonErr(status: Int, msg: String) -> Int {
+  return httpResponseCreate(status, "{\"Content-Type\":\"application/json\"}", "{\"error\":\"" + msg + "\"}");
+}
+
+interaction main() -> Unit {
+  let port: Int = 8080;
+  println("fir-registry listening on port " + intToString(port));
+
+  let server = create("0.0.0.0", port);
+
+  // Health check
+  onGet(server, "/health", function(req: Int) -> Int {
+    return httpResponseCreate(200, "{}", "{\"status\":\"ok\"}");
+  });
+
+  // GET /pkg/:name/latest  →  { version, resolved, integrity }
+  onGet(server, "/pkg/:name/latest", function(req: Int) -> Int {
+    return httpResponseCreate(404, "{}", "{\"error\":\"package not found\"}");
+  });
+
+  // GET /pkg/:name/:version  →  { version, resolved, integrity }
+  onGet(server, "/pkg/:name/:version", function(req: Int) -> Int {
+    return httpResponseCreate(404, "{}", "{\"error\":\"package not found\"}");
+  });
+
+  // POST /publish  →  accept package tarball (requires Authorization header)
+  onPost(server, "/publish", function(req: Int) -> Int {
+    return httpResponseCreate(501, "{}", "{\"error\":\"publish not implemented in this stub\"}");
+  });
+
+  listen(server);
+}

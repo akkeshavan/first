@@ -181,3 +181,16 @@ pass typecheck http_client
 pass typecheck http_server
 pass typecheck net_tcp
 pass typecheck registry_server
+pass typecheck exhaustive_bool
+fail typecheck nonexhaustive_bool
+pass typecheck total_sum
+fail typecheck total_no_decrease
+pass typecheck vec_function
+fail typecheck vec_param_mismatch
+pass typecheck dependent_replicate
+pass typecheck vzip_same_len
+fail typecheck vzip_diff_len
+pass typecheck decreasing_fib
+fail typecheck decreasing_no_decrease
+fail typecheck dependent_head_empty
+pass typecheck dependent_pi_sigma

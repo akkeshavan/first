@@ -508,5 +508,25 @@ private:
     std::unique_ptr<Expr> elseBranch_;
 };
 
+// Propagate expression: `expr?` — unwraps Ok(v) to v, or early-returns Err(e)
+// Valid inside any function/interaction whose return type is Result<_, E>.
+class PropagateExpr : public Expr {
+public:
+    PropagateExpr(const SourceLocation& location, std::unique_ptr<Expr> operand)
+        : Expr(location), operand_(std::move(operand)) {}
+    Expr* getOperand() const { return operand_.get(); }
+    // Type annotations set by the type checker
+    void setOkType(std::unique_ptr<Type> t) { okType_ = std::move(t); }
+    void setErrType(std::unique_ptr<Type> t) { errType_ = std::move(t); }
+    Type* getOkType() const { return okType_.get(); }
+    Type* getErrType() const { return errType_.get(); }
+    void accept(ASTVisitor& visitor) override { visitor.visitPropagateExpr(this); }
+    std::string getNodeType() const override { return "PropagateExpr"; }
+private:
+    std::unique_ptr<Expr> operand_;
+    std::unique_ptr<Type> okType_;
+    std::unique_ptr<Type> errType_;
+};
+
 } // namespace ast
 } // namespace first

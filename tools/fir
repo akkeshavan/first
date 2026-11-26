@@ -1,79 +1,319 @@
 #!/usr/bin/env bash
 # fir - First project manager (like npm/cargo for First)
-# Usage: fir init [dirname] | fir build | fir run
-# Requires firstc and libfirst_runtime on the system (e.g. brew install, or from build).
+# Usage: fir <command> [args]
+#
+# Commands:
+#   init [dirname]        Create a new First project
+#   build                 Compile the project
+#   run                   Build if needed and run the executable
+#   test                  Compile and run all tests/ *.first files
+#   add <name>[@ver]      Add a dependency from the registry
+#   install               Install all declared dependencies
+#   remove <name>         Remove a dependency
+#   update [name]         Update dep(s) to latest compatible version
+#   publish               Pack and publish to registry (requires FIR_TOKEN)
 
 set -e
 FIR_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$FIR_DIR")" && pwd)"
 
+FIR_REGISTRY="${FIR_REGISTRY:-https://registry.firstlang.dev}"
+FIR_CACHE="${FIR_CACHE:-$HOME/.fir/cache}"
+
 cmd="${1:-}"
 arg="${2:-}"
 
-# Find firstc (PATH or relative to this script's repo)
+# ── locate firstc ────────────────────────────────────────────────────────────
+
 find_firstc() {
-  if command -v firstc >/dev/null 2>&1; then
-    command -v firstc
-    return
-  fi
+  if command -v firstc >/dev/null 2>&1; then command -v firstc; return; fi
   local build_bin="$PROJECT_ROOT/build/bin/firstc"
-  if [[ -x "$build_bin" ]]; then
-    echo "$build_bin"
-    return
+  if [[ -x "$build_bin" ]]; then echo "$build_bin"; return; fi
+  echo ""
+}
+
+firstc_prefix() {
+  local fc; fc="$(find_firstc)"
+  [[ -z "$fc" ]] && echo "" && return
+  local bindir; bindir="$(dirname "$fc")"
+  cd "$bindir/.." && pwd
+}
+
+export_library_path() {
+  local prefix; prefix="$(firstc_prefix)"
+  [[ -n "$prefix" ]] && export LIBRARY_PATH="${prefix}/lib:${LIBRARY_PATH:-}"
+}
+
+# ── JSON helpers (python3) ───────────────────────────────────────────────────
+
+py3() { python3 "$@" 2>/dev/null; }
+
+json_get() {
+  local file="$1" key="$2"
+  py3 -c "
+import json,sys
+try:
+  d=json.load(open(sys.argv[1]))
+  v=d.get(sys.argv[2],'')
+  print(json.dumps(v) if isinstance(v,dict) else v)
+except: pass
+" "$file" "$key"
+}
+
+json_get_raw() {
+  local json="$1" key="$2"
+  py3 -c "
+import json,sys
+try:
+  d=json.loads(sys.argv[1])
+  v=d.get(sys.argv[2],'')
+  print(json.dumps(v) if isinstance(v,(dict,list)) else v)
+except: pass
+" "$json" "$key"
+}
+
+json_set_key() {
+  local file="$1" key="$2" value="$3"
+  py3 - "$file" "$key" "$value" <<'PY'
+import json,sys
+f=sys.argv[1]; k=sys.argv[2]; v=sys.argv[3]
+d=json.load(open(f))
+# try to parse as JSON (for objects/numbers), fall back to string
+try: d[k]=json.loads(v)
+except: d[k]=v
+open(f,'w').write(json.dumps(d,indent=2)+'\n')
+PY
+}
+
+json_set_nested() {
+  # json_set_nested <file> <top_key> <sub_key> <value>
+  local file="$1" top="$2" sub="$3" value="$4"
+  py3 - "$file" "$top" "$sub" "$value" <<'PY'
+import json,sys
+f,top,sub,v=sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4]
+d=json.load(open(f))
+if top not in d or not isinstance(d[top],dict): d[top]={}
+try: d[top][sub]=json.loads(v)
+except: d[top][sub]=v
+open(f,'w').write(json.dumps(d,indent=2)+'\n')
+PY
+}
+
+json_del_nested() {
+  local file="$1" top="$2" sub="$3"
+  py3 - "$file" "$top" "$sub" <<'PY'
+import json,sys
+f,top,sub=sys.argv[1],sys.argv[2],sys.argv[3]
+d=json.load(open(f))
+if top in d and isinstance(d[top],dict): d[top].pop(sub,None)
+open(f,'w').write(json.dumps(d,indent=2)+'\n')
+PY
+}
+
+json_keys() {
+  local file="$1" top="$2"
+  py3 - "$file" "$top" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+sec=d.get(sys.argv[2],{})
+for k in (sec if isinstance(sec,dict) else {}): print(k)
+PY
+}
+
+# ── fir.json helpers ─────────────────────────────────────────────────────────
+
+find_project_dir() {
+  if [[ -f "$PWD/fir.json" ]]; then echo "$PWD"; return; fi
+  if [[ -f "$(dirname "$PWD")/fir.json" ]] && [[ "$(basename "$PWD")" == "src" ]]; then
+    dirname "$PWD"; return
   fi
   echo ""
 }
 
-# Prefix where libfirst_runtime.a lives (parent of bin/ or build/ when firstc is in build/bin)
-firstc_prefix() {
-  local fc="$(find_firstc)"
-  [[ -z "$fc" ]] && echo "" && return
-  local bindir="$(dirname "$fc")"
-  echo "$(cd "$bindir/.." && pwd)"
-}
-
-# Ensure LIBRARY_PATH includes runtime so firstc's linker finds libfirst_runtime.a
-export_library_path() {
-  local prefix="$(firstc_prefix)"
-  if [[ -n "$prefix" ]]; then
-    export LIBRARY_PATH="${prefix}/lib:${LIBRARY_PATH:-}"
+require_project_dir() {
+  local d; d="$(find_project_dir)"
+  if [[ -z "$d" ]]; then
+    echo "fir: no fir.json found in current directory or parent"
+    exit 1
   fi
+  echo "$d"
 }
 
-read_fir_json() {
-  local dir="${1:-.}"
-  if [[ -f "$dir/fir.json" ]]; then
-    cat "$dir/fir.json"
+# ── semver ───────────────────────────────────────────────────────────────────
+
+semver_parts() {
+  local ver="${1#v}"
+  local major=0 minor=0 patch=0
+  IFS=. read -r major minor patch <<< "$ver"
+  echo "${major:-0} ${minor:-0} ${patch:-0}"
+}
+
+semver_lte() {
+  local a b
+  read -r -a a <<< "$(semver_parts "$1")"
+  read -r -a b <<< "$(semver_parts "$2")"
+  if   [[ ${a[0]} -lt ${b[0]} ]]; then return 0
+  elif [[ ${a[0]} -gt ${b[0]} ]]; then return 1
+  elif [[ ${a[1]} -lt ${b[1]} ]]; then return 0
+  elif [[ ${a[1]} -gt ${b[1]} ]]; then return 1
+  elif [[ ${a[2]} -le ${b[2]} ]]; then return 0
+  else return 1; fi
+}
+
+semver_satisfies() {
+  local req="$1" ver="$2"
+  local base a b
+  read -r -a a <<< "$(semver_parts "$ver")"
+  case "$req" in
+    "^"*)
+      base="${req#^}"
+      read -r -a b <<< "$(semver_parts "$base")"
+      if ! semver_lte "$base" "$ver"; then return 1; fi
+      if   [[ ${b[0]} -gt 0 ]]; then [[ ${a[0]} -eq ${b[0]} ]]
+      elif [[ ${b[1]} -gt 0 ]]; then [[ ${a[0]} -eq 0 ]] && [[ ${a[1]} -eq ${b[1]} ]]
+      else [[ "$ver" == "$base" ]]; fi
+      ;;
+    "~"*)
+      base="${req#~}"
+      read -r -a b <<< "$(semver_parts "$base")"
+      semver_lte "$base" "$ver" && [[ ${a[0]} -eq ${b[0]} ]] && [[ ${a[1]} -eq ${b[1]} ]]
+      ;;
+    "latest"|"*") return 0 ;;
+    *) [[ "$ver" == "$req" ]] ;;
+  esac
+}
+
+# ── lock file ────────────────────────────────────────────────────────────────
+
+lock_read_version() {
+  local lock="$1" name="$2"
+  [[ -f "$lock" ]] || { echo ""; return; }
+  py3 - "$lock" "$name" <<'PY'
+import json,sys
+try:
+  d=json.load(open(sys.argv[1]))
+  print(d.get('packages',{}).get(sys.argv[2],{}).get('version',''))
+except: pass
+PY
+}
+
+lock_write_entry() {
+  local lock="$1" name="$2" version="$3" resolved="$4" integrity="$5"
+  py3 - "$lock" "$name" "$version" "$resolved" "$integrity" <<'PY'
+import json,sys,os
+f,n,v,r,i=sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5]
+d={"lockfileVersion":1,"packages":{}}
+if os.path.exists(f):
+  try: d=json.load(open(f))
+  except: pass
+if 'packages' not in d or not isinstance(d['packages'],dict): d['packages']={}
+d['packages'][n]={"version":v,"resolved":r,"integrity":i}
+open(f,'w').write(json.dumps(d,indent=2)+'\n')
+PY
+}
+
+lock_remove_entry() {
+  local lock="$1" name="$2"
+  [[ -f "$lock" ]] || return 0
+  py3 - "$lock" "$name" <<'PY'
+import json,sys
+f,n=sys.argv[1],sys.argv[2]
+d=json.load(open(f))
+d.get('packages',{}).pop(n,None)
+open(f,'w').write(json.dumps(d,indent=2)+'\n')
+PY
+}
+
+# ── registry helpers ─────────────────────────────────────────────────────────
+
+registry_get() {
+  local path="$1"
+  if command -v curl >/dev/null 2>&1; then
+    curl -sf --max-time 10 "$FIR_REGISTRY/$path" 2>/dev/null || echo ""
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- --timeout=10 "$FIR_REGISTRY/$path" 2>/dev/null || echo ""
   else
-    echo "{}"
+    echo ""
   fi
 }
 
-# Simple JSON value extraction (name or main)
-json_get() {
-  local json="$1"
-  local key="$2"
-  echo "$json" | sed -n "s/.*\"$key\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -1
+registry_post() {
+  local path="$1" token="$2" tarball="$3"
+  if command -v curl >/dev/null 2>&1; then
+    curl -sf --max-time 30 -X POST \
+      -H "Authorization: Bearer $token" \
+      -F "package=@$tarball" \
+      "$FIR_REGISTRY/$path" 2>/dev/null || echo ""
+  else
+    echo ""
+  fi
 }
+
+resolve_version() {
+  local name="$1" req="$2"
+  if [[ "$req" == "latest" ]] || [[ "$req" == "*" ]]; then
+    local resp; resp="$(registry_get "pkg/$name/latest")"
+    [[ -z "$resp" ]] && { echo ""; return; }
+    json_get_raw "$resp" "version"
+  else
+    echo "${req#^}" | sed 's/[^0-9.]//g'
+  fi
+}
+
+# ── build with deps ──────────────────────────────────────────────────────────
+
+build_lib_path() {
+  local dir="$1"
+  local lock="$dir/fir.lock"
+  local extra=""
+  if [[ -f "$lock" ]]; then
+    while IFS= read -r name; do
+      [[ -z "$name" ]] && continue
+      local ver; ver="$(lock_read_version "$lock" "$name")"
+      [[ -z "$ver" ]] && continue
+      local cache_dir="$FIR_CACHE/$name/$ver"
+      [[ -d "$cache_dir/lib" ]] && extra="$extra:$cache_dir/lib"
+      [[ -d "$cache_dir/src" ]] && extra="$extra:$cache_dir/src"
+      [[ -d "$cache_dir" ]] && extra="$extra:$cache_dir"
+    done < <(py3 - "$lock" <<'PY'
+import json,sys
+try:
+  d=json.load(open(sys.argv[1]))
+  for k in d.get('packages',{}): print(k)
+except: pass
+PY
+)
+  fi
+  echo "$extra"
+}
+
+# ── commands ─────────────────────────────────────────────────────────────────
 
 cmd_init() {
   local dirname="${arg:-first-app}"
-  if [[ -e "$dirname" ]]; then
-    echo "fir: '$dirname' already exists"
-    exit 1
-  fi
-  mkdir -p "$dirname/src"
+  if [[ -e "$dirname" ]]; then echo "fir: '$dirname' already exists"; exit 1; fi
+  mkdir -p "$dirname/src" "$dirname/tests"
   cat > "$dirname/fir.json" <<EOF
 {
   "name": "$(echo "$dirname" | sed 's/[^a-zA-Z0-9_-]/-/g')",
-  "main": "src/main.first"
+  "version": "0.1.0",
+  "description": "",
+  "author": "",
+  "license": "MIT",
+  "main": "src/main.first",
+  "dependencies": {}
 }
 EOF
   cat > "$dirname/src/main.first" <<'EOF'
-// First app - run with: fir run
-
+// First app — run with: fir run
 interaction main() -> Unit {
-    print("Hello from First!");
+    println("Hello from First!");
+}
+EOF
+  cat > "$dirname/tests/hello_test.first" <<'EOF'
+// Basic test — fir test compiles and runs every *.first in tests/
+interaction main() -> Unit {
+    println("test: ok");
 }
 EOF
   cat > "$dirname/.gitignore" <<'EOF'
@@ -82,47 +322,40 @@ build/
 *.o
 EOF
   echo "Created project: $dirname"
-  echo "  fir.json, src/main.first, .gitignore"
+  echo "  fir.json, src/main.first, tests/hello_test.first, .gitignore"
   echo "Next: cd $dirname && fir build && fir run"
 }
 
 cmd_build() {
-  local dir="${FIR_DIR}"
-  # If we're inside a project (fir.json here or parent), use it
-  if [[ -f "$PWD/fir.json" ]]; then
-    dir="$PWD"
-  elif [[ -f "$(dirname "$PWD")/fir.json" ]] && [[ "$(basename "$PWD")" == "src" ]]; then
-    dir="$(dirname "$PWD")"
+  local dir; dir="$(find_project_dir)"
+  [[ -z "$dir" ]] && dir="$FIR_DIR"
+
+  # Detect C++/CMake projects and bail out with a helpful message
+  if [[ -f "$dir/CMakeLists.txt" ]]; then
+    echo "fir: This project uses CMake (CMakeLists.txt found)."
+    echo "     'fir build' is for First source projects (src/main.first)."
+    echo "     To build this project: cmake -S . -B build && cmake --build build"
+    exit 1
   fi
 
-  local json="$(read_fir_json "$dir")"
-  local name="$(json_get "$json" "name")"
-  local main="$(json_get "$json" "main")"
-  [[ -z "$name" ]] && name="app"
-  [[ -z "$main" ]] && main="src/main.first"
+  local json_file="$dir/fir.json"
+  local name; name="$(json_get "$json_file" "name")"; [[ -z "$name" ]] && name="app"
+  local main; main="$(json_get "$json_file" "main")"; [[ -z "$main" ]] && main="src/main.first"
 
   if [[ ! -f "$dir/$main" ]]; then
-    echo "fir: main file not found: $dir/$main"
-    exit 1
+    echo "fir: main file not found: $dir/$main"; exit 1
   fi
-
-  local firstc="$(find_firstc)"
+  local firstc; firstc="$(find_firstc)"
   if [[ -z "$firstc" ]]; then
-    echo "fir: firstc not found. Install the First compiler (e.g. brew install from repo, or build from source)."
-    exit 1
+    echo "fir: firstc not found. Install the First compiler."; exit 1
   fi
 
   mkdir -p "$dir/build"
-  # firstc finds modules via cwd or FIRST_LIB_PATH. Set FIRST_LIB_PATH to repo lib/ so Prelude is found.
-  local prefix="$(firstc_prefix)"
-  if [[ -z "$prefix" ]]; then
-    echo "fir: cannot find firstc runtime prefix"
-    exit 1
-  fi
+  local prefix; prefix="$(firstc_prefix)"
   export_library_path
-  export FIRST_LIB_PATH="${PROJECT_ROOT}/lib"
+  local dep_paths; dep_paths="$(build_lib_path "$dir")"
+  export FIRST_LIB_PATH="${PROJECT_ROOT}/lib${dep_paths}"
   echo "Building $name..."
-  # Run firstc from project dir so relative imports (e.g. ./src/compute) resolve correctly
   if (cd "$dir" && "$firstc" "$main" -o "build/$name"); then
     echo "Built: $dir/build/$name"
   else
@@ -131,34 +364,274 @@ cmd_build() {
 }
 
 cmd_run() {
-  local dir="${FIR_DIR}"
-  if [[ -f "$PWD/fir.json" ]]; then
-    dir="$PWD"
-  elif [[ -f "$(dirname "$PWD")/fir.json" ]] && [[ "$(basename "$PWD")" == "src" ]]; then
-    dir="$(dirname "$PWD")"
-  fi
-
-  local json="$(read_fir_json "$dir")"
-  local name="$(json_get "$json" "name")"
-  [[ -z "$name" ]] && name="app"
-
+  local dir; dir="$(find_project_dir)"
+  [[ -z "$dir" ]] && dir="$FIR_DIR"
+  local json_file="$dir/fir.json"
+  local name; name="$(json_get "$json_file" "name")"; [[ -z "$name" ]] && name="app"
   if [[ ! -x "$dir/build/$name" ]]; then
-    echo "fir: not built. Running fir build..."
-    (cd "$dir" && cmd_build)
+    echo "fir: not built yet — running fir build..."
+    (cmd_build)
   fi
   exec "$dir/build/$name"
 }
 
+cmd_test() {
+  local dir; dir="$(require_project_dir)"
+  local tests_dir="$dir/tests"
+  if [[ ! -d "$tests_dir" ]]; then
+    echo "fir: no tests/ directory found"; exit 0
+  fi
+  local firstc; firstc="$(find_firstc)"
+  if [[ -z "$firstc" ]]; then
+    echo "fir: firstc not found"; exit 1
+  fi
+  export_library_path
+  local dep_paths; dep_paths="$(build_lib_path "$dir")"
+  export FIRST_LIB_PATH="${PROJECT_ROOT}/lib${dep_paths}"
+
+  local pass=0 fail=0 total=0
+  while IFS= read -r tf; do
+    [[ -z "$tf" ]] && continue
+    total=$((total+1))
+    local base; base="$(basename "$tf" .first)"
+    local out; out="$(mktemp /tmp/fir_test_XXXXXX)"
+    echo -n "  test: $base ... "
+    if (cd "$dir" && "$firstc" "$tf" -o "$out" >/dev/null 2>&1) && "$out" >/dev/null 2>&1; then
+      echo "ok"; pass=$((pass+1))
+    else
+      echo "FAIL"; fail=$((fail+1))
+    fi
+    rm -f "$out"
+  done < <(find "$tests_dir" -name "*.first" | sort)
+
+  echo ""
+  echo "Tests: $pass/$total passed$([ $fail -gt 0 ] && echo ", $fail failed" || true)"
+  [[ $fail -gt 0 ]] && exit 1 || exit 0
+}
+
+cmd_add() {
+  local dir; dir="$(require_project_dir)"
+  local spec="$arg"
+  if [[ -z "$spec" ]]; then echo "fir: usage: fir add <name>[@version]"; exit 1; fi
+
+  local name version
+  if [[ "$spec" == *"@"* ]]; then
+    name="${spec%%@*}"; version="${spec#*@}"
+  else
+    name="$spec"; version="latest"
+  fi
+
+  echo "Fetching $name@$version from registry..."
+  local resp
+  if [[ "$version" == "latest" ]]; then
+    resp="$(registry_get "pkg/$name/latest")"
+  else
+    resp="$(registry_get "pkg/$name/$version")"
+  fi
+
+  if [[ -z "$resp" ]]; then
+    echo "fir: registry unavailable or package '$name' not found."
+    echo "     Set FIR_REGISTRY to a local registry URL for testing."
+    echo "     Adding $name@$version to fir.json without downloading."
+    [[ "$version" == "latest" ]] && version="0.0.0"
+    json_set_nested "$dir/fir.json" "dependencies" "$name" "\"^$version\""
+    echo "Added $name@^$version to fir.json (not cached — install when registry is available)"
+    return 0
+  fi
+
+  local resolved_version; resolved_version="$(json_get_raw "$resp" "version")"
+  local resolved_url; resolved_url="$(json_get_raw "$resp" "resolved")"
+  local integrity; integrity="$(json_get_raw "$resp" "integrity")"
+  [[ -z "$resolved_version" ]] && resolved_version="$version"
+
+  local cache_dir="$FIR_CACHE/$name/$resolved_version"
+  if [[ ! -d "$cache_dir" ]]; then
+    mkdir -p "$cache_dir"
+    if [[ -n "$resolved_url" ]]; then
+      echo "Downloading $resolved_url..."
+      local tarball; tarball="$(mktemp /tmp/fir_pkg_XXXXXX.tar.gz)"
+      if command -v curl >/dev/null 2>&1; then
+        curl -sfL --max-time 60 "$resolved_url" -o "$tarball" 2>/dev/null || true
+      fi
+      if [[ -s "$tarball" ]]; then
+        tar -xzf "$tarball" -C "$cache_dir" --strip-components=1 2>/dev/null || true
+        echo "Cached to $cache_dir"
+      fi
+      rm -f "$tarball"
+    fi
+  else
+    echo "Already cached: $cache_dir"
+  fi
+
+  json_set_nested "$dir/fir.json" "dependencies" "$name" "\"^$resolved_version\""
+  lock_write_entry "$dir/fir.lock" "$name" "$resolved_version" "${resolved_url:-}" "${integrity:-}"
+  echo "Added $name@^$resolved_version"
+}
+
+cmd_install() {
+  local dir; dir="$(require_project_dir)"
+  local json_file="$dir/fir.json"
+  local lock="$dir/fir.lock"
+
+  local deps_json; deps_json="$(json_get "$json_file" "dependencies")"
+  if [[ -z "$deps_json" ]] || [[ "$deps_json" == "{}" ]]; then
+    echo "No dependencies declared."; return 0
+  fi
+
+  local names
+  names="$(py3 -c "import json,sys; d=json.loads(sys.argv[1]); [print(k) for k in d]" "$deps_json")"
+
+  local installed=0
+  while IFS= read -r name; do
+    [[ -z "$name" ]] && continue
+    local req; req="$(py3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d.get(sys.argv[2],''))" "$deps_json" "$name")"
+
+    local ver; ver="$(lock_read_version "$lock" "$name")"
+    if [[ -z "$ver" ]]; then
+      ver="$(resolve_version "$name" "$req")"
+    fi
+    if [[ -z "$ver" ]]; then
+      echo "  $name: cannot resolve version (registry unavailable)"
+      continue
+    fi
+
+    local cache_dir="$FIR_CACHE/$name/$ver"
+    if [[ -d "$cache_dir" ]]; then
+      echo "  $name@$ver: already cached"
+    else
+      echo "  $name@$ver: downloading..."
+      mkdir -p "$cache_dir"
+      local tarball_url="$FIR_REGISTRY/pkg/$name/$ver/$name-$ver.tar.gz"
+      local tarball; tarball="$(mktemp /tmp/fir_pkg_XXXXXX.tar.gz)"
+      command -v curl >/dev/null 2>&1 && curl -sfL --max-time 60 "$tarball_url" -o "$tarball" 2>/dev/null || true
+      if [[ -s "$tarball" ]]; then
+        tar -xzf "$tarball" -C "$cache_dir" --strip-components=1 2>/dev/null || true
+        echo "    cached to $cache_dir"
+      else
+        echo "    warning: could not download $name@$ver (registry unavailable)"
+      fi
+      rm -f "$tarball"
+    fi
+    lock_write_entry "$lock" "$name" "$ver" "$FIR_REGISTRY/pkg/$name/$ver/$name-$ver.tar.gz" ""
+    installed=$((installed+1))
+  done <<< "$names"
+  echo "Done. $installed package(s) processed."
+}
+
+cmd_remove() {
+  local dir; dir="$(require_project_dir)"
+  local name="$arg"
+  [[ -z "$name" ]] && { echo "fir: usage: fir remove <name>"; exit 1; }
+  json_del_nested "$dir/fir.json" "dependencies" "$name"
+  lock_remove_entry "$dir/fir.lock" "$name"
+  echo "Removed $name from fir.json and fir.lock"
+}
+
+cmd_update() {
+  local dir; dir="$(require_project_dir)"
+  local json_file="$dir/fir.json"
+  local lock="$dir/fir.lock"
+  local target="$arg"  # empty = all
+
+  local deps_json; deps_json="$(json_get "$json_file" "dependencies")"
+  [[ -z "$deps_json" ]] || [[ "$deps_json" == "{}" ]] && { echo "No dependencies."; return 0; }
+
+  local names
+  if [[ -n "$target" ]]; then
+    names="$target"
+  else
+    names="$(py3 -c "import json,sys; d=json.loads(sys.argv[1]); [print(k) for k in d]" "$deps_json")"
+  fi
+
+  while IFS= read -r name; do
+    [[ -z "$name" ]] && continue
+    echo -n "  $name: checking latest... "
+    local resp; resp="$(registry_get "pkg/$name/latest")"
+    if [[ -z "$resp" ]]; then echo "skipped (registry unavailable)"; continue; fi
+    local latest; latest="$(json_get_raw "$resp" "version")"
+    local resolved; resolved="$(json_get_raw "$resp" "resolved")"
+    local integrity; integrity="$(json_get_raw "$resp" "integrity")"
+    echo "$latest"
+
+    local cache_dir="$FIR_CACHE/$name/$latest"
+    if [[ ! -d "$cache_dir" ]]; then
+      mkdir -p "$cache_dir"
+      local tarball; tarball="$(mktemp /tmp/fir_pkg_XXXXXX.tar.gz)"
+      [[ -n "$resolved" ]] && command -v curl >/dev/null && curl -sfL --max-time 60 "$resolved" -o "$tarball" 2>/dev/null || true
+      [[ -s "$tarball" ]] && tar -xzf "$tarball" -C "$cache_dir" --strip-components=1 2>/dev/null || true
+      rm -f "$tarball"
+    fi
+    lock_write_entry "$lock" "$name" "$latest" "${resolved:-}" "${integrity:-}"
+  done <<< "$names"
+  echo "Update complete."
+}
+
+cmd_publish() {
+  local dir; dir="$(require_project_dir)"
+  local token="${FIR_TOKEN:-}"
+  if [[ -z "$token" ]] && [[ -f "$HOME/.fir/token" ]]; then
+    token="$(cat "$HOME/.fir/token")"
+  fi
+  if [[ -z "$token" ]]; then
+    echo "fir: publish requires FIR_TOKEN env var or ~/.fir/token"
+    exit 1
+  fi
+
+  local json_file="$dir/fir.json"
+  local name; name="$(json_get "$json_file" "name")"
+  local version; version="$(json_get "$json_file" "version")"
+  [[ -z "$name" ]] && { echo "fir: fir.json missing 'name'"; exit 1; }
+  [[ -z "$version" ]] && { echo "fir: fir.json missing 'version'"; exit 1; }
+
+  local tarball; tarball="$(mktemp /tmp/fir_publish_XXXXXX.tar.gz)"
+  echo "Packing $name@$version..."
+  (cd "$dir" && tar -czf "$tarball" \
+    --exclude='.git' --exclude='build' --exclude='.fir' --exclude='*.o' \
+    .) 2>/dev/null
+
+  echo "Publishing to $FIR_REGISTRY..."
+  local resp; resp="$(registry_post "publish" "$token" "$tarball")"
+  rm -f "$tarball"
+  if [[ -z "$resp" ]]; then
+    echo "fir: publish failed (registry unavailable or auth error)"
+    exit 1
+  fi
+  echo "Published $name@$version"
+  echo "$resp"
+}
+
+# ── dispatch ─────────────────────────────────────────────────────────────────
+
 case "$cmd" in
-  init)   cmd_init ;;
-  build)  cmd_build ;;
-  run)    cmd_run ;;
+  init)    cmd_init ;;
+  build)   cmd_build ;;
+  run)     cmd_run ;;
+  test)    cmd_test ;;
+  add)     cmd_add ;;
+  install) cmd_install ;;
+  remove)  cmd_remove ;;
+  update)  cmd_update ;;
+  publish) cmd_publish ;;
   *)
-    echo "fir - First project manager"
-    echo "Usage: fir init [dirname] | fir build | fir run"
-    echo "  init [dirname]  Create a new First project (default: first-app)"
-    echo "  build           Compile the project (uses fir.json, main entry)"
-    echo "  run             Build if needed and run the executable"
+    echo "fir — First project manager"
+    echo ""
+    echo "Usage: fir <command> [args]"
+    echo ""
+    echo "Commands:"
+    echo "  init [dirname]        Create a new First project"
+    echo "  build                 Compile the project"
+    echo "  run                   Build if needed and run the executable"
+    echo "  test                  Compile and run all tests/*.first files"
+    echo "  add <name>[@version]  Add a dependency from the registry"
+    echo "  install               Install all declared dependencies"
+    echo "  remove <name>         Remove a dependency"
+    echo "  update [name]         Update dep(s) to latest compatible version"
+    echo "  publish               Pack and publish to registry"
+    echo ""
+    echo "Environment:"
+    echo "  FIR_REGISTRY   Registry URL (default: https://registry.firstlang.dev)"
+    echo "  FIR_CACHE      Cache directory (default: ~/.fir/cache)"
+    echo "  FIR_TOKEN      Auth token for fir publish"
     exit 0
     ;;
 esac

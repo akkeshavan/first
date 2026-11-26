@@ -1,0 +1,7 @@
+// OS module: command-line args, environment variables, process control.
+// All declarations are interactions.
+module OS;
+
+export interaction getArgs() -> Array<String>;
+export interaction getEnv(key: String) -> String;
+export interaction exitProgram(code: Int) -> Unit;

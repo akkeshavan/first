@@ -1,0 +1,16 @@
+// HashMap<K, V>: mutable hash map dispatching on key type K.
+// Use `let m: HashMap<String, Int> = newMap();` or `HashMap<Int, V>` for int keys.
+// Import with: import * "HashMap"
+module HashMap;
+
+type HashMap<K, V> = Int;
+
+export interaction newMap() -> Int;
+export interaction mapInsert(m: Int, key: Int, value: Int) -> Unit;
+export interaction mapGet(m: Int, key: Int) -> Int;
+export interaction mapContains(m: Int, key: Int) -> Bool;
+export interaction mapRemove(m: Int, key: Int) -> Unit;
+export interaction mapSize(m: Int) -> Int;
+export interaction mapKeys(m: Int) -> Array<Int>;
+export interaction mapValues(m: Int) -> Array<Int>;
+export interaction mapFree(m: Int) -> Unit;

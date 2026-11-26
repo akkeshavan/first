@@ -44,6 +44,9 @@ set(RUNTIME_SOURCES
     src/runtime/date.cpp
     src/runtime/stdlib.cpp
     src/runtime/task.cpp
+    src/runtime/channel.cpp
+    src/runtime/json.cpp
+    src/runtime/hashmap.cpp
 )
 
 # Create runtime library

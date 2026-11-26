@@ -1,0 +1,5 @@
+extern interaction io_effect(s: String) -> Unit;
+
+function bad() -> Unit {
+  io_effect("x");
+}

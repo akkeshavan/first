@@ -184,6 +184,40 @@ private:
     std::vector<std::unique_ptr<SelectBranch>> branches_;
 };
 
+// loop { stmts } — infinite loop, interaction-only; exit with break
+class LoopStmt : public Stmt {
+public:
+    LoopStmt(const SourceLocation& location,
+             std::vector<std::unique_ptr<Stmt>> body)
+        : Stmt(location), body_(std::move(body)) {}
+
+    const std::vector<std::unique_ptr<Stmt>>& getBody() const { return body_; }
+    void accept(ASTVisitor& visitor) override { visitor.visitLoopStmt(this); }
+    std::string getNodeType() const override { return "LoopStmt"; }
+private:
+    std::vector<std::unique_ptr<Stmt>> body_;
+};
+
+// break — exits the nearest enclosing loop; interaction-only
+class BreakStmt : public Stmt {
+public:
+    explicit BreakStmt(const SourceLocation& location) : Stmt(location) {}
+    void accept(ASTVisitor& visitor) override { visitor.visitBreakStmt(this); }
+    std::string getNodeType() const override { return "BreakStmt"; }
+};
+
+// decreasing(expr) — termination measure for 'total function'
+class DecreasingStmt : public Stmt {
+public:
+    DecreasingStmt(const SourceLocation& location, std::unique_ptr<Expr> measure)
+        : Stmt(location), measure_(std::move(measure)) {}
+    Expr* getMeasure() const { return measure_.get(); }
+    void accept(ASTVisitor& visitor) override { (void)visitor; }
+    std::string getNodeType() const override { return "DecreasingStmt"; }
+private:
+    std::unique_ptr<Expr> measure_;
+};
+
 // Block expression (Rust-style): { stmt* expr? } — value is last expr or Unit
 class BlockExpr : public Expr {
 public:

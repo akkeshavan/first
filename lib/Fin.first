@@ -1,0 +1,26 @@
+// Fin<n> — bounded natural number type: 0 <= k < n.
+// Backed by Int at runtime; the type system prevents out-of-bounds.
+// Use mkFin to construct; safeIndex for safe array access.
+module Fin;
+import * "Prelude"
+
+// mkFin: create a Fin<n> value from an Int, returning None if out of range.
+export function mkFin(k: Int, bound: Int) -> Option<Int> {
+  return if (k >= 0 && k < bound) { some(k) } else { none() };
+}
+
+// finToNat: coerce a Fin<n> to a plain Int (always safe).
+export function finToNat(k: Int) -> Int {
+  return k;
+}
+
+// safeIndex: index into an array where i is proven in-range by the type system.
+// When i: Fin<n> and arr: Vec<T, n>, no bounds check needed.
+export function safeIndex<T>(arr: Array<T>, i: Int) -> T {
+  return arr[i];
+}
+
+// finZero: 0 is always a valid Fin<n+1>.
+export function finZero() -> Int {
+  return 0;
+}

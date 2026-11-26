@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-test-macos:
+    name: Build & Test (macOS arm64)
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew install cmake llvm antlr4-cpp-runtime bdw-gc z3
+          brew install antlr
+          pip3 install antlr4-tools
+
+      - name: Configure
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR="$(brew --prefix llvm)/lib/cmake/llvm" \
+            -DBUILD_TESTS=ON \
+            -DBUILD_EXAMPLES=OFF \
+            -DFIRST_USE_GC=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: cd build && ./bin/test_compiler
+
+  build-test-linux:
+    name: Build & Test (Linux x86_64)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential cmake python3 python3-pip \
+            libgc-dev uuid-dev pkg-config default-jre wget
+
+      - name: Install LLVM 15 (official script)
+        run: |
+          wget -qO - https://apt.llvm.org/llvm.sh | sudo bash -s 15
+          echo "LLVM_DIR=/usr/lib/llvm-15/lib/cmake/llvm" >> "$GITHUB_ENV"
+
+      - name: Install ANTLR4 C++ runtime
+        run: |
+          # libantlr4-runtime-dev is in Ubuntu 22.04 universe
+          sudo add-apt-repository universe -y
+          sudo apt-get update -qq
+          sudo apt-get install -y libantlr4-runtime-dev
+
+      - name: Install ANTLR4 tool (antlr4-tools via pip, version 4.9.3 to match runtime)
+        run: |
+          pip3 install antlr4-tools
+          # antlr4-tools installs the antlr4 wrapper; ensure it's on PATH
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # Pin the ANTLR jar version to match libantlr4-runtime-dev
+          echo "ANTLR4_TOOLS_ANTLR_VERSION=4.9.3" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR="$LLVM_DIR" \
+            -DBUILD_TESTS=ON \
+            -DBUILD_EXAMPLES=OFF
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: cd build && ./bin/test_compiler

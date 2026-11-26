@@ -1,0 +1,19 @@
+import * "Json"
+import * "Prelude"
+
+interaction main() -> Unit {
+  let v: JsonValue = JsonNull();
+  let b: JsonValue = JsonBool(true);
+  let num: JsonValue = JsonNumber(3.14);
+  let s: JsonValue = JsonString("hello");
+
+  println(valueToJson(v));
+  println(valueToJson(b));
+  println(valueToJson(num));
+  println(valueToJson(s));
+
+  // Recursive case: JsonArray containing multiple JsonValues
+  let items: Array<JsonValue> = [JsonNull(), JsonBool(false), JsonNumber(42.0)];
+  let arr: JsonValue = JsonArray(items);
+  println(valueToJson(arr));
+}

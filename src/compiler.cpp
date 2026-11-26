@@ -212,7 +212,7 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
     parser::TokenStreamAdapter tokenAdapter(tokens, virtualFile);
     parser::FirstParser parser(tokenAdapter, *errorReporter_, virtualFile);
     ast_ = parser.parseProgram();
-    
+
     if (!ast_) {
         errorReporter_->error(
             SourceLocation(1, 1, virtualFile),
@@ -220,7 +220,7 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
         );
         return false;
     }
-    
+
     // Phase 2.3: Validate AST structure
     ast::ASTValidator validator(*errorReporter_);
     if (!validator.validate(ast_.get())) {
@@ -261,7 +261,7 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
         }
 
         // 3.0: Generate implementations for #derive(ToString, Eq, Ord)
-        semantic::runDerivePass(ast_.get());
+        semantic::runDerivePass(ast_.get(), errorReporter_.get());
 
         // 3.1/3.2: Type checking and semantic restrictions (including multi-module:
         // TypeChecker resolves imported symbols via moduleResolver when set).
@@ -432,7 +432,7 @@ bool Compiler::writeObjectToFile(const std::string& filename) {
     irModule_->setTargetTriple(targetTriple);
 
     std::string err;
-    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(targetTripleStr, err);
+    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(targetTriple, err);
     if (!target) {
         errorReporter_->error(
             SourceLocation(1, 1, filename),

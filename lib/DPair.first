@@ -1,0 +1,28 @@
+// DPair<A, B> — dependent pair Σ(x: A, B).
+// At runtime backed by a plain record { fst: A, snd: B }.
+// The dependency A → B is tracked by convention, enforced at construction.
+module DPair;
+import * "Prelude"
+
+export function dpair<A, B>(fst: A, snd: B) -> { fst: A, snd: B } {
+  return { fst: fst, snd: snd };
+}
+
+export function dFst<A, B>(p: { fst: A, snd: B }) -> A {
+  return p.fst;
+}
+
+export function dSnd<A, B>(p: { fst: A, snd: B }) -> B {
+  return p.snd;
+}
+
+// vecWithLen: pack a Vec together with its runtime length as a dependent pair.
+// Useful for passing length-indexed vectors across API boundaries.
+export function vecWithLen<T>(v: Array<T>) -> { len: Int, vec: Array<T> } {
+  return { len: arrayLength(v), vec: v };
+}
+
+// unpackVec: extract the Vec from a dependent pair, discarding the length.
+export function unpackVec<T>(p: { len: Int, vec: Array<T> }) -> Array<T> {
+  return p.vec;
+}

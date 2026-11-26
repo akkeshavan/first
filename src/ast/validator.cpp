@@ -120,6 +120,12 @@ void ASTValidator::validateExpr(Expr* expr, const std::string& context) {
         if (var->getName().empty()) {
             reportError(var->getLocation(), "Variable expression missing name in " + context);
         }
+    } else if (auto* prop = dynamic_cast<PropagateExpr*>(expr)) {
+        if (!prop->getOperand()) {
+            reportError(prop->getLocation(), "'?' expression missing operand in " + context);
+        } else {
+            validateExpr(prop->getOperand(), context + " ('?' operand)");
+        }
     }
 }
 

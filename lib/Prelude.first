@@ -1,12 +1,16 @@
-// Standard library: ToString, Eq, Ord, Iterator interfaces; Option type.
-// Import this module to use constrained generics (e.g. T : Eq) and Option (e.g. insertAt/deleteAt return Option<Array<T>>).
+// Standard library: ToString, Eq, Ord, Iterator interfaces; Option and Result types.
+// Import this module to use constrained generics (e.g. T : Eq) and Option/Result types.
 // Built-in types Int, Float, Bool, String implement Eq and ToString; Int, Float, String implement Ord.
 // Array<T> implements Iterator<T> so for-in over arrays works.
 // User types: implementation Eq<MyType> { ... } or #derive(ToString, Eq, Ord) on the type.
 
 module Prelude;
 
-// Option<T>: Some(value) or None. Used by insertAt/deleteAt and other APIs that may fail.
+// Refined integer types — predicates are verified statically by the compiler (Z3) or at runtime.
+type Nat = {{ n: Int where n >= 0 }};
+type Pos = {{ n: Int where n > 0 }};
+
+// Option<T>: Some(value) or None. Used by APIs that may return nothing.
 type Option<T> = Some(T) | None;
 
 function some<T>(x: T) -> Option<T> {
@@ -14,6 +18,79 @@ function some<T>(x: T) -> Option<T> {
 }
 function none<T>() -> Option<T> {
   return None();
+}
+
+function isSome<T>(opt: Option<T>) -> Bool {
+  return match opt {
+    Some(_) => true,
+    None    => false
+  };
+}
+
+function isNone<T>(opt: Option<T>) -> Bool {
+  return match opt {
+    Some(_) => false,
+    None    => true
+  };
+}
+
+function unwrapOr<T>(opt: Option<T>, default: T) -> T {
+  return match opt {
+    Some(v) => v,
+    None    => default
+  };
+}
+
+function optionMap<A, B>(opt: Option<A>, f: function(A) -> B) -> Option<B> {
+  return match opt {
+    Some(v) => Some(f(v)),
+    None    => None()
+  };
+}
+
+// Result<T, E>: Ok(value) or Err(error). Used for operations that may fail.
+type Result<T, E> = Ok(T) | Err(E);
+
+function ok<T, E>(value: T) -> Result<T, E> {
+  return Ok(value);
+}
+function err<T, E>(error: E) -> Result<T, E> {
+  return Err(error);
+}
+
+function isOk<T, E>(r: Result<T, E>) -> Bool {
+  return match r {
+    Ok(_)  => true,
+    Err(_) => false
+  };
+}
+
+function isErr<T, E>(r: Result<T, E>) -> Bool {
+  return match r {
+    Ok(_)  => false,
+    Err(_) => true
+  };
+}
+
+function unwrapOrResult<T, E>(r: Result<T, E>, default: T) -> T {
+  return match r {
+    Ok(v)  => v,
+    Err(_) => default
+  };
+}
+
+function mapResult<T, U, E>(r: Result<T, E>, f: function(T) -> U) -> Result<U, E> {
+  return match r {
+    Ok(v)  => Ok(f(v)),
+    Err(e) => Err(e)
+  };
+}
+
+function andThen<T, U, E>(r: Result<T, E>, f: function(T) -> Result<U, E>) -> Result<U, E> {
+  return match r {
+    Ok(v)  => f(v),
+    Err(e) => Err(e)
+  };
 }
 
 interface ToString<T> {

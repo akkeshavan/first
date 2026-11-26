@@ -1,0 +1,38 @@
+// Http module: HTTP client.
+// Import with: import * "Http" or import { get, post } "Http"
+// All request functions are interactions (they perform I/O).
+module Http;
+import * "Prelude";
+
+// HttpHandle is an opaque response handle (internally a C pointer cast to Int).
+type HttpHandle = Int;
+
+export interaction get(url: String) -> HttpHandle {
+  return httpRequest("GET", url, "{}", "{}", "{}", "");
+}
+
+export interaction post(url: String, body: String, contentType: String) -> HttpHandle {
+  let headers = "{\"Content-Type\":\"" + contentType + "\"}";
+  return httpRequest("POST", url, "{}", "{}", headers, body);
+}
+
+export interaction request(method: String, url: String, body: String) -> HttpHandle {
+  return httpRequest(method, url, "{}", "{}", "{}", body);
+}
+
+export function respStatus(h: HttpHandle) -> Int {
+  return httpRespStatus(h);
+}
+
+export function respBody(h: HttpHandle) -> String {
+  return httpRespBody(h);
+}
+
+export function respHeadersJson(h: HttpHandle) -> String {
+  return httpRespHeadersJson(h);
+}
+
+export function ok(h: HttpHandle) -> Bool {
+  let s = httpRespStatus(h);
+  return s >= 200 && s < 300;
+}

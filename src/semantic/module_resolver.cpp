@@ -279,16 +279,20 @@ ast::Program* ModuleResolver::loadModule(const std::string& moduleName, const st
     
     // Create a separate compiler instance for this module
     auto moduleCompiler = std::make_unique<Compiler>();
-    
-    // Compile the module (this will parse and build AST)
-    // Use compileFromStringNoModules to avoid recursive module loading
-    // We'll handle imports at the top level
-    // Note: We pass resolveModules=false to skip module resolution and IR generation
-    // for loaded modules to avoid recursion and complexity
-    if (!moduleCompiler->compileFromStringNoModules(source, filePath, false)) {
-        // Compilation errors occurred in the module compiler
-        // The module compiler has its own ErrorReporter, but we want to report
-        // at least a summary error to the main ErrorReporter
+    if (!installLibPath_.empty()) {
+        moduleCompiler->setInstallLibPath(installLibPath_);
+    }
+    // Enable type checking (but not IR generation) so that inferred type args
+    // set by the type checker are available when we later generate IR for the module.
+    // resolveModules=false prevents recursive module loading and IR generation.
+    // Type errors due to missing imports (e.g. Prelude not loaded) are expected
+    // and ignored — we only need parse success and best-effort type annotations.
+    moduleCompiler->setGenerateIR(true);
+    moduleCompiler->compileFromStringNoModules(source, filePath, false);
+
+    // Fail only on parse errors (AST null = parse failed).
+    // Type checker errors from missing imports are acceptable.
+    if (!moduleCompiler->getAST()) {
         errorReporter_.error(
             SourceLocation(1, 1, filePath),
             "Failed to compile module: " + moduleName

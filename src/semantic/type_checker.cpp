@@ -9,6 +9,7 @@
 #include <set>
 #include <functional>
 #include <optional>
+#include <cctype>
 #ifdef FIRST_HAS_Z3
 #include <z3.h>
 #endif
@@ -230,7 +231,7 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
                         if (td && td->getTypeName() == name) return;
                 }
             }
-            if (name != "Array" && name != "Option" && name != "Range" && name != "Channel")
+            if (name != "Array" && name != "Option" && name != "Range" && name != "Channel" && name != "Vec")
                 errorReporter_.error(type->getLocation(), "Type not found: " + name);
         }
     };
@@ -308,6 +309,11 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
     // Exit function scope
     symbolTable_.exitScope();
     currentFunction_ = nullptr;
+
+    // Termination check for 'total function'
+    if (func->isTotal()) {
+        checkTermination(func);
+    }
 }
 
 void TypeChecker::checkInteraction(ast::InteractionDecl* interaction) {
@@ -720,7 +726,8 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
     if (!stmt) return;
     
     if (auto* varDecl = dynamic_cast<ast::VariableDecl*>(stmt)) {
-        // Type check variable declaration
+        // Type check variable declaration — infer initType once to avoid double side effects.
+        ast::Type* initType = nullptr;
         if (varDecl->getInitializer()) {
             // Propagate HashMap<K,V> annotation type args to newMap()/hashmapNew() so IR can key-dispatch
             if (varDecl->getType()) {
@@ -737,7 +744,7 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                     }
                 }
             }
-            ast::Type* initType = inferType(varDecl->getInitializer());
+            initType = inferType(varDecl->getInitializer());
             if (varDecl->getType()) {
                 // Type annotation provided - check compatibility
                 if (!isAssignable(initType, varDecl->getType())) {
@@ -772,9 +779,8 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                     }
                 }
             }
-            // If no type annotation, infer from initializer
         }
-        
+
         // Add variable to symbol table
         std::unique_ptr<ast::Type> varType;
         if (varDecl->getType()) {
@@ -787,25 +793,22 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                 );
                 return;
             }
-        } else if (varDecl->getInitializer()) {
-            ast::Type* inferred = inferType(varDecl->getInitializer());
-            if (inferred) {
-                // Create a copy
-                varType = copyType(inferred);
-                if (!varType) {
-                    errorReporter_.error(
-                        varDecl->getLocation(),
-                        "Cannot infer type for variable: " + varDecl->getName()
-                    );
-                    return;
-                }
-            } else {
+        } else if (initType) {
+            // Reuse already-inferred type (no second inferType call to avoid duplicate side effects).
+            varType = copyType(initType);
+            if (!varType) {
                 errorReporter_.error(
                     varDecl->getLocation(),
                     "Cannot infer type for variable: " + varDecl->getName()
                 );
                 return;
             }
+        } else if (varDecl->getInitializer()) {
+            errorReporter_.error(
+                varDecl->getLocation(),
+                "Cannot infer type for variable: " + varDecl->getName()
+            );
+            return;
         } else {
             errorReporter_.error(
                 varDecl->getLocation(),
@@ -909,6 +912,9 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                 "break is only valid inside a loop block"
             );
         }
+    } else if (auto* decStmt = dynamic_cast<ast::DecreasingStmt*>(stmt)) {
+        // Validate that the measure expression is well-typed (must be Int/Nat)
+        if (decStmt->getMeasure()) inferType(decStmt->getMeasure());
     } else if (auto* forIn = dynamic_cast<ast::ForInStmt*>(stmt)) {
         ast::Expr* iterable = forIn->getIterable();
         ast::Type* elementType = getIterableElementType(iterable);
@@ -3029,6 +3035,85 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                         if (typeArgs.size() == f->getGenericParams().size())
                             expr->setInferredTypeArgs(std::move(typeArgs));
                     }
+                    // Static safety check: head(Vec<T, 0>) is always a crash.
+                    if (f->getName() == "head" && !argTypes.empty()) {
+                        std::string natStr = getNatArg(argTypes[0]);
+                        if (!natStr.empty() && evalNat(natStr, {}) == 0) {
+                            errorReporter_.error(expr->getLocation(),
+                                "head: called with Vec<T, 0> which is always empty — this will crash at runtime");
+                        }
+                    }
+                    // Nat consistency check: same nat variable must bind to same length across params.
+                    {
+                        std::map<std::string, int64_t> natCheck;
+                        for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
+                            std::string paramNat = getNatArg(params[i]->getType());
+                            if (paramNat.size() < 9 || paramNat.substr(0, 9) != "$nat_var:") continue;
+                            std::string varName = paramNat.substr(9);
+                            std::string actualNat = getNatArg(argTypes[i]);
+                            int64_t actualLen = evalNat(actualNat, {});
+                            if (actualLen < 0) continue;
+                            auto [it, inserted] = natCheck.emplace(varName, actualLen);
+                            if (!inserted && it->second != actualLen) {
+                                errorReporter_.error(expr->getLocation(),
+                                    "Vec length mismatch: parameter '" + varName +
+                                    "' bound to length " + std::to_string(it->second) +
+                                    " but argument has length " + std::to_string(actualLen));
+                            }
+                        }
+                    }
+                    // Nat substitution for return type (e.g. replicate(5, x) -> Vec<T, $nat:5>).
+                    {
+                        std::map<std::string, int64_t> natSubst;
+                        std::map<std::string, std::string> symbolicNatSubst;
+                        for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
+                            buildNatSubst(params[i]->getType(), argTypes[i], natSubst);
+                        }
+                        // Also bind Nat/Int VALUE parameters.
+                        ast::Type* retType = f->getReturnType();
+                        std::string retNat = getNatArg(retType);
+                        if (!retNat.empty() && retNat.size() >= 9 && retNat.substr(0, 9) == "$nat_var:") {
+                            std::string natVarName = retNat.substr(9);
+                            for (size_t i = 0; i < params.size() && i < (size_t)expr->getArgs().size(); ++i) {
+                                if (params[i]->getName() != natVarName) continue;
+                                ast::Type* pt = params[i]->getType();
+                                bool isIntParam = false;
+                                if (auto* prim = dynamic_cast<ast::PrimitiveType*>(pt))
+                                    isIntParam = (prim->getKind() == ast::PrimitiveType::Kind::Int);
+                                if (!isIntParam)
+                                    if (auto* gen = dynamic_cast<ast::GenericType*>(pt))
+                                        isIntParam = (gen->getName() == "Nat" || gen->getName() == "Int");
+                                if (!isIntParam) continue;
+                                if (auto* lit = dynamic_cast<ast::LiteralExpr*>(expr->getArgs()[i].get())) {
+                                    if (lit->getType() == ast::LiteralExpr::LiteralType::Int)
+                                        natSubst[natVarName] = std::stoll(lit->getValue());
+                                } else if (auto* varRef = dynamic_cast<ast::VariableExpr*>(expr->getArgs()[i].get())) {
+                                    symbolicNatSubst[natVarName] = varRef->getName();
+                                }
+                                break;
+                            }
+                        }
+                        if (!natSubst.empty()) {
+                            auto substituted = applyNatSubst(retType, natSubst);
+                            if (substituted) {
+                                if (!subst.empty()) {
+                                    auto st = substituteType(substituted.get(), subst);
+                                    if (st) return st.release();
+                                }
+                                return substituted.release();
+                            }
+                        }
+                        if (!symbolicNatSubst.empty()) {
+                            auto symSub = applySymbolicNatSubst(retType, symbolicNatSubst);
+                            if (symSub) {
+                                if (!subst.empty()) {
+                                    auto st = substituteType(symSub.get(), subst);
+                                    if (st) return st.release();
+                                }
+                                return symSub.release();
+                            }
+                        }
+                    }
                     ast::Type* returnType = f->getReturnType();
                     if (!returnType) continue;
                     if (!subst.empty()) {
@@ -3223,6 +3308,115 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         ast::Type* paramType = params[i]->getType();
         if (ast::RefinementType* refType = resolveToRefinementType(paramType)) {
             dischargeRefinement(refType, callArgs[i].get(), callArgs[i]->getLocation());
+        }
+    }
+
+    // Static safety checks for Vec operations:
+    // head(Vec<T, 0>) is statically rejected.
+    if (matchedFunc->getName() == "head" && !argTypes.empty()) {
+        std::string natStr = getNatArg(argTypes[0]);
+        if (!natStr.empty() && evalNat(natStr, {}) == 0) {
+            errorReporter_.error(expr->getLocation(),
+                "head: called with Vec<T, 0> which is always empty — this will crash at runtime");
+        }
+    }
+
+    // Build nat substitution from Vec<T, n> parameter types vs actual argument types.
+    // This enables e.g. vzip(a: Vec<T, n>, b: Vec<U, n>) to check same-length constraint.
+    // Also handles Nat VALUE parameters: function f(n: Int, x: T) -> Vec<T, n>
+    {
+        std::map<std::string, int64_t> natSubst;
+        std::map<std::string, std::string> symbolicNatSubst; // param name -> actual var name
+        for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
+            buildNatSubst(params[i]->getType(), argTypes[i], natSubst);
+        }
+        // Bind Nat/Int VALUE parameters whose names appear in the return type as $nat_var:name
+        {
+            ast::Type* retType = matchedFunc->getReturnType();
+            std::string retNat = getNatArg(retType);
+            if (!retNat.empty() && retNat.size() >= 9 && retNat.substr(0, 9) == "$nat_var:") {
+                std::string natVarName = retNat.substr(9);
+                for (size_t i = 0; i < params.size() && i < callArgs.size(); ++i) {
+                    if (params[i]->getName() != natVarName) continue;
+                    ast::Type* pt = params[i]->getType();
+                    // Check if this param is Int/Nat type
+                    bool isIntParam = false;
+                    if (auto* prim = dynamic_cast<ast::PrimitiveType*>(pt))
+                        isIntParam = (prim->getKind() == ast::PrimitiveType::Kind::Int);
+                    if (!isIntParam) {
+                        if (auto* gen = dynamic_cast<ast::GenericType*>(pt))
+                            isIntParam = (gen->getName() == "Nat" || gen->getName() == "Int");
+                    }
+                    if (!isIntParam) continue;
+                    // Bind from integer literal
+                    if (auto* lit = dynamic_cast<ast::LiteralExpr*>(callArgs[i].get())) {
+                        if (lit->getType() == ast::LiteralExpr::LiteralType::Int) {
+                            natSubst[natVarName] = std::stoll(lit->getValue());
+                        }
+                    }
+                    // Bind symbolically from variable reference
+                    else if (auto* varRef = dynamic_cast<ast::VariableExpr*>(callArgs[i].get())) {
+                        symbolicNatSubst[natVarName] = varRef->getName();
+                    }
+                    break;
+                }
+            }
+        }
+        // Check consistency: same nat variable bound to different lengths → error
+        {
+            std::map<std::string, int64_t> natCheck;
+            for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
+                std::string paramNat = getNatArg(params[i]->getType());
+                if (paramNat.size() < 9 || paramNat.substr(0, 9) != "$nat_var:") continue;
+                std::string varName = paramNat.substr(9);
+                std::string actualNat = getNatArg(argTypes[i]);
+                int64_t actualLen = evalNat(actualNat, {});
+                if (actualLen < 0) continue;
+                auto [it, inserted] = natCheck.emplace(varName, actualLen);
+                if (!inserted && it->second != actualLen) {
+                    errorReporter_.error(expr->getLocation(),
+                        "Vec length mismatch: parameter '" + varName +
+                        "' bound to length " + std::to_string(it->second) +
+                        " but argument has length " + std::to_string(actualLen));
+                }
+            }
+        }
+        // If we have nat substitutions and the return type is Vec<T, natVar>, substitute it.
+        if (!natSubst.empty()) {
+            ast::Type* retT = matchedFunc->getReturnType();
+            if (retT) {
+                auto substituted = applyNatSubst(retT, natSubst);
+                if (substituted) {
+                    // Also apply type subst on top if needed
+                    if (!subst.empty()) {
+                        auto st = substituteType(substituted.get(), subst);
+                        if (st) {
+                            substitutedReturnTypes_.push_back(std::move(st));
+                            return substitutedReturnTypes_.back().get();
+                        }
+                    }
+                    substitutedReturnTypes_.push_back(std::move(substituted));
+                    return substitutedReturnTypes_.back().get();
+                }
+            }
+        }
+        // Symbolic substitution for variable-length Vec (e.g. replicate(k, x) -> Vec<T, $nat_ref:k>)
+        if (!symbolicNatSubst.empty()) {
+            ast::Type* retT = matchedFunc->getReturnType();
+            if (retT) {
+                auto symSub = applySymbolicNatSubst(retT, symbolicNatSubst);
+                if (symSub) {
+                    if (!subst.empty()) {
+                        auto st = substituteType(symSub.get(), subst);
+                        if (st) {
+                            substitutedReturnTypes_.push_back(std::move(st));
+                            return substitutedReturnTypes_.back().get();
+                        }
+                    }
+                    substitutedReturnTypes_.push_back(std::move(symSub));
+                    return substitutedReturnTypes_.back().get();
+                }
+            }
         }
     }
 
@@ -4262,7 +4456,8 @@ std::unique_ptr<ast::Type> TypeChecker::resolveParameterizedType(ast::Parameteri
             }
         }
         // Array, Option, Range etc. are built-in or from Prelude; don't report if we have imports
-        if (!fromImport && baseName != "Array" && baseName != "Option" && baseName != "Range" && baseName != "Channel") {
+        if (!fromImport && baseName != "Array" && baseName != "Option" && baseName != "Range"
+                        && baseName != "Channel" && baseName != "Vec") {
             errorReporter_.error(
                 type->getLocation(),
                 "Type not found: " + baseName
@@ -4620,9 +4815,40 @@ ast::Type* TypeChecker::inferMatch(ast::MatchExpr* expr) {
                             expr->getLocation(),
                             "Non-exhaustive match: constructor '" + c->getName() + "' is not covered"
                         );
-                        break;
+                        // Report all missing constructors (no break)
                     }
                 }
+            }
+        }
+    }
+
+    // Bool exhaustiveness check
+    {
+        ast::Type* resolvedForBool = getEffectiveType(stableMatchedType);
+        if (auto* primType = dynamic_cast<ast::PrimitiveType*>(resolvedForBool)) {
+            if (primType->getKind() == ast::PrimitiveType::Kind::Bool) {
+                bool coveredTrue = false, coveredFalse = false;
+                for (const auto& mc : expr->getCases()) {
+                    ast::Pattern* p = mc->getPattern();
+                    if (!p) continue;
+                    if (dynamic_cast<ast::WildcardPattern*>(p) ||
+                        dynamic_cast<ast::VariablePattern*>(p)) {
+                        coveredTrue = coveredFalse = true;
+                        break;
+                    }
+                    if (auto* litPat = dynamic_cast<ast::LiteralPattern*>(p)) {
+                        if (auto* boolLit = dynamic_cast<ast::LiteralExpr*>(litPat->getLiteral())) {
+                            if (boolLit->getValue() == "true")  coveredTrue  = true;
+                            if (boolLit->getValue() == "false") coveredFalse = true;
+                        }
+                    }
+                }
+                if (!coveredTrue)
+                    errorReporter_.error(expr->getLocation(),
+                        "Non-exhaustive match on Bool: missing 'true' case");
+                if (!coveredFalse)
+                    errorReporter_.error(expr->getLocation(),
+                        "Non-exhaustive match on Bool: missing 'false' case");
             }
         }
     }
@@ -4969,6 +5195,382 @@ bool TypeChecker::checkRefinementImplication(ast::RefinementType* from, ast::Ref
 #else
     return false;
 #endif
+}
+
+// --- Nat helpers for Vec<T, n> dependent types ---
+
+std::string TypeChecker::getNatArg(ast::Type* t) {
+    if (!t) return "";
+    auto* pt = dynamic_cast<ast::ParameterizedType*>(t);
+    if (!pt || pt->getBaseName() != "Vec" || pt->getTypeArgs().size() < 2) return "";
+    auto* natArg = dynamic_cast<ast::GenericType*>(pt->getTypeArgs()[1].get());
+    if (!natArg) return "";
+    return natArg->getName();
+}
+
+int64_t TypeChecker::evalNat(const std::string& s,
+                              const std::map<std::string, int64_t>& subst) {
+    if (s.size() >= 5 && s.substr(0, 5) == "$nat:")
+        return std::stoll(s.substr(5));
+    if (s.size() >= 10 && s.substr(0, 10) == "$nat_ref:") {
+        auto it = subst.find(s.substr(10));
+        if (it != subst.end()) return it->second;
+        return -1; // unknown at compile time
+    }
+    if (s.size() >= 9 && s.substr(0, 9) == "$nat_var:") {
+        auto it = subst.find(s.substr(9));
+        if (it != subst.end()) return it->second;
+        return -1;
+    }
+    if (s.size() >= 10 && s.substr(0, 10) == "$nat_expr:") {
+        std::string expr = s.substr(10);
+        auto plusPos  = expr.find('+');
+        // rfind '-' but skip a potential leading '-' (e.g. "-1")
+        std::string::size_type minusPos = std::string::npos;
+        for (std::string::size_type i = 1; i < expr.size(); ++i) {
+            if (expr[i] == '-') { minusPos = i; break; }
+        }
+        auto resolveToken = [&](const std::string& tok) -> int64_t {
+            // Try as literal int
+            bool allDigits = !tok.empty();
+            for (char c : tok) if (!std::isdigit((unsigned char)c)) { allDigits = false; break; }
+            if (allDigits && !tok.empty()) return std::stoll(tok);
+            // Try as nat var
+            return evalNat("$nat_var:" + tok, subst);
+        };
+        if (plusPos != std::string::npos) {
+            int64_t lhs = resolveToken(expr.substr(0, plusPos));
+            int64_t rhs = resolveToken(expr.substr(plusPos + 1));
+            if (lhs >= 0 && rhs >= 0) return lhs + rhs;
+        } else if (minusPos != std::string::npos) {
+            int64_t lhs = resolveToken(expr.substr(0, minusPos));
+            int64_t rhs = resolveToken(expr.substr(minusPos + 1));
+            if (lhs >= 0 && rhs >= 0) return lhs - rhs;
+        }
+    }
+    return -1;
+}
+
+void TypeChecker::buildNatSubst(ast::Type* paramT, ast::Type* actualT,
+                                 std::map<std::string, int64_t>& subst) {
+    std::string paramNat  = getNatArg(paramT);
+    std::string actualNat = getNatArg(actualT);
+    if (paramNat.empty() || actualNat.empty()) return;
+    if (paramNat.size() >= 9 && paramNat.substr(0, 9) == "$nat_var:") {
+        std::string varName = paramNat.substr(9);
+        int64_t val = evalNat(actualNat, subst);
+        if (val >= 0) subst[varName] = val;
+    }
+}
+
+std::unique_ptr<ast::Type> TypeChecker::applyNatSubst(
+        ast::Type* type, const std::map<std::string, int64_t>& subst) {
+    if (subst.empty() || !type) return copyType(type);
+    auto* pt = dynamic_cast<ast::ParameterizedType*>(type);
+    if (!pt || pt->getBaseName() != "Vec") return copyType(type);
+    std::string natStr = getNatArg(type);
+    if (natStr.empty()) return copyType(type);
+    int64_t val = evalNat(natStr, subst);
+    if (val < 0) return copyType(type);
+    std::vector<std::unique_ptr<ast::Type>> newArgs;
+    newArgs.push_back(copyType(pt->getTypeArgs()[0].get()));
+    newArgs.push_back(std::make_unique<ast::GenericType>(
+        type->getLocation(), "$nat:" + std::to_string(val)));
+    return std::make_unique<ast::ParameterizedType>(
+        type->getLocation(), "Vec", std::move(newArgs));
+}
+
+std::unique_ptr<ast::Type> TypeChecker::applySymbolicNatSubst(
+        ast::Type* type, const std::map<std::string, std::string>& symSubst) {
+    if (symSubst.empty() || !type) return nullptr;
+    auto* pt = dynamic_cast<ast::ParameterizedType*>(type);
+    if (!pt || pt->getBaseName() != "Vec") return nullptr;
+    std::string natStr = getNatArg(type);
+    if (natStr.empty()) return nullptr;
+    if (natStr.size() >= 9 && natStr.substr(0, 9) == "$nat_var:") {
+        std::string varName = natStr.substr(9);
+        auto it = symSubst.find(varName);
+        if (it != symSubst.end()) {
+            std::vector<std::unique_ptr<ast::Type>> newArgs;
+            newArgs.push_back(copyType(pt->getTypeArgs()[0].get()));
+            newArgs.push_back(std::make_unique<ast::GenericType>(
+                type->getLocation(), "$nat_ref:" + it->second));
+            return std::make_unique<ast::ParameterizedType>(
+                type->getLocation(), "Vec", std::move(newArgs));
+        }
+    }
+    return nullptr;
+}
+
+// --- Termination checking for 'total function' ---
+
+// Collect subterms: for each constructor pattern argument, record it as a subterm of parentVar.
+static void collectSubtermsFromPattern(ast::Pattern* pat,
+                                       const std::string& parentVar,
+                                       std::map<std::string, std::string>& subtermsOf) {
+    if (!pat) return;
+    if (auto* cp = dynamic_cast<ast::ConstructorPattern*>(pat)) {
+        for (const auto& subPat : cp->getArguments()) {
+            if (auto* vp = dynamic_cast<ast::VariablePattern*>(subPat.get())) {
+                subtermsOf[vp->getName()] = parentVar;
+            }
+            collectSubtermsFromPattern(subPat.get(), parentVar, subtermsOf);
+        }
+    }
+}
+
+// Forward declaration for mutual recursion
+static void visitStmtsForTermination(
+    const std::vector<std::unique_ptr<ast::Stmt>>& stmts,
+    const std::string& funcName,
+    const std::vector<std::unique_ptr<ast::Parameter>>& params,
+    std::map<std::string, std::string> subtermsOf,
+    bool& hasRecursion, bool& decreases);
+
+static void visitExprForTermination(
+    ast::Expr* expr,
+    const std::string& funcName,
+    const std::vector<std::unique_ptr<ast::Parameter>>& params,
+    std::map<std::string, std::string> subtermsOf,
+    bool& hasRecursion, bool& decreases) {
+    if (!expr) return;
+    if (auto* call = dynamic_cast<ast::FunctionCallExpr*>(expr)) {
+        if (call->getName() == funcName) {
+            hasRecursion = true;
+            const auto& args = call->getArgs();
+            for (size_t i = 0; i < args.size() && i < params.size(); ++i) {
+                if (auto* argVar = dynamic_cast<ast::VariableExpr*>(args[i].get())) {
+                    auto it = subtermsOf.find(argVar->getName());
+                    if (it != subtermsOf.end() && it->second == params[i]->getName()) {
+                        decreases = true;
+                    }
+                }
+            }
+        }
+        for (const auto& arg : call->getArgs())
+            visitExprForTermination(arg.get(), funcName, params, subtermsOf, hasRecursion, decreases);
+    } else if (auto* matchExpr = dynamic_cast<ast::MatchExpr*>(expr)) {
+        visitExprForTermination(matchExpr->getMatchedExpr(), funcName, params,
+                                subtermsOf, hasRecursion, decreases);
+        // Find which parameter (if any) is matched
+        std::string matchedParam;
+        if (auto* varRef = dynamic_cast<ast::VariableExpr*>(matchExpr->getMatchedExpr())) {
+            for (const auto& p : params) {
+                if (p->getName() == varRef->getName()) { matchedParam = varRef->getName(); break; }
+            }
+        }
+        for (const auto& mc : matchExpr->getCases()) {
+            std::map<std::string, std::string> armSubterms = subtermsOf;
+            if (!matchedParam.empty())
+                collectSubtermsFromPattern(mc->getPattern(), matchedParam, armSubterms);
+            visitExprForTermination(mc->getBody(), funcName, params,
+                                    armSubterms, hasRecursion, decreases);
+        }
+    } else if (auto* binExpr = dynamic_cast<ast::BinaryExpr*>(expr)) {
+        visitExprForTermination(binExpr->getLeft(),  funcName, params, subtermsOf, hasRecursion, decreases);
+        visitExprForTermination(binExpr->getRight(), funcName, params, subtermsOf, hasRecursion, decreases);
+    } else if (auto* unExpr = dynamic_cast<ast::UnaryExpr*>(expr)) {
+        visitExprForTermination(unExpr->getOperand(), funcName, params, subtermsOf, hasRecursion, decreases);
+    } else if (auto* ifExpr = dynamic_cast<ast::IfExpr*>(expr)) {
+        visitExprForTermination(ifExpr->getCondition(),  funcName, params, subtermsOf, hasRecursion, decreases);
+        visitExprForTermination(ifExpr->getThenBranch(), funcName, params, subtermsOf, hasRecursion, decreases);
+        visitExprForTermination(ifExpr->getElseBranch(), funcName, params, subtermsOf, hasRecursion, decreases);
+    } else if (auto* blockExpr = dynamic_cast<ast::BlockExpr*>(expr)) {
+        visitStmtsForTermination(blockExpr->getStatements(), funcName, params,
+                                 subtermsOf, hasRecursion, decreases);
+        visitExprForTermination(blockExpr->getValueExpr(), funcName, params,
+                                subtermsOf, hasRecursion, decreases);
+    } else if (auto* ctorExpr = dynamic_cast<ast::ConstructorExpr*>(expr)) {
+        for (const auto& arg : ctorExpr->getArguments())
+            visitExprForTermination(arg.get(), funcName, params, subtermsOf, hasRecursion, decreases);
+    } else if (auto* arrLit = dynamic_cast<ast::ArrayLiteralExpr*>(expr)) {
+        for (const auto& el : arrLit->getElements())
+            visitExprForTermination(el.get(), funcName, params, subtermsOf, hasRecursion, decreases);
+    } else if (auto* fieldAcc = dynamic_cast<ast::FieldAccessExpr*>(expr)) {
+        visitExprForTermination(fieldAcc->getRecord(), funcName, params, subtermsOf, hasRecursion, decreases);
+    } else if (auto* arrIdx = dynamic_cast<ast::ArrayIndexExpr*>(expr)) {
+        visitExprForTermination(arrIdx->getArray(), funcName, params, subtermsOf, hasRecursion, decreases);
+        visitExprForTermination(arrIdx->getIndex(), funcName, params, subtermsOf, hasRecursion, decreases);
+    } else if (auto* prop = dynamic_cast<ast::PropagateExpr*>(expr)) {
+        visitExprForTermination(prop->getOperand(), funcName, params, subtermsOf, hasRecursion, decreases);
+    }
+    // LiteralExpr, VariableExpr, RangeExpr: no recursive calls inside
+}
+
+static void visitStmtsForTermination(
+    const std::vector<std::unique_ptr<ast::Stmt>>& stmts,
+    const std::string& funcName,
+    const std::vector<std::unique_ptr<ast::Parameter>>& params,
+    std::map<std::string, std::string> subtermsOf,
+    bool& hasRecursion, bool& decreases) {
+    for (const auto& stmt : stmts) {
+        if (!stmt) continue;
+        if (auto* retStmt = dynamic_cast<ast::ReturnStmt*>(stmt.get())) {
+            visitExprForTermination(retStmt->getValue(), funcName, params,
+                                    subtermsOf, hasRecursion, decreases);
+        } else if (auto* exprStmt = dynamic_cast<ast::ExprStmt*>(stmt.get())) {
+            visitExprForTermination(exprStmt->getExpr(), funcName, params,
+                                    subtermsOf, hasRecursion, decreases);
+        } else if (auto* varDecl = dynamic_cast<ast::VariableDecl*>(stmt.get())) {
+            visitExprForTermination(varDecl->getInitializer(), funcName, params,
+                                    subtermsOf, hasRecursion, decreases);
+        } else if (auto* ifStmt = dynamic_cast<ast::IfStmt*>(stmt.get())) {
+            visitExprForTermination(ifStmt->getCondition(), funcName, params,
+                                    subtermsOf, hasRecursion, decreases);
+            if (ifStmt->getThenBranch())
+                visitStmtsForTermination({}, funcName, params, subtermsOf, hasRecursion, decreases); // placeholder
+            // Visit then/else via ExprStmt wrapping
+            if (auto* thenExpr = dynamic_cast<ast::ExprStmt*>(ifStmt->getThenBranch()))
+                visitExprForTermination(thenExpr->getExpr(), funcName, params,
+                                        subtermsOf, hasRecursion, decreases);
+            if (auto* elseExpr = dynamic_cast<ast::ExprStmt*>(ifStmt->getElseBranch()))
+                visitExprForTermination(elseExpr->getExpr(), funcName, params,
+                                        subtermsOf, hasRecursion, decreases);
+        } else if (auto* assignStmt = dynamic_cast<ast::AssignmentStmt*>(stmt.get())) {
+            visitExprForTermination(assignStmt->getValue(), funcName, params,
+                                    subtermsOf, hasRecursion, decreases);
+        }
+    }
+}
+
+// Find a DecreasingStmt in the function body (look only at top-level stmts).
+static ast::DecreasingStmt* findDecreasingStmt(
+        const std::vector<std::unique_ptr<ast::Stmt>>& stmts) {
+    for (const auto& s : stmts) {
+        if (auto* d = dynamic_cast<ast::DecreasingStmt*>(s.get())) return d;
+    }
+    return nullptr;
+}
+
+// Collect all recursive-call measure arguments (the actual arg at measureParamIdx position).
+static void collectMeasureArgs(
+        const std::vector<std::unique_ptr<ast::Stmt>>& stmts,
+        const std::string& funcName, int measureParamIdx,
+        std::vector<ast::Expr*>& out);
+
+static void collectMeasureArgsExpr(ast::Expr* expr, const std::string& funcName,
+                                   int measureParamIdx, std::vector<ast::Expr*>& out) {
+    if (!expr) return;
+    if (auto* call = dynamic_cast<ast::FunctionCallExpr*>(expr)) {
+        if (call->getName() == funcName &&
+                measureParamIdx >= 0 &&
+                static_cast<int>(call->getArgs().size()) > measureParamIdx) {
+            out.push_back(call->getArgs()[measureParamIdx].get());
+        }
+        for (const auto& a : call->getArgs()) collectMeasureArgsExpr(a.get(), funcName, measureParamIdx, out);
+    } else if (auto* bin = dynamic_cast<ast::BinaryExpr*>(expr)) {
+        collectMeasureArgsExpr(bin->getLeft(), funcName, measureParamIdx, out);
+        collectMeasureArgsExpr(bin->getRight(), funcName, measureParamIdx, out);
+    } else if (auto* un = dynamic_cast<ast::UnaryExpr*>(expr)) {
+        collectMeasureArgsExpr(un->getOperand(), funcName, measureParamIdx, out);
+    } else if (auto* iexpr = dynamic_cast<ast::IfExpr*>(expr)) {
+        collectMeasureArgsExpr(iexpr->getCondition(),  funcName, measureParamIdx, out);
+        collectMeasureArgsExpr(iexpr->getThenBranch(), funcName, measureParamIdx, out);
+        collectMeasureArgsExpr(iexpr->getElseBranch(), funcName, measureParamIdx, out);
+    } else if (auto* blk = dynamic_cast<ast::BlockExpr*>(expr)) {
+        collectMeasureArgs(blk->getStatements(), funcName, measureParamIdx, out);
+        collectMeasureArgsExpr(blk->getValueExpr(), funcName, measureParamIdx, out);
+    } else if (auto* mexpr = dynamic_cast<ast::MatchExpr*>(expr)) {
+        collectMeasureArgsExpr(mexpr->getMatchedExpr(), funcName, measureParamIdx, out);
+        for (const auto& mc : mexpr->getCases())
+            collectMeasureArgsExpr(mc->getBody(), funcName, measureParamIdx, out);
+    }
+}
+
+static void collectMeasureArgs(const std::vector<std::unique_ptr<ast::Stmt>>& stmts,
+                                const std::string& funcName, int measureParamIdx,
+                                std::vector<ast::Expr*>& out) {
+    for (const auto& s : stmts) {
+        if (!s) continue;
+        if (auto* r = dynamic_cast<ast::ReturnStmt*>(s.get()))
+            collectMeasureArgsExpr(r->getValue(), funcName, measureParamIdx, out);
+        else if (auto* e = dynamic_cast<ast::ExprStmt*>(s.get()))
+            collectMeasureArgsExpr(e->getExpr(), funcName, measureParamIdx, out);
+        else if (auto* v = dynamic_cast<ast::VariableDecl*>(s.get()))
+            collectMeasureArgsExpr(v->getInitializer(), funcName, measureParamIdx, out);
+        else if (auto* asgn = dynamic_cast<ast::AssignmentStmt*>(s.get()))
+            collectMeasureArgsExpr(asgn->getValue(), funcName, measureParamIdx, out);
+    }
+}
+
+// Check if an expression is syntactically "measureVar - k" for positive integer k,
+// or "measureVar" (same, treated as 0 decrease → not decreasing).
+static bool syntacticallyDecreases(ast::Expr* actualMeasure, const std::string& measureVar) {
+    if (!actualMeasure) return false;
+    // Pattern: measureVar - literal  (positive literal)
+    if (auto* bin = dynamic_cast<ast::BinaryExpr*>(actualMeasure)) {
+        if (bin->getOp() == ast::BinaryExpr::Op::Sub) {
+            if (auto* lhs = dynamic_cast<ast::VariableExpr*>(bin->getLeft())) {
+                if (lhs->getName() == measureVar) {
+                    if (auto* rhs = dynamic_cast<ast::LiteralExpr*>(bin->getRight())) {
+                        if (rhs->getType() == ast::LiteralExpr::LiteralType::Int) {
+                            int64_t k = std::stoll(rhs->getValue());
+                            return k > 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+void TypeChecker::checkTermination(ast::FunctionDecl* func) {
+    if (!func || !func->isTotal() || func->isSignature()) return;
+
+    // Check for well-founded decreasing measure first
+    ast::DecreasingStmt* decl = findDecreasingStmt(func->getBody());
+    if (decl) {
+        // Get the measure variable name
+        std::string measureVar;
+        if (auto* varRef = dynamic_cast<ast::VariableExpr*>(decl->getMeasure()))
+            measureVar = varRef->getName();
+        if (measureVar.empty()) return; // complex measure expression — skip
+
+        // Find parameter index for measureVar
+        int measureParamIdx = -1;
+        for (size_t i = 0; i < func->getParameters().size(); ++i) {
+            if (func->getParameters()[i]->getName() == measureVar) {
+                measureParamIdx = static_cast<int>(i);
+                break;
+            }
+        }
+
+        // Collect all recursive call arguments at the measure position
+        std::vector<ast::Expr*> measureArgs;
+        collectMeasureArgs(func->getBody(), func->getName(), measureParamIdx, measureArgs);
+
+        bool hasRecursion = !measureArgs.empty();
+        bool allDecrease  = hasRecursion; // assume true until a counter-example found
+        for (ast::Expr* arg : measureArgs) {
+            if (!syntacticallyDecreases(arg, measureVar)) {
+                allDecrease = false;
+                break;
+            }
+        }
+
+        if (hasRecursion && !allDecrease) {
+            errorReporter_.error(func->getLocation(),
+                "Cannot prove termination of 'total function " + func->getName() +
+                "': recursive call does not syntactically decrease the measure '" + measureVar +
+                "'. Ensure each recursive call uses '" + measureVar + " - k' (k > 0) at that position.");
+        }
+        return; // well-founded path done
+    }
+
+    // Fall back to structural decreasing check
+    bool hasRecursion = false;
+    bool decreases    = false;
+    std::map<std::string, std::string> subtermsOf;
+    visitStmtsForTermination(func->getBody(), func->getName(), func->getParameters(),
+                             subtermsOf, hasRecursion, decreases);
+    if (hasRecursion && !decreases) {
+        errorReporter_.error(func->getLocation(),
+            "Cannot prove termination of 'total function " + func->getName() +
+            "': no recursive call uses a structurally smaller argument. "
+            "Use 'decreasing(paramName)' to specify a termination measure, or ensure "
+            "the recursive call passes a value extracted from a pattern match of a parameter.");
+    }
 }
 
 } // namespace semantic

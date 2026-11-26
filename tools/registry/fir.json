@@ -1,0 +1,9 @@
+{
+  "name": "fir-registry",
+  "version": "0.1.0",
+  "description": "Minimal First package registry server",
+  "author": "",
+  "license": "MIT",
+  "main": "src/main.first",
+  "dependencies": {}
+}

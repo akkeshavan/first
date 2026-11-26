@@ -1,0 +1,10 @@
+import * "Json"
+import * "Prelude"
+
+function checkTypes() -> Bool {
+  let n = jsonNull();
+  let b = jsonBool(true);
+  let x = jsonNum(3.14);
+  let s = jsonStr("hello");
+  return isNull(n) && isBool(b) && isNum(x) && isStr(s);
+}

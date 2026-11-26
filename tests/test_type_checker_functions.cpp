@@ -185,12 +185,13 @@ TEST(type_checker_higher_order_function_type) {
     ASSERT(equal, "Higher-order function types should be equal if signatures match");
 }
 
-// Generic params must appear in at least one parameter type (no return-only generic)
+// Return-only generic params are allowed (e.g. none<T>() -> Option<T>)
 TEST(type_checker_generic_params_must_appear_in_parameter_types) {
     ErrorReporter reporter;
     SourceLocation loc(1, 1);
 
-    // Build program with function bad<V>(x: Int) -> V (V only in return type - invalid)
+    // Build program with function bad<V>(x: Int) -> V (V only in return type)
+    // The language allows this so callers can specify V via type ascription or inference
     std::vector<std::unique_ptr<ast::Parameter>> params;
     params.push_back(std::make_unique<ast::Parameter>(
         loc, "x", std::make_unique<ast::PrimitiveType>(loc, ast::PrimitiveType::Kind::Int)));
@@ -203,8 +204,8 @@ TEST(type_checker_generic_params_must_appear_in_parameter_types) {
 
     semantic::TypeChecker checker(reporter);
     checker.check(&program);
-    ASSERT(reporter.hasErrors(),
-           "Generic type parameter V only in return type should be rejected");
+    ASSERT(!reporter.hasErrors(),
+           "Return-only generic type parameters should be allowed");
 }
 
 // Generic param in parameter type is allowed (F<T,U>(x:T, y:U) -> T | Null style)

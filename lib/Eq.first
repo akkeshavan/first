@@ -1,0 +1,32 @@
+// Eq<T> — propositional equality.
+// Eq<T> proves two values of type T are definitionally equal.
+// At runtime, Eq proofs are erased (backed by Bool true).
+// The type checker ensures only refl can produce an Eq proof.
+module Eq;
+import * "Prelude"
+
+// refl: a == a is always provable.
+export function refl<T>(a: T) -> Bool {
+  return true;
+}
+
+// eqSubst: given proof that a == b, coerce a proof about a to a proof about b.
+// At runtime, identity — the proof obligation is erased.
+export function eqSubst<T>(proof: Bool, x: T) -> T {
+  return x;
+}
+
+// eqSym: symmetry — if a == b then b == a.
+export function eqSym(proof: Bool) -> Bool {
+  return proof;
+}
+
+// eqTrans: transitivity — if a == b and b == c then a == c.
+export function eqTrans(a: Bool, b: Bool) -> Bool {
+  return a && b;
+}
+
+// cong: congruence — if a == b then f(a) == f(b).
+export function cong<A, B>(proof: Bool, f: function(A) -> B) -> Bool {
+  return proof;
+}

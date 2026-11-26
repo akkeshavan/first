@@ -1,0 +1,6 @@
+import * "Prelude"
+
+interaction tryDouble(r: Result<Int, String>) -> Result<Int, String> {
+  let v = r?;
+  return ok(v * 2);
+}

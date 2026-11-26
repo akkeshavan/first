@@ -1,0 +1,130 @@
+// Json module: parse, construct, and serialize JSON values.
+// JsonHandle is an opaque Int representing a heap-allocated JSON node.
+// JsonValue is a pure-First recursive ADT for constructing JSON.
+// Import with: import * "Json"
+module Json;
+import * "Prelude";
+
+type JsonHandle = Int;
+
+// Recursive ADT for building and serializing JSON values in pure First.
+type JsonValue =
+    JsonNull
+  | JsonBool(Bool)
+  | JsonNumber(Float)
+  | JsonString(String)
+  | JsonArray(Array<JsonValue>)
+  | JsonObject(Array<{ key: String, value: JsonValue }>);
+
+// ── JsonHandle constructors ───────────────────────────────────────────────────
+
+export function jsonNull() -> JsonHandle {
+  return jsonBuiltinNull();
+}
+
+export function jsonBool(b: Bool) -> JsonHandle {
+  return jsonBuiltinBool(b);
+}
+
+export function jsonNum(n: Float) -> JsonHandle {
+  return jsonBuiltinNum(n);
+}
+
+export function jsonStr(s: String) -> JsonHandle {
+  return jsonBuiltinStr(s);
+}
+
+// ── Parsing ───────────────────────────────────────────────────────────────────
+
+export function parseJson(s: String) -> JsonHandle {
+  return jsonBuiltinParse(s);
+}
+
+// ── Type predicates ───────────────────────────────────────────────────────────
+
+export function isNull(v: JsonHandle) -> Bool {
+  return jsonBuiltinIsNull(v) != 0;
+}
+
+export function isBool(v: JsonHandle) -> Bool {
+  return jsonBuiltinIsBool(v) != 0;
+}
+
+export function isNum(v: JsonHandle) -> Bool {
+  return jsonBuiltinIsNum(v) != 0;
+}
+
+export function isStr(v: JsonHandle) -> Bool {
+  return jsonBuiltinIsStr(v) != 0;
+}
+
+export function isArray(v: JsonHandle) -> Bool {
+  return jsonBuiltinIsArray(v) != 0;
+}
+
+export function isObject(v: JsonHandle) -> Bool {
+  return jsonBuiltinIsObject(v) != 0;
+}
+
+// ── Value accessors ───────────────────────────────────────────────────────────
+
+export function getBool(v: JsonHandle) -> Bool {
+  return jsonBuiltinGetBool(v) != 0;
+}
+
+export function getNum(v: JsonHandle) -> Float {
+  return jsonBuiltinGetNum(v);
+}
+
+export function getStr(v: JsonHandle) -> String {
+  return jsonBuiltinGetStr(v);
+}
+
+export function getField(v: JsonHandle, key: String) -> JsonHandle {
+  return jsonBuiltinGetField(v, key);
+}
+
+export function getArray(v: JsonHandle) -> Array<JsonHandle> {
+  return jsonBuiltinGetArray(v);
+}
+
+export function getKeys(v: JsonHandle) -> Array<String> {
+  return jsonBuiltinGetKeys(v);
+}
+
+// ── Handle serialization ──────────────────────────────────────────────────────
+
+export function toJson(v: JsonHandle) -> String {
+  return jsonBuiltinToJson(v);
+}
+
+export function formatJson(v: JsonHandle) -> String {
+  return jsonBuiltinFormatJson(v);
+}
+
+// ── Pure-First JsonValue serializer ──────────────────────────────────────────
+
+export function valueToJson(v: JsonValue) -> String {
+  return match v {
+    JsonNull => "null",
+    JsonBool(b) => if (b) { "true" } else { "false" },
+    JsonNumber(n) => floatToString(n),
+    JsonString(s) => "\"" + jsonBuiltinEscape(s) + "\"",
+    JsonArray(arr) => {
+      let items = reduce(arr, "", function(acc: String, cur: JsonValue) -> String {
+        let s = valueToJson(cur);
+        return if (strLength(acc) == 0) { s } else { acc + "," + s };
+      });
+      "[" + items + "]"
+    },
+    JsonObject(fields) => {
+      let pairs = reduce(fields, "", function(acc: String, cur: { key: String, value: JsonValue }) -> String {
+        let k = "\"" + jsonBuiltinEscape(cur.key) + "\"";
+        let fv = valueToJson(cur.value);
+        let pair = k + ":" + fv;
+        return if (strLength(acc) == 0) { pair } else { acc + "," + pair };
+      });
+      "{" + pairs + "}"
+    }
+  };
+}

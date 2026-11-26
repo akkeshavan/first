@@ -1,0 +1,10 @@
+import * "Net"
+import * "Prelude"
+
+interaction main() -> Unit {
+  let stream: TcpStream = connect("localhost", 9000);
+  let n: Int = sendStr(stream, "hello");
+  let data: String = recvStr(stream);
+  closeStream(stream);
+  println(data);
+}
