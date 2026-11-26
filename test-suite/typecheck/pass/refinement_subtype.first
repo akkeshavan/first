@@ -1,0 +1,5 @@
+function f() -> Unit {
+  let a: {{ x: Int where x > 5 }} = 10;
+  let b: {{ x: Int where x > 0 }} = a;
+  let c: Int = a;
+}

@@ -1,0 +1,3 @@
+function badReturn() -> {{ n: Int where n > 0 }} {
+  return -1;
+}

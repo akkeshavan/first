@@ -1,0 +1,4 @@
+function requirePos(x: {{ n: Int where n > 0 }}) -> Unit {}
+function bad() -> Unit {
+  requirePos(-1);
+}

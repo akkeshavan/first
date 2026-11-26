@@ -1,0 +1,3 @@
+function f() -> Unit {
+  let x: {{ v: Float where v > 0.0 }} = 3.14;
+}

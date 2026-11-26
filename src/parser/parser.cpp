@@ -146,6 +146,7 @@
     case FirstLexer::COLON: kind = TokenKind::Colon; break;
     case FirstLexer::DOT: kind = TokenKind::Dot; break;
     case FirstLexer::PIPE_DELIM: kind = TokenKind::OpPipe; break;
+    case FirstLexer::QUESTION: kind = TokenKind::OpQuestion; break;
      default:
         // If we already classified the token by text (e.g. '_' / '@'), keep it.
         // Otherwise, treat it as non-surfaceable.
@@ -513,6 +514,11 @@
                 }
             }
         }
+        // extern function / extern interaction
+        if (current().kind == TokenKind::Identifier && current().lexeme == "extern") {
+            parseExternDecl(program);
+            break;
+        }
         // Skip unknown top-level
         advance();
         break;
@@ -610,8 +616,110 @@
      expect(TokenKind::KwExport, "expected 'export'");
      if (current().kind == TokenKind::KwFunction) {
          parseFunctionDecl(program, true);
+     } else if (current().kind == TokenKind::KwInteraction) {
+         // export interaction name(...) -> T { ... }
+         SourceLocation loc = current().loc;
+         advance(); // consume 'interaction'
+         if (current().kind != TokenKind::Identifier) {
+             reportSyntaxError("expected interaction name after 'export interaction'");
+             return;
+         }
+         std::string name = current().lexeme;
+         advance();
+         std::vector<ast::GenericParam> genericParams;
+         expect(TokenKind::LParen, "expected '(' after interaction name");
+         std::vector<std::unique_ptr<ast::Parameter>> params;
+         if (current().kind != TokenKind::RParen) {
+             while (true) {
+                 if (current().kind != TokenKind::Identifier) { reportSyntaxError("expected parameter name"); break; }
+                 std::string pname = current().lexeme;
+                 SourceLocation ploc = current().loc;
+                 advance();
+                 std::unique_ptr<ast::Type> ty;
+                 if (match(TokenKind::Colon)) ty = parseType();
+                 if (!ty) ty = std::make_unique<ast::PrimitiveType>(ploc, ast::PrimitiveType::Kind::Unit);
+                 params.push_back(std::make_unique<ast::Parameter>(ploc, pname, std::move(ty)));
+                 if (!match(TokenKind::Comma)) break;
+             }
+         }
+         expect(TokenKind::RParen, "expected ')' after parameters");
+         std::unique_ptr<ast::Type> retType;
+         if (match(TokenKind::OpArrow)) retType = parseType();
+         if (!retType) retType = std::make_unique<ast::PrimitiveType>(loc, ast::PrimitiveType::Kind::Unit);
+         std::vector<std::unique_ptr<ast::Stmt>> body;
+         if (match(TokenKind::LBrace)) {
+             while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+                 auto stmt = parseStatement();
+                 if (stmt) body.push_back(std::move(stmt));
+                 else advance();
+             }
+             expect(TokenKind::RBrace, "expected '}' at end of interaction body");
+         }
+         program.addInteraction(std::make_unique<ast::InteractionDecl>(
+             loc, name, std::move(genericParams), std::move(params),
+             std::move(retType), std::move(body), /*exported=*/true));
      } else {
-         reportSyntaxError("expected 'function' after 'export'");
+         reportSyntaxError("expected 'function' or 'interaction' after 'export'");
+     }
+ }
+
+ void FirstParser::parseExternDecl(ast::Program& program) {
+     // extern function name(params) -> T;
+     // extern interaction name(params) -> T;
+     SourceLocation loc = current().loc;
+     advance(); // consume "extern"
+
+     bool isFunction = (current().kind == TokenKind::KwFunction);
+     bool isInteraction = (current().kind == TokenKind::KwInteraction);
+     if (!isFunction && !isInteraction) {
+         reportSyntaxError("expected 'function' or 'interaction' after 'extern'");
+         return;
+     }
+     advance(); // consume 'function' or 'interaction'
+
+     if (current().kind != TokenKind::Identifier) {
+         reportSyntaxError("expected name after 'extern function'/'extern interaction'");
+         return;
+     }
+     std::string name = current().lexeme;
+     advance();
+
+     expect(TokenKind::LParen, "expected '(' after extern name");
+     std::vector<std::unique_ptr<ast::Parameter>> params;
+     if (current().kind != TokenKind::RParen) {
+         while (true) {
+             if (current().kind != TokenKind::Identifier) {
+                 reportSyntaxError("expected parameter name in extern declaration");
+                 break;
+             }
+             std::string pname = current().lexeme;
+             SourceLocation ploc = current().loc;
+             advance();
+             std::unique_ptr<ast::Type> ty;
+             if (match(TokenKind::Colon)) ty = parseType();
+             if (!ty) ty = std::make_unique<ast::PrimitiveType>(ploc, ast::PrimitiveType::Kind::Unit);
+             params.push_back(std::make_unique<ast::Parameter>(ploc, pname, std::move(ty)));
+             if (!match(TokenKind::Comma)) break;
+         }
+     }
+     expect(TokenKind::RParen, "expected ')' after parameters");
+
+     std::unique_ptr<ast::Type> retType;
+     if (match(TokenKind::OpArrow)) retType = parseType();
+     if (!retType) retType = std::make_unique<ast::PrimitiveType>(loc, ast::PrimitiveType::Kind::Unit);
+
+     // No body — extern declarations always use semicolon terminator
+     std::vector<std::unique_ptr<ast::Stmt>> emptyBody;
+     if (isFunction) {
+         program.addFunction(std::make_unique<ast::FunctionDecl>(
+             loc, name, std::vector<ast::GenericParam>{}, std::move(params),
+             std::move(retType), std::move(emptyBody),
+             /*exported=*/false, /*isExtern=*/true));
+     } else {
+         program.addInteraction(std::make_unique<ast::InteractionDecl>(
+             loc, name, std::vector<ast::GenericParam>{}, std::move(params),
+             std::move(retType), std::move(emptyBody),
+             /*exported=*/false, /*isExtern=*/true));
      }
  }
 
@@ -1324,9 +1432,18 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
             std::vector<std::unique_ptr<ast::Type>> typeArgs;
             if (current().kind != TokenKind::OpGt) {
                 while (true) {
-                    auto argType = parseType();
-                    if (argType) {
-                        typeArgs.push_back(std::move(argType));
+                    // Allow integer literals as type arguments (for dependent types like Vec<T, 3>).
+                    if (current().kind == TokenKind::IntLiteral) {
+                        SourceLocation argLoc = current().loc;
+                        std::string natVal = current().lexeme;
+                        advance();
+                        // Store the nat value as a GenericType with a special "$nat:" prefix.
+                        typeArgs.push_back(std::make_unique<ast::GenericType>(argLoc, "$nat:" + natVal));
+                    } else {
+                        auto argType = parseType();
+                        if (argType) {
+                            typeArgs.push_back(std::move(argType));
+                        }
                     }
                     if (match(TokenKind::Comma)) {
                         continue;
@@ -1358,6 +1475,10 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
          return parseVarDecl();
      case TokenKind::KwReturn:
          return parseReturnStmt();
+     case TokenKind::KwLoop:  // reserved; also handled as contextual identifier below
+         return parseLoopStmt();
+     case TokenKind::KwBreak: // reserved; also handled as contextual identifier below
+         return parseBreakStmt();
     case TokenKind::KwIf:
         // if/elseif/else is an expression; parse as expr then require semicolon
         {
@@ -1413,6 +1534,13 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
         return firstStmt;
     }
     default: {
+        // Contextual keywords: loop { ... } and break;
+        if (current().kind == TokenKind::Identifier && current().lexeme == "loop") {
+            return parseLoopStmt();
+        }
+        if (current().kind == TokenKind::Identifier && current().lexeme == "break") {
+            return parseBreakStmt();
+        }
         // Handle assignment vs expression statements.
         auto expr = parseExpression();
         if (!expr) {
@@ -1582,6 +1710,17 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
              reportSyntaxError("expected ';' or '}' after if expression in block");
              continue;
          }
+         // Contextual keywords: break and loop (not in isStatementStart since ANTLR emits them as identifiers)
+         if (current().kind == TokenKind::Identifier && current().lexeme == "break") {
+             auto stmt = parseBreakStmt();
+             if (stmt) statements.push_back(std::move(stmt));
+             continue;
+         }
+         if (current().kind == TokenKind::Identifier && current().lexeme == "loop") {
+             auto stmt = parseLoopStmt();
+             if (stmt) statements.push_back(std::move(stmt));
+             continue;
+         }
          if (isStatementStart(current().kind)) {
              auto stmt = parseStatement();
              if (stmt) {
@@ -1593,6 +1732,19 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
          if (!expr) {
              reportSyntaxError("expected statement or expression in block");
              break;
+         }
+         // Assignment statement: <lhs> = <rhs> ;
+         if (current().kind == TokenKind::OpAssign) {
+             SourceLocation assignLoc = expr->getLocation();
+             advance(); // '='
+             auto rhs = parseExpression();
+             if (!rhs) {
+                 reportSyntaxError("expected expression on right-hand side of assignment");
+                 break;
+             }
+             if (current().kind == TokenKind::Semicolon) advance();
+             statements.push_back(std::make_unique<ast::AssignmentStmt>(assignLoc, std::move(expr), std::move(rhs)));
+             continue;
          }
          if (current().kind == TokenKind::Semicolon) {
              advance();
@@ -1711,6 +1863,34 @@ std::unique_ptr<ast::SelectStmt> FirstParser::parseSelectStmt() {
         return nullptr;
     }
     return std::make_unique<ast::SelectStmt>(loc, std::move(branches));
+}
+
+std::unique_ptr<ast::LoopStmt> FirstParser::parseLoopStmt() {
+    SourceLocation loc = current().loc;
+    advance(); // consume "loop" (identifier or keyword)
+    if (!expect(TokenKind::LBrace, "expected '{' after 'loop'")) {
+        return nullptr;
+    }
+    std::vector<std::unique_ptr<ast::Stmt>> body;
+    while (current().kind != TokenKind::RBrace &&
+           current().kind != TokenKind::EndOfFile) {
+        auto stmt = parseStatement();
+        if (stmt) {
+            body.push_back(std::move(stmt));
+            if (current().kind == TokenKind::Semicolon) advance();
+        } else {
+            advance();
+        }
+    }
+    expect(TokenKind::RBrace, "expected '}' at end of loop body");
+    return std::make_unique<ast::LoopStmt>(loc, std::move(body));
+}
+
+std::unique_ptr<ast::BreakStmt> FirstParser::parseBreakStmt() {
+    SourceLocation loc = current().loc;
+    advance(); // consume "break" (identifier or keyword)
+    if (current().kind == TokenKind::Semicolon) advance();
+    return std::make_unique<ast::BreakStmt>(loc);
 }
 
 // ---- Expressions ----
@@ -1974,16 +2154,36 @@ std::unique_ptr<ast::Expr> FirstParser::parseDoBlockExpr() {
  std::unique_ptr<ast::Expr> FirstParser::parseRange() {
      auto start = parseAdditive();
      if (!start) return nullptr;
-     // Optional second element: first, second..last (step = second - first, Haskell-style).
-     // Backtrack if we see comma but no .. or ..= (e.g. f(1, 2) must not consume ", 2").
+     // Optional Haskell-style step hint: [first, second..last].
+     // Before consuming the comma we scan ahead to confirm '..' or '..=' appears
+     // before the next natural expression boundary.  Without this guard the
+     // speculative parse reports errors for match-case commas like
+     //   Ok(_) => 1, Err(_) => 0   where the ', Err(_)' is NOT a range step.
      std::unique_ptr<ast::Expr> stepHint;
-     std::size_t savedIndex = tokens_.getIndex();
-     if (match(TokenKind::Comma)) {
-         stepHint = parseAdditive();
-         if (!stepHint || (current().kind != TokenKind::OpRange &&
-                          current().kind != TokenKind::OpRangeInclusive)) {
-             tokens_.setIndex(savedIndex);
-             stepHint.reset();
+     if (current().kind == TokenKind::Comma) {
+         bool hasRangeAhead = false;
+         for (std::size_t n = 1; n <= 32; ++n) {
+             TokenKind k = tokens_.lookahead(n).kind;
+             if (k == TokenKind::OpRange || k == TokenKind::OpRangeInclusive) {
+                 hasRangeAhead = true;
+                 break;
+             }
+             if (k == TokenKind::Comma    || k == TokenKind::RParen   ||
+                 k == TokenKind::RBrace   || k == TokenKind::RBracket ||
+                 k == TokenKind::OpFatArrow || k == TokenKind::Semicolon ||
+                 k == TokenKind::EndOfFile) {
+                 break;
+             }
+         }
+         if (hasRangeAhead) {
+             std::size_t savedIndex = tokens_.getIndex();
+             advance();  // consume ','
+             stepHint = parseAdditive();
+             if (!stepHint || (current().kind != TokenKind::OpRange &&
+                              current().kind != TokenKind::OpRangeInclusive)) {
+                 tokens_.setIndex(savedIndex);
+                 stepHint.reset();
+             }
          }
      }
      if (current().kind == TokenKind::OpRange ||
@@ -2126,6 +2326,11 @@ std::unique_ptr<ast::Expr> FirstParser::parseDoBlockExpr() {
             SourceLocation loc = base->getLocation();
             base = std::make_unique<ast::ArrayIndexExpr>(
                 loc, std::move(base), std::move(indexExpr));
+        } else if (current().kind == TokenKind::OpQuestion) {
+            // Error propagation: expr?
+            SourceLocation loc = base->getLocation();
+            advance();
+            base = std::make_unique<ast::PropagateExpr>(loc, std::move(base));
         } else {
             break;
         }

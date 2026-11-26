@@ -68,6 +68,7 @@ private:
     // Current function/interaction being type-checked (for generic constraint context)
     ast::FunctionDecl* currentFunction_ = nullptr;
     ast::InteractionDecl* currentInteraction_ = nullptr;
+    int loopDepth_ = 0; // depth of nested loop { } blocks
     // Owned copy of match expression return type (body types can point into exited scope)
     std::unique_ptr<ast::Type> matchReturnType_;
     // Substituted return types for generic function calls (so inferred type is concrete, e.g. List<Int> not List<T>)
@@ -107,6 +108,7 @@ private:
     ast::Type* inferBlockExpr(ast::BlockExpr* expr);
     ast::Type* inferIfExpr(ast::IfExpr* expr);
     ast::Type* inferRangeExpr(ast::RangeExpr* expr);
+    ast::Type* inferPropagateExpr(ast::PropagateExpr* expr);
 
     // For for-in: get element type if iterable (Range -> Int, Array<T> -> T)
     ast::Type* getIterableElementType(ast::Expr* iterable);
@@ -125,6 +127,16 @@ private:
 
     // ArrayBuf is mutable and only allowed in interactions
     bool typeContainsArrayBuf(ast::Type* type);
+
+    // Proof obligation: statically discharge a refinement predicate against an RHS expression.
+    // Reports an error if the predicate is demonstrably false for the given value.
+    void dischargeRefinement(ast::RefinementType* refType, ast::Expr* rhs, const SourceLocation& loc);
+
+    // Returns true if `from`'s predicate implies `to`'s predicate via Z3 (UNSAT of from ∧ ¬to).
+    bool checkRefinementImplication(ast::RefinementType* from, ast::RefinementType* to);
+
+    // Resolve a declared type (possibly a GenericType alias) to a RefinementType, or null.
+    ast::RefinementType* resolveToRefinementType(ast::Type* type);
 
     // Higher-kinded types: get type constructor name (for ParameterizedType or GenericType)
     static std::string getTypeConstructorName(ast::Type* type);

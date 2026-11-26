@@ -1,0 +1,3 @@
+function goodReturn() -> {{ n: Int where n > 0 }} {
+  return 42;
+}

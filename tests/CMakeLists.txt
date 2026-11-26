@@ -70,10 +70,17 @@ target_compile_definitions(test_compiler PRIVATE
     ${LLVM_DEFINITIONS}
 )
 
+# Mirror Z3 integration from main CMakeLists so refinement tests run with Z3 discharge.
+if(Z3_INCLUDE_DIR AND Z3_LIBRARY)
+    target_include_directories(test_compiler PRIVATE ${Z3_INCLUDE_DIR})
+    target_compile_definitions(test_compiler PRIVATE FIRST_HAS_Z3)
+endif()
+
 target_link_libraries(test_compiler
     first_parser
     ${ANTLR4_LIBRARY}
     ${llvm_libs}
+    ${Z3_LINK_FLAG}
 )
 
 add_test(NAME CompilerTests COMMAND test_compiler)

@@ -1,0 +1,31 @@
+// Vec<T, n> — length-indexed vector backed by Array<T>.
+// The length n is a compile-time natural number verified by the type checker.
+// At runtime Vec<T, n> is identical to Array<T> — same representation, same IR.
+module Vec;
+import * "Prelude";
+import * "Array";
+
+export function head<T>(v: Array<T>) -> T {
+  return v[0];
+}
+
+export function tail<T>(v: Array<T>) -> Array<T> {
+  return drop(v, 1);
+}
+
+export function safeGet<T>(v: Array<T>, i: Int) -> Option<T> {
+  let len = arrayLength(v);
+  if (i >= 0 && i < len) {
+    return some(v[i]);
+  } else {
+    return none();
+  }
+}
+
+export function singleton<T>(x: T) -> Array<T> {
+  return [x];
+}
+
+export function vecConcat<T>(a: Array<T>, b: Array<T>) -> Array<T> {
+  return concat(a, b);
+}

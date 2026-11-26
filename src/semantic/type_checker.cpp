@@ -8,11 +8,66 @@
 #include <sstream>
 #include <set>
 #include <functional>
+#include <optional>
+#ifdef FIRST_HAS_Z3
+#include <z3.h>
+#endif
 
 namespace first {
 namespace semantic {
 
 static ast::Type* getEffectiveType(ast::Type* type);
+
+static std::string typeToString(ast::Type* type) {
+    if (!type) return "unknown";
+    if (auto* p = dynamic_cast<ast::PrimitiveType*>(type)) {
+        switch (p->getKind()) {
+            case ast::PrimitiveType::Kind::Int:    return "Int";
+            case ast::PrimitiveType::Kind::Float:  return "Float";
+            case ast::PrimitiveType::Kind::Bool:   return "Bool";
+            case ast::PrimitiveType::Kind::String: return "String";
+            case ast::PrimitiveType::Kind::Char:   return "Char";
+            case ast::PrimitiveType::Kind::Unit:   return "Unit";
+            default:                               return "Null";
+        }
+    }
+    if (auto* a = dynamic_cast<ast::ArrayType*>(type))
+        return "Array<" + typeToString(a->getElementType()) + ">";
+    if (auto* g = dynamic_cast<ast::GenericType*>(type))
+        return g->getName();
+    if (auto* pt = dynamic_cast<ast::ParameterizedType*>(type)) {
+        std::string s = pt->getBaseName() + "<";
+        const auto& args = pt->getTypeArgs();
+        for (size_t i = 0; i < args.size(); ++i) {
+            if (i > 0) s += ", ";
+            s += typeToString(args[i].get());
+        }
+        return s + ">";
+    }
+    if (auto* ft = dynamic_cast<ast::FunctionType*>(type)) {
+        std::string s = ft->isInteraction() ? "interaction(" : "function(";
+        const auto& params = ft->getParamTypes();
+        for (size_t i = 0; i < params.size(); ++i) {
+            if (i > 0) s += ", ";
+            s += typeToString(params[i].get());
+        }
+        return s + ") -> " + typeToString(ft->getReturnType());
+    }
+    if (auto* rec = dynamic_cast<ast::RecordType*>(type)) {
+        std::string s = "{ ";
+        const auto& fields = rec->getFields();
+        for (size_t i = 0; i < fields.size(); ++i) {
+            if (i > 0) s += ", ";
+            s += fields[i]->getName() + ": " + typeToString(fields[i]->getType());
+        }
+        return s + " }";
+    }
+    if (auto* adt = dynamic_cast<ast::ADTType*>(type))
+        return adt->getName().empty() ? "<adt>" : adt->getName();
+    if (auto* ref = dynamic_cast<ast::RefinementType*>(type))
+        return "{{ " + typeToString(ref->getBaseType()) + " }}";
+    return type->getNodeType();
+}
 
 bool TypeChecker::check(ast::Program* program) {
     if (!program) {
@@ -36,8 +91,9 @@ void TypeChecker::checkProgram(ast::Program* program) {
     constructorToADT_.clear();
     currentFunction_ = nullptr;
     currentInteraction_ = nullptr;
-    for (const auto& typeDecl : program->getTypeDecls()) {
-        if (!typeDecl || !typeDecl->getType()) continue;
+    // Helper to register one type declaration into the lookup tables
+    auto registerTypeDecl = [this](ast::TypeDecl* typeDecl) {
+        if (!typeDecl || !typeDecl->getType()) return;
         const std::string& name = typeDecl->getTypeName();
         ast::Type* ty = typeDecl->getType();
         typeDecls_[name] = ty;
@@ -49,7 +105,16 @@ void TypeChecker::checkProgram(ast::Program* program) {
                 if (c) constructorToADT_[c->getName()] = adt;
             }
         }
+    };
+    // Load imported module type declarations first (local declarations override on collision)
+    if (moduleResolver_) {
+        for (const std::string& modName : moduleResolver_->getLoadedModuleNames()) {
+            ast::Program* mod = moduleResolver_->getModule(modName);
+            if (!mod) continue;
+            for (const auto& td : mod->getTypeDecls()) registerTypeDecl(td.get());
+        }
     }
+    for (const auto& typeDecl : program->getTypeDecls()) registerTypeDecl(typeDecl.get());
     // First pass: collect all top-level declarations into symbol table
     for (const auto& func : program->getFunctions()) {
         std::vector<Symbol*> existing = symbolTable_.lookupAll(func->getName());
@@ -165,15 +230,12 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
                         if (td && td->getTypeName() == name) return;
                 }
             }
-            if (name != "Array" && name != "Option" && name != "Range")
+            if (name != "Array" && name != "Option" && name != "Range" && name != "Channel")
                 errorReporter_.error(type->getLocation(), "Type not found: " + name);
         }
     };
     if (func->getReturnType()) checkTypeExists(func->getReturnType());
     for (const auto& p : func->getParameters()) if (p && p->getType()) checkTypeExists(p->getType());
-
-    // Generic params must appear in at least one parameter type (no separate return-only generic)
-    checkGenericParamsAppearInParameterTypes(func);
 
     // ArrayBuf is mutable and only allowed in interactions
     for (const auto& param : func->getParameters()) {
@@ -251,16 +313,14 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
 void TypeChecker::checkInteraction(ast::InteractionDecl* interaction) {
     if (!interaction) return;
 
-    // Generic params must appear in at least one parameter type (no separate return-only generic)
-    checkGenericParamsAppearInParameterTypes(interaction);
-    
+    // Signature (bodyless) interactions: validate signature only
+    if (interaction->isSignature()) return;
+
     currentFunction_ = nullptr;
     currentInteraction_ = interaction;
-    // Similar to function checking
     symbolTable_.enterScope();
-    
+
     for (const auto& param : interaction->getParameters()) {
-        // Create a copy of the parameter type
         std::unique_ptr<ast::Type> typeCopy = copyType(param->getType());
         if (!typeCopy) {
             errorReporter_.error(
@@ -269,19 +329,14 @@ void TypeChecker::checkInteraction(ast::InteractionDecl* interaction) {
             );
             continue;
         }
-        
-        auto varSymbol = std::make_unique<VariableSymbol>(
-            param->getName(),
-            param->getLocation(),
-            std::move(typeCopy)
-        );
-        symbolTable_.insert(std::move(varSymbol));
+        symbolTable_.insert(std::make_unique<VariableSymbol>(
+            param->getName(), param->getLocation(), std::move(typeCopy)));
     }
-    
+
     for (const auto& stmt : interaction->getBody()) {
         checkStatement(stmt.get());
     }
-    
+
     symbolTable_.exitScope();
     currentInteraction_ = nullptr;
 }
@@ -667,6 +722,21 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
     if (auto* varDecl = dynamic_cast<ast::VariableDecl*>(stmt)) {
         // Type check variable declaration
         if (varDecl->getInitializer()) {
+            // Propagate HashMap<K,V> annotation type args to newMap()/hashmapNew() so IR can key-dispatch
+            if (varDecl->getType()) {
+                if (auto* pt = dynamic_cast<ast::ParameterizedType*>(varDecl->getType())) {
+                    if (pt->getBaseName() == "HashMap" && !pt->getTypeArgs().empty()) {
+                        if (auto* callExpr = dynamic_cast<ast::FunctionCallExpr*>(varDecl->getInitializer())) {
+                            if (callExpr->getName() == "newMap" || callExpr->getName() == "hashmapNew") {
+                                std::vector<std::unique_ptr<ast::Type>> tas;
+                                for (const auto& ta : pt->getTypeArgs())
+                                    if (ta) tas.push_back(copyType(ta.get()));
+                                callExpr->setInferredTypeArgs(std::move(tas));
+                            }
+                        }
+                    }
+                }
+            }
             ast::Type* initType = inferType(varDecl->getInitializer());
             if (varDecl->getType()) {
                 // Type annotation provided - check compatibility
@@ -677,6 +747,29 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                         initType,
                         varDecl->getType()
                     );
+                }
+                // Discharge refinement predicate statically when possible
+                if (ast::RefinementType* refType = resolveToRefinementType(varDecl->getType())) {
+                    dischargeRefinement(refType, varDecl->getInitializer(), varDecl->getLocation());
+                }
+                // Vec<T, n>: check that array literal length matches the declared length.
+                if (auto* pt = dynamic_cast<ast::ParameterizedType*>(varDecl->getType())) {
+                    if (pt->getBaseName() == "Vec" && pt->getTypeArgs().size() == 2) {
+                        if (auto* natArg = dynamic_cast<ast::GenericType*>(pt->getTypeArgs()[1].get())) {
+                            const std::string& natStr = natArg->getName();
+                            if (natStr.substr(0, 5) == "$nat:") {
+                                int64_t expectedLen = std::stoll(natStr.substr(5));
+                                if (auto* arrLit = dynamic_cast<ast::ArrayLiteralExpr*>(varDecl->getInitializer())) {
+                                    int64_t actualLen = static_cast<int64_t>(arrLit->getElements().size());
+                                    if (actualLen != expectedLen) {
+                                        errorReporter_.error(varDecl->getLocation(),
+                                            "Vec length mismatch: expected " + std::to_string(expectedLen) +
+                                            " element(s), got " + std::to_string(actualLen));
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             // If no type annotation, infer from initializer
@@ -750,17 +843,17 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                 if (auto* param = dynamic_cast<ast::ParameterizedType*>(declaredReturn)) {
                     resolvedDeclaredReturn = resolveParameterizedType(param);
                     if (resolvedDeclaredReturn) toCheck = resolvedDeclaredReturn.get();
-                    else {
-                        auto* valueParam = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(valueType));
-                        if (!valueParam || valueParam->getBaseName() != param->getBaseName() ||
-                            valueParam->getTypeArgs().size() != param->getTypeArgs().size())
-                            skipCheck = true;
-                        else {
-                            // Unresolved declared type (e.g. Option<Int> from Prelude). Skip only when value is generic (e.g. none() -> Option<B>)
-                            for (const auto& arg : valueParam->getTypeArgs()) {
-                                if (arg && dynamic_cast<ast::GenericType*>(arg.get())) { skipCheck = true; break; }
-                            }
+                    // Skip type check when value type has generic placeholders (e.g. none() -> Option<T>)
+                    // regardless of whether the declared return type resolves
+                    auto* valueParam = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(valueType));
+                    if (valueParam && valueParam->getBaseName() == param->getBaseName() &&
+                        valueParam->getTypeArgs().size() == param->getTypeArgs().size()) {
+                        for (const auto& arg : valueParam->getTypeArgs()) {
+                            if (arg && dynamic_cast<ast::GenericType*>(arg.get())) { skipCheck = true; break; }
                         }
+                    } else if (!resolvedDeclaredReturn) {
+                        // Declared type unresolvable and value is structurally different → skip
+                        skipCheck = true;
                     }
                 }
                 if (!skipCheck && !isAssignable(valueType, toCheck)) {
@@ -770,6 +863,12 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                         valueType,
                         declaredReturn
                     );
+                }
+                // Discharge refinement predicate on return value against declared return type.
+                if (!skipCheck) {
+                    if (ast::RefinementType* refType = resolveToRefinementType(declaredReturn)) {
+                        dischargeRefinement(refType, retStmt->getValue(), retStmt->getLocation());
+                    }
                 }
             }
         }
@@ -792,6 +891,23 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
     } else if (auto* exprStmt = dynamic_cast<ast::ExprStmt*>(stmt)) {
         if (exprStmt->getExpr()) {
             inferType(exprStmt->getExpr());
+        }
+    } else if (auto* loopStmt = dynamic_cast<ast::LoopStmt*>(stmt)) {
+        if (currentFunction_ && !currentInteraction_) {
+            errorReporter_.error(
+                loopStmt->getLocation(),
+                "loop is only allowed inside interactions, not pure functions"
+            );
+        }
+        loopDepth_++;
+        for (const auto& s : loopStmt->getBody()) checkStatement(s.get());
+        loopDepth_--;
+    } else if (auto* breakStmt = dynamic_cast<ast::BreakStmt*>(stmt)) {
+        if (loopDepth_ == 0) {
+            errorReporter_.error(
+                breakStmt->getLocation(),
+                "break is only valid inside a loop block"
+            );
         }
     } else if (auto* forIn = dynamic_cast<ast::ForInStmt*>(stmt)) {
         ast::Expr* iterable = forIn->getIterable();
@@ -830,6 +946,34 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
             checkStatement(s.get());
         }
         symbolTable_.exitScope();
+    } else if (auto* selectStmt = dynamic_cast<ast::SelectStmt*>(stmt)) {
+        if (currentFunction_ && !currentInteraction_)
+            errorReporter_.error(selectStmt->getLocation(), "select is only allowed in interactions");
+        for (const auto& branch : selectStmt->getBranches()) {
+            if (!branch) continue;
+            if (branch->getKind() == ast::SelectBranch::Kind::Receive && branch->getChannelExpr()) {
+                ast::Type* chType = inferType(branch->getChannelExpr());
+                if (chType) {
+                    auto* paramType = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(chType));
+                    if (paramType && paramType->getBaseName() == "Channel" && !paramType->getTypeArgs().empty()) {
+                        // Bind the receive variable with the channel element type
+                        symbolTable_.enterScope();
+                        auto elemType = copyType(paramType->getTypeArgs()[0].get());
+                        if (!branch->getVarName().empty() && elemType) {
+                            auto sym = std::make_unique<VariableSymbol>(
+                                branch->getVarName(),
+                                branch->getChannelExpr()->getLocation(),
+                                std::move(elemType));
+                            symbolTable_.insert(std::move(sym));
+                        }
+                        if (branch->getStatement()) checkStatement(branch->getStatement());
+                        symbolTable_.exitScope();
+                        continue;
+                    }
+                }
+            }
+            if (branch->getStatement()) checkStatement(branch->getStatement());
+        }
     }
 }
 
@@ -900,6 +1044,8 @@ ast::Type* TypeChecker::inferExpression(ast::Expr* expr) {
         return inferIfExpr(ifExpr);
     } else if (auto* rangeExpr = dynamic_cast<ast::RangeExpr*>(expr)) {
         return inferRangeExpr(rangeExpr);
+    } else if (auto* propagate = dynamic_cast<ast::PropagateExpr*>(expr)) {
+        return inferPropagateExpr(propagate);
     } else if (auto* lambdaExpr = dynamic_cast<ast::LambdaExpr*>(expr)) {
         std::vector<std::unique_ptr<ast::Type>> paramTypes;
         for (const auto& p : lambdaExpr->getParameters()) {
@@ -1112,11 +1258,12 @@ ast::Type* TypeChecker::inferUnary(ast::UnaryExpr* expr) {
 ast::Type* TypeChecker::inferArrayLiteral(ast::ArrayLiteralExpr* expr) {
     const auto& elements = expr->getElements();
     if (elements.empty()) {
-        errorReporter_.error(
-            expr->getLocation(),
-            "Empty array literal requires explicit type annotation"
-        );
-        return nullptr;
+        // Return Array<Unit> as a polymorphic empty-array placeholder.
+        // isAssignable allows Array<Unit> → Array<T> for any generic T (via the type-variable rule).
+        // The reduce/reduceRight checks skip the ret-vs-init compatibility check for this placeholder.
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(createUnitType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
     }
     ast::Type* elementType = inferType(elements[0].get());
     if (!elementType) return nullptr;
@@ -1525,6 +1672,52 @@ ast::Type* TypeChecker::inferRangeExpr(ast::RangeExpr* expr) {
     ).release();
 }
 
+ast::Type* TypeChecker::inferPropagateExpr(ast::PropagateExpr* expr) {
+    ast::Type* operandType = inferType(expr->getOperand());
+    if (!operandType) return nullptr;
+
+    auto* paramType = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(operandType));
+    if (!paramType || paramType->getBaseName() != "Result" ||
+        paramType->getTypeArgs().size() != 2) {
+        errorReporter_.error(
+            expr->getLocation(),
+            "The '?' operator can only be applied to a Result<T, E> value"
+        );
+        return nullptr;
+    }
+
+    ast::Type* okType  = paramType->getTypeArgs()[0].get();
+    ast::Type* errType = paramType->getTypeArgs()[1].get();
+
+    // Enclosing function/interaction must return Result<_, E>
+    ast::Type* declaredReturn = nullptr;
+    if (currentInteraction_) declaredReturn = currentInteraction_->getReturnType();
+    else if (currentFunction_) declaredReturn = currentFunction_->getReturnType();
+
+    if (!declaredReturn) {
+        errorReporter_.error(
+            expr->getLocation(),
+            "The '?' operator can only be used inside a function with a Result return type"
+        );
+        return nullptr;
+    }
+    auto* retParam = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(declaredReturn));
+    if (!retParam || retParam->getBaseName() != "Result" ||
+        retParam->getTypeArgs().size() != 2) {
+        errorReporter_.error(
+            expr->getLocation(),
+            "The '?' operator can only be used in a function whose return type is Result<T, E>"
+        );
+        return nullptr;
+    }
+
+    // Annotate the node with Ok/Err types for the IR generator
+    if (auto okCopy = copyType(okType))  expr->setOkType(std::move(okCopy));
+    if (auto errCopy = copyType(errType)) expr->setErrType(std::move(errCopy));
+
+    return copyType(okType).release();
+}
+
 ast::Type* TypeChecker::getIterableElementType(ast::Expr* iterable) {
     if (!iterable) return nullptr;
     // Range expression: element type is Int
@@ -1646,6 +1839,47 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         if (n != 2) return err("writeFile(filename, content) expects 2 arguments");
         if (!arg(0) || !arg(1)) return nullptr;
         return createUnitType().release();
+    }
+    // Channel operations (interactions only)
+    if (name == "channel") {
+        if (n != 0) return err("channel() takes no arguments");
+        if (currentFunction_ && !currentInteraction_)
+            return err("channel() is only allowed in interactions");
+        // Infer T from the declared type annotation if available; otherwise return Channel<Unit>
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        const auto& inferredTA = expr->getInferredTypeArgs();
+        if (!inferredTA.empty() && inferredTA[0]) {
+            typeArgs.push_back(copyType(inferredTA[0].get()));
+        } else {
+            typeArgs.push_back(createUnitType());
+        }
+        return new ast::ParameterizedType(expr->getLocation(), "Channel", std::move(typeArgs));
+    }
+    if (name == "send") {
+        if (n != 2) return err("send(ch, val) expects 2 arguments");
+        if (currentFunction_ && !currentInteraction_)
+            return err("send() is only allowed in interactions");
+        ast::Type* chType = arg(0);
+        if (!chType) return nullptr;
+        auto* paramType = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(chType));
+        if (!paramType || paramType->getBaseName() != "Channel")
+            return err("send() first argument must be Channel<T>");
+        return createUnitType().release();
+    }
+    if (name == "recv") {
+        if (n != 1) return err("recv(ch) expects 1 argument");
+        if (currentFunction_ && !currentInteraction_)
+            return err("recv() is only allowed in interactions");
+        ast::Type* chType = arg(0);
+        if (!chType) return nullptr;
+        auto* paramType = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(chType));
+        if (!paramType || paramType->getBaseName() != "Channel" || paramType->getTypeArgs().empty())
+            return err("recv() argument must be Channel<T>");
+        // Store channel type as inferred type arg so IR generator can unbox the value
+        std::vector<std::unique_ptr<ast::Type>> inferredTA;
+        if (auto chCopy = copyType(chType)) inferredTA.push_back(std::move(chCopy));
+        expr->setInferredTypeArgs(std::move(inferredTA));
+        return copyType(paramType->getTypeArgs()[0].get()).release();
     }
     // Math (Float -> Float or (Float,Float) -> Float)
     if (name == "sin" || name == "cos" || name == "sqrt" || name == "abs" || name == "floor" || name == "ceil" ||
@@ -1988,6 +2222,16 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         optionArg.push_back(std::move(arrCopy));
         return new ast::ParameterizedType(expr->getLocation(), "Option", std::move(optionArg));
     }
+    // Returns true for the Array<Unit> placeholder produced by [] empty-array literals.
+    auto isEmptyArrayPlaceholder = [](ast::Type* t) -> bool {
+        if (!t) return false;
+        if (auto* pt = dynamic_cast<ast::ParameterizedType*>(t))
+            if (pt->getBaseName() == "Array" && pt->getTypeArgs().size() == 1)
+                if (auto* arg = dynamic_cast<ast::PrimitiveType*>(pt->getTypeArgs()[0].get()))
+                    return arg->getKind() == ast::PrimitiveType::Kind::Unit;
+        return false;
+    };
+
     // reduce<T,U>(a: Array<T>, init: U, f: (acc: U, cur: T) -> U) -> U  (foldLeft)
     if (name == "reduce") {
         if (n != 3) return err("reduce(a, init, f) expects 3 arguments");
@@ -2002,7 +2246,10 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         ast::Type* p0 = func->getParamTypes()[0].get();
         ast::Type* p1 = func->getParamTypes()[1].get();
         ast::Type* ret = func->getReturnType();
-        if (!isAssignable(initType, p0) || !isAssignable(elemT, p1) || !isAssignable(ret, initType))
+        // Skip ret-vs-init check when init is an empty-array placeholder (Array<Unit> from []).
+        bool initIsEmpty = isEmptyArrayPlaceholder(initType);
+        if (!isAssignable(initType, p0) || !isAssignable(elemT, p1) ||
+            (!initIsEmpty && !isAssignable(ret, initType)))
             return err("reduce: f must be (acc: U, cur: T) -> U with init: U and array: Array<T>");
         std::unique_ptr<ast::Type> elemCopy = copyType(elemT);
         std::unique_ptr<ast::Type> retCopy = copyType(ret);
@@ -2028,7 +2275,9 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         ast::Type* p0 = func->getParamTypes()[0].get();
         ast::Type* p1 = func->getParamTypes()[1].get();
         ast::Type* ret = func->getReturnType();
-        if (!isAssignable(elemT, p0) || !isAssignable(initType, p1) || !isAssignable(ret, initType))
+        bool initIsEmpty = isEmptyArrayPlaceholder(initType);
+        if (!isAssignable(elemT, p0) || !isAssignable(initType, p1) ||
+            (!initIsEmpty && !isAssignable(ret, initType)))
             return err("reduceRight: f must be (cur: T, acc: U) -> U with init: U and array: Array<T>");
         std::unique_ptr<ast::Type> elemCopy = copyType(elemT);
         std::unique_ptr<ast::Type> retCopy = copyType(ret);
@@ -2153,6 +2402,482 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         if (!arg(0)) return nullptr;
         return createStringType().release();
     }
+
+    // --- New Array built-ins ---
+    if (name == "arrayTake") {
+        if (n != 2) return err("arrayTake(arr, n) expects 2 arguments");
+        ast::Type* arrType = arg(0);
+        if (!arg(1) || !arrType) return nullptr;
+        ast::Type* elemT = getArrayElementType(arrType);
+        if (!elemT) return err("arrayTake first argument must be Array<T>");
+        std::unique_ptr<ast::Type> elemCopy = copyType(elemT);
+        if (elemCopy) {
+            std::vector<std::unique_ptr<ast::Type>> typeArgs;
+            typeArgs.push_back(std::move(elemCopy));
+            expr->setInferredTypeArgs(std::move(typeArgs));
+        }
+        std::unique_ptr<ast::Type> arrCopy = copyType(arrType);
+        if (!arrCopy) return nullptr;
+        return arrCopy.release();
+    }
+    if (name == "arrayDrop") {
+        if (n != 2) return err("arrayDrop(arr, n) expects 2 arguments");
+        ast::Type* arrType = arg(0);
+        if (!arg(1) || !arrType) return nullptr;
+        ast::Type* elemT = getArrayElementType(arrType);
+        if (!elemT) return err("arrayDrop first argument must be Array<T>");
+        std::unique_ptr<ast::Type> elemCopy = copyType(elemT);
+        if (elemCopy) {
+            std::vector<std::unique_ptr<ast::Type>> typeArgs;
+            typeArgs.push_back(std::move(elemCopy));
+            expr->setInferredTypeArgs(std::move(typeArgs));
+        }
+        std::unique_ptr<ast::Type> arrCopy = copyType(arrType);
+        if (!arrCopy) return nullptr;
+        return arrCopy.release();
+    }
+
+    // --- New String built-ins ---
+    if (name == "strSplit") {
+        if (n != 2) return err("strSplit(s, sep) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(createStringType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+    if (name == "strLines") {
+        if (n != 1) return err("strLines(s) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(createStringType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+    if (name == "strReplace") {
+        if (n != 3) return err("strReplace(s, from, to) expects 3 arguments");
+        if (!arg(0) || !arg(1) || !arg(2)) return nullptr;
+        return createStringType().release();
+    }
+    if (name == "strReplaceAll") {
+        if (n != 3) return err("strReplaceAll(s, from, to) expects 3 arguments");
+        if (!arg(0) || !arg(1) || !arg(2)) return nullptr;
+        return createStringType().release();
+    }
+    if (name == "strJoin") {
+        if (n != 2) return err("strJoin(parts, sep) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        return createStringType().release();
+    }
+
+    // --- Stdio built-ins ---
+    if (name == "readInt") {
+        if (n != 0) return err("readInt() takes no arguments");
+        if (currentFunction_ && !currentInteraction_)
+            return err("readInt is only allowed in interactions");
+        return createIntType().release();
+    }
+    if (name == "readFloat") {
+        if (n != 0) return err("readFloat() takes no arguments");
+        if (currentFunction_ && !currentInteraction_)
+            return err("readFloat is only allowed in interactions");
+        return createFloatType().release();
+    }
+    if (name == "eprintln") {
+        if (n != 1) return err("eprintln(s) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("eprintln is only allowed in interactions");
+        return createUnitType().release();
+    }
+
+    // --- IO built-ins ---
+    if (name == "appendFile") {
+        if (n != 2) return err("appendFile(path, content) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("appendFile is only allowed in interactions");
+        return createUnitType().release();
+    }
+    if (name == "fileExists") {
+        if (n != 1) return err("fileExists(path) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("fileExists is only allowed in interactions");
+        return createBoolType().release();
+    }
+    if (name == "deleteFile") {
+        if (n != 1) return err("deleteFile(path) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("deleteFile is only allowed in interactions");
+        return createUnitType().release();
+    }
+    if (name == "listDir") {
+        if (n != 1) return err("listDir(path) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("listDir is only allowed in interactions");
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(createStringType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+
+    // --- OS built-ins ---
+    if (name == "getArgs") {
+        if (n != 0) return err("getArgs() takes no arguments");
+        if (currentFunction_ && !currentInteraction_)
+            return err("getArgs is only allowed in interactions");
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(createStringType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+    if (name == "getEnv") {
+        if (n != 1) return err("getEnv(key) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("getEnv is only allowed in interactions");
+        return createStringType().release();
+    }
+    if (name == "exitProgram") {
+        if (n != 1) return err("exitProgram(code) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("exitProgram is only allowed in interactions");
+        return createUnitType().release();
+    }
+
+    // ── JSON built-ins ────────────────────────────────────────────────────────
+    if (name == "jsonBuiltinNull") {
+        if (n != 0) return err("jsonBuiltinNull() takes no arguments");
+        return createIntType().release();
+    }
+    if (name == "jsonBuiltinBool") {
+        if (n != 1) return err("jsonBuiltinBool(b) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createIntType().release();
+    }
+    if (name == "jsonBuiltinNum") {
+        if (n != 1) return err("jsonBuiltinNum(n) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createIntType().release();
+    }
+    if (name == "jsonBuiltinStr") {
+        if (n != 1) return err("jsonBuiltinStr(s) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createIntType().release();
+    }
+    if (name == "jsonBuiltinParse") {
+        if (n != 1) return err("jsonBuiltinParse(s) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createIntType().release();
+    }
+    if (name == "jsonBuiltinIsNull" || name == "jsonBuiltinIsBool" ||
+        name == "jsonBuiltinIsNum"  || name == "jsonBuiltinIsStr"  ||
+        name == "jsonBuiltinIsArray"|| name == "jsonBuiltinIsObject") {
+        if (n != 1) return err(name + "(v) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createIntType().release(); // returns 0/1 as Int; module wraps to Bool
+    }
+    if (name == "jsonBuiltinGetBool") {
+        if (n != 1) return err("jsonBuiltinGetBool(v) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createIntType().release(); // 0/1 as Int; module wraps to Bool
+    }
+    if (name == "jsonBuiltinGetNum") {
+        if (n != 1) return err("jsonBuiltinGetNum(v) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createFloatType().release();
+    }
+    if (name == "jsonBuiltinGetStr") {
+        if (n != 1) return err("jsonBuiltinGetStr(v) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createStringType().release();
+    }
+    if (name == "jsonBuiltinGetField") {
+        if (n != 2) return err("jsonBuiltinGetField(v, key) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        return createIntType().release();
+    }
+    if (name == "jsonBuiltinGetArray") {
+        if (n != 1) return err("jsonBuiltinGetArray(v) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(createIntType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+    if (name == "jsonBuiltinGetKeys") {
+        if (n != 1) return err("jsonBuiltinGetKeys(v) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(createStringType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+    if (name == "jsonBuiltinToJson" || name == "jsonBuiltinFormatJson") {
+        if (n != 1) return err(name + "(v) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createStringType().release();
+    }
+
+    // ── HashMap built-ins (internal names, used by json.cpp / runtime) ───────
+    // Helper: extract K and V type args from a HashMap<K,V> type annotation
+    auto hmKeyType = [&](ast::Type* mapType) -> ast::Type* {
+        if (auto* pt = dynamic_cast<ast::ParameterizedType*>(mapType))
+            if (pt->getBaseName() == "HashMap" && !pt->getTypeArgs().empty())
+                return pt->getTypeArgs()[0].get();
+        return nullptr;
+    };
+    auto hmValType = [&](ast::Type* mapType) -> ast::Type* {
+        if (auto* pt = dynamic_cast<ast::ParameterizedType*>(mapType))
+            if (pt->getBaseName() == "HashMap" && pt->getTypeArgs().size() >= 2)
+                return pt->getTypeArgs()[1].get();
+        return nullptr;
+    };
+    // Store K in inferred[0] so the IR generator can dispatch to the right C function
+    auto storeKeyType = [&](ast::Type* kt) {
+        if (!kt) return;
+        auto kCopy = copyType(kt);
+        if (!kCopy) return;
+        std::vector<std::unique_ptr<ast::Type>> tas;
+        tas.push_back(std::move(kCopy));
+        expr->setInferredTypeArgs(std::move(tas));
+    };
+
+    if (name == "hashmapNew") {
+        if (n != 0) return err("hashmapNew() takes no arguments");
+        // K type already set by checkStatement propagation (inferred[0])
+        return createIntType().release();
+    }
+    if (name == "hashmapInsert") {
+        if (n != 3) return err("hashmapInsert(map, key, value) expects 3 arguments");
+        if (!arg(0) || !arg(1) || !arg(2)) return nullptr;
+        storeKeyType(hmKeyType(arg(0)));
+        return createUnitType().release();
+    }
+    if (name == "hashmapGet") {
+        if (n != 2) return err("hashmapGet(map, key) expects 2 arguments");
+        ast::Type* mt = arg(0);
+        if (!mt || !arg(1)) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        if (ast::Type* vt = hmValType(mt)) return copyType(vt).release();
+        return createIntType().release();
+    }
+    if (name == "hashmapContains") {
+        if (n != 2) return err("hashmapContains(map, key) expects 2 arguments");
+        ast::Type* mt = arg(0);
+        if (!mt || !arg(1)) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        return createIntType().release();
+    }
+    if (name == "hashmapRemove") {
+        if (n != 2) return err("hashmapRemove(map, key) expects 2 arguments");
+        ast::Type* mt = arg(0);
+        if (!mt || !arg(1)) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        return createUnitType().release();
+    }
+    if (name == "hashmapSize") {
+        if (n != 1) return err("hashmapSize(map) expects 1 argument");
+        ast::Type* mt = arg(0);
+        if (!mt) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        return createIntType().release();
+    }
+    if (name == "hashmapKeys") {
+        if (n != 1) return err("hashmapKeys(map) expects 1 argument");
+        ast::Type* mt = arg(0);
+        if (!mt) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        ast::Type* kt = hmKeyType(mt);
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(kt ? copyType(kt) : createStringType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+    if (name == "hashmapValues") {
+        if (n != 1) return err("hashmapValues(map) expects 1 argument");
+        ast::Type* mt = arg(0);
+        if (!mt) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        ast::Type* vt = hmValType(mt);
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(vt ? copyType(vt) : createIntType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+    if (name == "hashmapFree") {
+        if (n != 1) return err("hashmapFree(map) expects 1 argument");
+        ast::Type* mt = arg(0);
+        if (!mt) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        return createUnitType().release();
+    }
+    // ── HashMap user-visible names (HashMap.first module signatures) ──────────
+    if (name == "newMap") {
+        if (n != 0) return err("newMap() takes no arguments");
+        // K type already set by checkStatement propagation (inferred[0])
+        return createIntType().release();
+    }
+    if (name == "mapInsert") {
+        if (n != 3) return err("mapInsert(m, key, value) expects 3 arguments");
+        if (!arg(0) || !arg(1) || !arg(2)) return nullptr;
+        storeKeyType(hmKeyType(arg(0)));
+        return createUnitType().release();
+    }
+    if (name == "mapGet") {
+        if (n != 2) return err("mapGet(m, key) expects 2 arguments");
+        ast::Type* mt = arg(0);
+        if (!mt || !arg(1)) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        if (ast::Type* vt = hmValType(mt)) return copyType(vt).release();
+        return createIntType().release();
+    }
+    if (name == "mapContains") {
+        if (n != 2) return err("mapContains(m, key) expects 2 arguments");
+        ast::Type* mt = arg(0);
+        if (!mt || !arg(1)) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        return createBoolType().release();
+    }
+    if (name == "mapRemove") {
+        if (n != 2) return err("mapRemove(m, key) expects 2 arguments");
+        ast::Type* mt = arg(0);
+        if (!mt || !arg(1)) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        return createUnitType().release();
+    }
+    if (name == "mapSize") {
+        if (n != 1) return err("mapSize(m) expects 1 argument");
+        ast::Type* mt = arg(0);
+        if (!mt) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        return createIntType().release();
+    }
+    if (name == "mapKeys") {
+        if (n != 1) return err("mapKeys(m) expects 1 argument");
+        ast::Type* mt = arg(0);
+        if (!mt) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        ast::Type* kt = hmKeyType(mt);
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(kt ? copyType(kt) : createStringType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+    if (name == "mapValues") {
+        if (n != 1) return err("mapValues(m) expects 1 argument");
+        ast::Type* mt = arg(0);
+        if (!mt) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        ast::Type* vt = hmValType(mt);
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(vt ? copyType(vt) : createIntType());
+        return new ast::ParameterizedType(expr->getLocation(), "Array", std::move(typeArgs));
+    }
+    if (name == "mapFree") {
+        if (n != 1) return err("mapFree(m) expects 1 argument");
+        ast::Type* mt = arg(0);
+        if (!mt) return nullptr;
+        storeKeyType(hmKeyType(mt));
+        return createUnitType().release();
+    }
+    // ── JSON escape built-in ──────────────────────────────────────────────────
+    if (name == "jsonBuiltinEscape") {
+        if (n != 1) return err("jsonBuiltinEscape(s) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createStringType().release();
+    }
+
+    // ── HTTP client built-ins ─────────────────────────────────────────────────
+    if (name == "httpRequest") {
+        if (n != 6) return err("httpRequest takes 6 arguments");
+        for (int i = 0; i < 6; i++) if (!arg(i)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("httpRequest is only allowed in interactions");
+        return createIntType().release();
+    }
+    if (name == "httpRespStatus") {
+        if (n != 1) return err("httpRespStatus(h) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createIntType().release();
+    }
+    if (name == "httpRespBody") {
+        if (n != 1) return err("httpRespBody(h) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createStringType().release();
+    }
+    if (name == "httpRespHeadersJson") {
+        if (n != 1) return err("httpRespHeadersJson(h) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createStringType().release();
+    }
+    // ── HTTP server built-ins ─────────────────────────────────────────────────
+    if (name == "httpServerCreate") {
+        if (n != 2) return err("httpServerCreate(host, port) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("httpServerCreate is only allowed in interactions");
+        return createIntType().release();
+    }
+    if (name == "httpServerGet" || name == "httpServerPost") {
+        if (n != 3) return err(name + "(server, route, handler) expects 3 arguments");
+        if (!arg(0) || !arg(1) || !arg(2)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err(name + " is only allowed in interactions");
+        return createUnitType().release();
+    }
+    if (name == "httpServerListen" || name == "httpServerClose") {
+        if (n != 1) return err(name + "(server) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err(name + " is only allowed in interactions");
+        return createUnitType().release();
+    }
+    if (name == "httpReqMethod" || name == "httpReqPath" || name == "httpReqBody" ||
+        name == "httpReqHeadersJson" || name == "httpReqParamsJson") {
+        if (n != 1) return err(name + "(req) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createStringType().release();
+    }
+    // ── TCP socket built-ins ──────────────────────────────────────────────────
+    if (name == "tcpConnect") {
+        if (n != 2) return err("tcpConnect(host, port) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("tcpConnect is only allowed in interactions");
+        return createIntType().release();
+    }
+    if (name == "tcpSend") {
+        if (n != 2) return err("tcpSend(fd, data) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("tcpSend is only allowed in interactions");
+        return createIntType().release();
+    }
+    if (name == "tcpRecv") {
+        if (n != 1) return err("tcpRecv(fd) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("tcpRecv is only allowed in interactions");
+        return createStringType().release();
+    }
+    if (name == "tcpClose") {
+        if (n != 1) return err("tcpClose(fd) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("tcpClose is only allowed in interactions");
+        return createUnitType().release();
+    }
+    if (name == "tcpListen") {
+        if (n != 2) return err("tcpListen(host, port) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("tcpListen is only allowed in interactions");
+        return createIntType().release();
+    }
+    if (name == "tcpAccept") {
+        if (n != 1) return err("tcpAccept(listener) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        if (currentFunction_ && !currentInteraction_)
+            return err("tcpAccept is only allowed in interactions");
+        return createIntType().release();
+    }
+
     return nullptr;  // not a stdlib function
 }
 
@@ -2199,14 +2924,20 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         if (isGeneric) {
             const auto& params = typeDeclParams_[typeName];
             std::vector<std::unique_ptr<ast::Type>> typeArgs;
+            bool ok = true;
             for (const std::string& pname : params) {
                 auto it = inferredParams.find(pname);
-                if (it == inferredParams.end()) break;
-                auto a = copyType(it->second);
-                if (!a) break;
-                typeArgs.push_back(std::move(a));
+                if (it == inferredParams.end()) {
+                    // Not inferrable from args; use the type-param name as a placeholder
+                    // so the result is Result<T, E> rather than a bare ADT.
+                    typeArgs.push_back(std::make_unique<ast::GenericType>(expr->getLocation(), pname));
+                } else {
+                    auto a = copyType(it->second);
+                    if (!a) { ok = false; break; }
+                    typeArgs.push_back(std::move(a));
+                }
             }
-            if (typeArgs.size() == params.size())
+            if (ok && typeArgs.size() == params.size())
                 return new ast::ParameterizedType(expr->getLocation(), typeName, std::move(typeArgs));
         }
         return copyType(adt).release();
@@ -2349,10 +3080,14 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
             if (interSym && interSym->getInteraction()) {
                 ast::InteractionDecl* interaction = interSym->getInteraction();
                 if (matchFunctionSignature(interaction, argTypes)) {
-                    // For now, treat interactions like functions
-                    // TODO: Track purity properly
-                    matchedFunc = nullptr; // Can't cast InteractionDecl to FunctionDecl
-                    // We'll handle this differently
+                    if (currentFunction_ && !currentInteraction_) {
+                        errorReporter_.error(
+                            expr->getLocation(),
+                            "Cannot call interaction '" + expr->getName() + "' from a pure function"
+                        );
+                        return nullptr;
+                    }
+                    matchedFunc = nullptr;
                 }
             }
         }
@@ -2482,6 +3217,15 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         }
     }
 
+    // Discharge refinement predicates at call site for each refined parameter.
+    const auto& callArgs = expr->getArgs();
+    for (size_t i = 0; i < params.size() && i < callArgs.size(); ++i) {
+        ast::Type* paramType = params[i]->getType();
+        if (ast::RefinementType* refType = resolveToRefinementType(paramType)) {
+            dischargeRefinement(refType, callArgs[i].get(), callArgs[i]->getLocation());
+        }
+    }
+
     ast::Type* returnType = matchedFunc->getReturnType();
     if (returnType) {
         // Substitute generic return type with inferred type args so e.g. cons(1, ...) has type List<Int>, not List<T>
@@ -2494,7 +3238,7 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         }
         return returnType; // Non-owning pointer
     }
-    
+
     return nullptr;
 }
 
@@ -2528,6 +3272,167 @@ static ast::Type* getEffectiveType(ast::Type* type) {
     }
     return type;
 }
+
+// --- Proof obligation helpers ---
+
+// Evaluate an integer-valued expression with varName substituted by value.
+static std::optional<int64_t> evalIntExprStatic(ast::Expr* expr,
+                                                 const std::string& varName,
+                                                 int64_t value) {
+    if (!expr) return std::nullopt;
+    if (auto* lit = dynamic_cast<ast::LiteralExpr*>(expr)) {
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Int)
+            return std::stoll(lit->getValue());
+        return std::nullopt;
+    }
+    if (auto* var = dynamic_cast<ast::VariableExpr*>(expr)) {
+        if (var->getName() == varName) return value;
+        return std::nullopt;
+    }
+    if (auto* unary = dynamic_cast<ast::UnaryExpr*>(expr)) {
+        if (unary->getOp() == ast::UnaryExpr::Op::Neg) {
+            auto inner = evalIntExprStatic(unary->getOperand(), varName, value);
+            if (inner) return -(*inner);
+        }
+        return std::nullopt;
+    }
+    if (auto* bin = dynamic_cast<ast::BinaryExpr*>(expr)) {
+        auto l = evalIntExprStatic(bin->getLeft(), varName, value);
+        auto r = evalIntExprStatic(bin->getRight(), varName, value);
+        if (!l || !r) return std::nullopt;
+        switch (bin->getOp()) {
+            case ast::BinaryExpr::Op::Add: return *l + *r;
+            case ast::BinaryExpr::Op::Sub: return *l - *r;
+            case ast::BinaryExpr::Op::Mul: return *l * *r;
+            case ast::BinaryExpr::Op::Div: return *r != 0 ? std::optional<int64_t>(*l / *r) : std::nullopt;
+            case ast::BinaryExpr::Op::Mod: return *r != 0 ? std::optional<int64_t>(*l % *r) : std::nullopt;
+            default: return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+// Evaluate a boolean-valued predicate with varName substituted by value.
+static std::optional<bool> evalBoolExprStatic(ast::Expr* expr,
+                                               const std::string& varName,
+                                               int64_t value) {
+    if (!expr) return std::nullopt;
+    if (auto* lit = dynamic_cast<ast::LiteralExpr*>(expr)) {
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Bool)
+            return lit->getValue() == "true";
+        return std::nullopt;
+    }
+    if (auto* unary = dynamic_cast<ast::UnaryExpr*>(expr)) {
+        if (unary->getOp() == ast::UnaryExpr::Op::Not) {
+            auto inner = evalBoolExprStatic(unary->getOperand(), varName, value);
+            if (inner) return !(*inner);
+        }
+        return std::nullopt;
+    }
+    if (auto* bin = dynamic_cast<ast::BinaryExpr*>(expr)) {
+        // Comparison operators (int operands)
+        auto l = evalIntExprStatic(bin->getLeft(), varName, value);
+        auto r = evalIntExprStatic(bin->getRight(), varName, value);
+        if (l && r) {
+            switch (bin->getOp()) {
+                case ast::BinaryExpr::Op::Gt: return *l > *r;
+                case ast::BinaryExpr::Op::Ge: return *l >= *r;
+                case ast::BinaryExpr::Op::Lt: return *l < *r;
+                case ast::BinaryExpr::Op::Le: return *l <= *r;
+                case ast::BinaryExpr::Op::Eq: return *l == *r;
+                case ast::BinaryExpr::Op::Ne: return *l != *r;
+                default: break;
+            }
+        }
+        // Boolean operators (bool operands)
+        auto lb = evalBoolExprStatic(bin->getLeft(), varName, value);
+        auto rb = evalBoolExprStatic(bin->getRight(), varName, value);
+        if (lb && rb) {
+            if (bin->getOp() == ast::BinaryExpr::Op::And) return *lb && *rb;
+            if (bin->getOp() == ast::BinaryExpr::Op::Or)  return *lb || *rb;
+        }
+        // Short-circuit: false && ? = false, true || ? = true
+        if (lb && bin->getOp() == ast::BinaryExpr::Op::And && !(*lb)) return false;
+        if (lb && bin->getOp() == ast::BinaryExpr::Op::Or  &&  (*lb)) return true;
+    }
+    return std::nullopt;
+}
+
+#ifdef FIRST_HAS_Z3
+// Convert an expression to a Z3 AST.
+// varName/varConst: the refinement-bound variable and its Z3 representation.
+// Returns nullptr if the expression cannot be encoded.
+static Z3_ast exprToZ3(Z3_context ctx, ast::Expr* expr,
+                        const std::string& varName, Z3_ast varConst) {
+    if (!expr) return nullptr;
+    Z3_sort intSort  = Z3_mk_int_sort(ctx);
+    Z3_sort realSort = Z3_mk_real_sort(ctx);
+    if (auto* lit = dynamic_cast<ast::LiteralExpr*>(expr)) {
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Int) {
+            int64_t val = std::stoll(lit->getValue());
+            // If the variable uses real sort, coerce int literal to real.
+            Z3_sort varSort = Z3_get_sort(ctx, varConst);
+            Z3_sort_kind sk = Z3_get_sort_kind(ctx, varSort);
+            if (sk == Z3_REAL_SORT) {
+                return Z3_mk_numeral(ctx, lit->getValue().c_str(), realSort);
+            }
+            return Z3_mk_int64(ctx, val, intSort);
+        }
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Float) {
+            // Encode as real numeral for Z3.
+            return Z3_mk_numeral(ctx, lit->getValue().c_str(), realSort);
+        }
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Bool)
+            return lit->getValue() == "true" ? Z3_mk_true(ctx) : Z3_mk_false(ctx);
+        return nullptr;
+    }
+    if (auto* var = dynamic_cast<ast::VariableExpr*>(expr)) {
+        if (var->getName() == varName) return varConst;
+        return nullptr;
+    }
+    if (auto* unary = dynamic_cast<ast::UnaryExpr*>(expr)) {
+        Z3_ast inner = exprToZ3(ctx, unary->getOperand(), varName, varConst);
+        if (!inner) return nullptr;
+        if (unary->getOp() == ast::UnaryExpr::Op::Neg) {
+            // Use the sort of the inner expression so int and real sorts don't mix.
+            Z3_sort innerSort = Z3_get_sort(ctx, inner);
+            Z3_ast zero;
+            if (Z3_get_sort_kind(ctx, innerSort) == Z3_REAL_SORT) {
+                zero = Z3_mk_numeral(ctx, "0", realSort);
+            } else {
+                zero = Z3_mk_int64(ctx, 0, intSort);
+            }
+            Z3_ast args[2] = {zero, inner};
+            return Z3_mk_sub(ctx, 2, args);
+        }
+        if (unary->getOp() == ast::UnaryExpr::Op::Not)
+            return Z3_mk_not(ctx, inner);
+        return nullptr;
+    }
+    if (auto* bin = dynamic_cast<ast::BinaryExpr*>(expr)) {
+        Z3_ast left  = exprToZ3(ctx, bin->getLeft(),  varName, varConst);
+        Z3_ast right = exprToZ3(ctx, bin->getRight(), varName, varConst);
+        if (!left || !right) return nullptr;
+        switch (bin->getOp()) {
+            case ast::BinaryExpr::Op::Gt:  return Z3_mk_gt(ctx, left, right);
+            case ast::BinaryExpr::Op::Ge:  return Z3_mk_ge(ctx, left, right);
+            case ast::BinaryExpr::Op::Lt:  return Z3_mk_lt(ctx, left, right);
+            case ast::BinaryExpr::Op::Le:  return Z3_mk_le(ctx, left, right);
+            case ast::BinaryExpr::Op::Eq:  return Z3_mk_eq(ctx, left, right);
+            case ast::BinaryExpr::Op::Ne:  return Z3_mk_not(ctx, Z3_mk_eq(ctx, left, right));
+            case ast::BinaryExpr::Op::Add: { Z3_ast a[2]={left,right}; return Z3_mk_add(ctx,2,a); }
+            case ast::BinaryExpr::Op::Sub: { Z3_ast a[2]={left,right}; return Z3_mk_sub(ctx,2,a); }
+            case ast::BinaryExpr::Op::Mul: { Z3_ast a[2]={left,right}; return Z3_mk_mul(ctx,2,a); }
+            case ast::BinaryExpr::Op::And: { Z3_ast a[2]={left,right}; return Z3_mk_and(ctx,2,a); }
+            case ast::BinaryExpr::Op::Or:  { Z3_ast a[2]={left,right}; return Z3_mk_or(ctx,2,a);  }
+            default: return nullptr;
+        }
+    }
+    return nullptr;
+}
+#endif // FIRST_HAS_Z3
+
+// --- End proof obligation helpers ---
 
 // Compare two index expressions (for dependent/indexed type equality).
 // LiteralExpr: same type and value; VariableExpr: same name; otherwise false.
@@ -2786,6 +3691,30 @@ bool TypeChecker::isAssignable(ast::Type* from, ast::Type* to) {
     if (!from || !to) {
         return false;
     }
+    // Refinement subtyping: {{ x: Int where P }} <: {{ x: Int where Q }} iff P implies Q.
+    // Also: any refinement is assignable to its base type (implicit widening).
+    {
+        auto* fromRef = dynamic_cast<ast::RefinementType*>(from);
+        auto* toRef   = dynamic_cast<ast::RefinementType*>(to);
+        if (fromRef && toRef) {
+            if (checkRefinementImplication(fromRef, toRef)) return true;
+            // If checkRefinementImplication returned false and Z3 is available,
+            // the implication is provably false (SAT counterexample exists) → not assignable.
+#ifdef FIRST_HAS_Z3
+            return false;
+#endif
+            // Without Z3, fall through to base-type structural check (conservative).
+        }
+        // Refined-to-unrefined: always allow widening (strip predicate).
+        if (fromRef && !toRef) {
+            from = fromRef->getBaseType();
+        }
+        // Unrefined-to-refined: strip the target predicate for structural check
+        // (the predicate is discharged separately by dischargeRefinement).
+        if (!fromRef && toRef) {
+            to = toRef->getBaseType();
+        }
+    }
     from = getEffectiveType(from);
     to = getEffectiveType(to);
     // null is assignable to any pointer-like or parameterized type (e.g. List<Int>) before resolution
@@ -2799,9 +3728,47 @@ bool TypeChecker::isAssignable(ast::Type* from, ast::Type* to) {
                 if (toP->getKind() == ast::PrimitiveType::Kind::String) return true;
         }
     }
+    // Vec<T, n> is structurally equivalent to Array<T> at runtime.
+    // Allow Vec<T, n> <-> Array<T> and Vec<T, n> <-> Vec<T, m> (length check done at var-decl).
+    auto vecElementType = [](ast::ParameterizedType* pt) -> ast::Type* {
+        if (!pt || pt->getBaseName() != "Vec" || pt->getTypeArgs().size() < 1) return nullptr;
+        return pt->getTypeArgs()[0].get();
+    };
+    {
+        auto* fromPT2 = dynamic_cast<ast::ParameterizedType*>(from);
+        auto* toPT2   = dynamic_cast<ast::ParameterizedType*>(to);
+        ast::Type* fromVecElem = vecElementType(fromPT2);
+        ast::Type* toVecElem   = vecElementType(toPT2);
+        // Vec<T,n> → Array<T>
+        if (fromVecElem) {
+            auto* toArr = dynamic_cast<ast::ArrayType*>(to);
+            if (toArr) return isAssignable(fromVecElem, toArr->getElementType());
+            if (toPT2 && toPT2->getBaseName() == "Array" && toPT2->getTypeArgs().size() == 1)
+                return isAssignable(fromVecElem, toPT2->getTypeArgs()[0].get());
+        }
+        // Array<T> → Vec<T,n>  (length is checked separately at var-decl site)
+        if (toVecElem) {
+            auto* fromArr = dynamic_cast<ast::ArrayType*>(from);
+            if (fromArr) return isAssignable(fromArr->getElementType(), toVecElem);
+            if (fromPT2 && fromPT2->getBaseName() == "Array" && fromPT2->getTypeArgs().size() == 1)
+                return isAssignable(fromPT2->getTypeArgs()[0].get(), toVecElem);
+        }
+        // Vec<T,n> → Vec<T,m>: treat as same (length already discharged at var-decl)
+        if (fromVecElem && toVecElem)
+            return isAssignable(fromVecElem, toVecElem);
+    }
+
     // ParameterizedType with same base: assignable when each type arg is assignable (e.g. List<Int> to List<T>)
     auto* fromPT = dynamic_cast<ast::ParameterizedType*>(from);
     auto* toPT = dynamic_cast<ast::ParameterizedType*>(to);
+    // channel() returns Channel<Unit> as a placeholder; it's assignable to any Channel<T>
+    if (fromPT && toPT && fromPT->getBaseName() == "Channel" && toPT->getBaseName() == "Channel") {
+        if (fromPT->getTypeArgs().size() == 1 && toPT->getTypeArgs().size() == 1) {
+            auto* fromArg = dynamic_cast<ast::PrimitiveType*>(fromPT->getTypeArgs()[0].get());
+            if (fromArg && fromArg->getKind() == ast::PrimitiveType::Kind::Unit)
+                return true; // Channel<Unit> (placeholder from channel()) → Channel<T>
+        }
+    }
     if (fromPT && toPT &&
         fromPT->getBaseName() == toPT->getBaseName() &&
         fromPT->getTypeArgs().size() == toPT->getTypeArgs().size()) {
@@ -2953,14 +3920,12 @@ void TypeChecker::reportTypeError(const SourceLocation& loc,
     oss << message;
     
     if (actualType && expectedType) {
-        oss << " (got ";
-        // TODO: Add type name formatting
-        oss << "type, expected ";
-        oss << "type)";
+        oss << " (got " << typeToString(actualType)
+            << ", expected " << typeToString(expectedType) << ")";
     } else if (actualType) {
-        oss << " (got type)";
+        oss << " (got " << typeToString(actualType) << ")";
     } else if (expectedType) {
-        oss << " (expected type)";
+        oss << " (expected " << typeToString(expectedType) << ")";
     }
     
     errorReporter_.error(loc, oss.str());
@@ -3297,7 +4262,7 @@ std::unique_ptr<ast::Type> TypeChecker::resolveParameterizedType(ast::Parameteri
             }
         }
         // Array, Option, Range etc. are built-in or from Prelude; don't report if we have imports
-        if (!fromImport && baseName != "Array" && baseName != "Option" && baseName != "Range") {
+        if (!fromImport && baseName != "Array" && baseName != "Option" && baseName != "Range" && baseName != "Channel") {
             errorReporter_.error(
                 type->getLocation(),
                 "Type not found: " + baseName
@@ -3864,6 +4829,146 @@ bool TypeChecker::sameParameterTypes(ast::FunctionDecl* a, ast::FunctionDecl* b)
         if (!ta || !tb || !typesEqual(ta, tb)) return false;
     }
     return true;
+}
+
+ast::RefinementType* TypeChecker::resolveToRefinementType(ast::Type* type) {
+    if (!type) return nullptr;
+    if (auto* ref = dynamic_cast<ast::RefinementType*>(type))
+        return ref;
+    // Resolve type alias (e.g. Nat = {{ n: Int where n >= 0 }})
+    if (auto* gen = dynamic_cast<ast::GenericType*>(type)) {
+        auto it = typeDecls_.find(gen->getName());
+        if (it != typeDecls_.end())
+            return dynamic_cast<ast::RefinementType*>(it->second);
+    }
+    return nullptr;
+}
+
+void TypeChecker::dischargeRefinement(ast::RefinementType* refType,
+                                       ast::Expr* rhs,
+                                       const SourceLocation& loc) {
+    if (!refType || !rhs) return;
+    ast::Expr* pred = refType->getPredicate();
+    if (!pred) return;
+    const std::string& varName = refType->getVariableName();
+
+    // Handle Int and Float predicates.
+    auto* baseType = dynamic_cast<ast::PrimitiveType*>(getEffectiveType(refType->getBaseType()));
+    if (!baseType) return;
+    bool isInt   = baseType->getKind() == ast::PrimitiveType::Kind::Int;
+    bool isFloat = baseType->getKind() == ast::PrimitiveType::Kind::Float;
+    if (!isInt && !isFloat) return;
+
+#ifdef FIRST_HAS_Z3
+    // Build Z3 context, encode predicate and RHS, check that NOT predicate is UNSAT.
+    Z3_config  cfg  = Z3_mk_config();
+    Z3_context ctx  = Z3_mk_context(cfg);
+    Z3_del_config(cfg);
+
+    Z3_sort varSort = isFloat ? Z3_mk_real_sort(ctx) : Z3_mk_int_sort(ctx);
+    Z3_symbol sym   = Z3_mk_string_symbol(ctx, varName.c_str());
+    Z3_ast varConst = Z3_mk_const(ctx, sym, varSort);
+
+    Z3_ast predZ3 = exprToZ3(ctx, pred, varName, varConst);
+    Z3_ast rhsZ3  = exprToZ3(ctx, rhs,  varName, varConst);
+
+    if (predZ3 && rhsZ3) {
+        Z3_solver solver = Z3_mk_solver(ctx);
+        Z3_solver_inc_ref(ctx, solver);
+        // Assert var == rhs
+        Z3_solver_assert(ctx, solver, Z3_mk_eq(ctx, varConst, rhsZ3));
+        // Assert NOT predicate (search for violation)
+        Z3_solver_assert(ctx, solver, Z3_mk_not(ctx, predZ3));
+        Z3_lbool result = Z3_solver_check(ctx, solver);
+        if (result == Z3_L_TRUE) {
+            // SAT: found a value that violates the predicate
+            std::string counterexample;
+            Z3_model model = Z3_solver_get_model(ctx, solver);
+            if (model) {
+                Z3_model_inc_ref(ctx, model);
+                counterexample = Z3_model_to_string(ctx, model);
+                Z3_model_dec_ref(ctx, model);
+            }
+            std::string msg = "Refinement predicate not satisfied";
+            if (!counterexample.empty())
+                msg += " (counterexample: " + counterexample + ")";
+            errorReporter_.error(loc, msg);
+        }
+        Z3_solver_dec_ref(ctx, solver);
+        Z3_del_context(ctx);
+        return;
+    }
+    Z3_del_context(ctx);
+    // Fall through to pure C++ evaluation if Z3 encoding failed
+#endif // FIRST_HAS_Z3
+
+    // Pure C++ evaluation for literal RHS (no Z3 needed).
+    if (isInt) {
+        std::optional<int64_t> litVal;
+        if (auto* lit = dynamic_cast<ast::LiteralExpr*>(rhs)) {
+            if (lit->getType() == ast::LiteralExpr::LiteralType::Int)
+                litVal = std::stoll(lit->getValue());
+        } else if (auto* unary = dynamic_cast<ast::UnaryExpr*>(rhs)) {
+            if (unary->getOp() == ast::UnaryExpr::Op::Neg) {
+                if (auto* lit = dynamic_cast<ast::LiteralExpr*>(unary->getOperand())) {
+                    if (lit->getType() == ast::LiteralExpr::LiteralType::Int)
+                        litVal = -std::stoll(lit->getValue());
+                }
+            }
+        }
+        if (!litVal.has_value()) return;
+        auto result = evalBoolExprStatic(pred, varName, *litVal);
+        if (result.has_value() && !(*result)) {
+            std::ostringstream msg;
+            msg << "Refinement predicate not satisfied: value " << *litVal
+                << " does not satisfy the constraint";
+            errorReporter_.error(loc, msg.str());
+        }
+    }
+    // Float refinements without Z3 cannot be statically evaluated in the C++ fallback.
+}
+
+bool TypeChecker::checkRefinementImplication(ast::RefinementType* from, ast::RefinementType* to) {
+    if (!from || !to) return false;
+    ast::Expr* predFrom = from->getPredicate();
+    ast::Expr* predTo   = to->getPredicate();
+    // No predicate on target = trivially satisfied (any value is fine).
+    if (!predTo) return true;
+    // No predicate on source but target has one = unknown, be conservative.
+    if (!predFrom) return false;
+
+#ifdef FIRST_HAS_Z3
+    Z3_config  cfg  = Z3_mk_config();
+    Z3_context ctx  = Z3_mk_context(cfg);
+    Z3_del_config(cfg);
+
+    Z3_sort intSort = Z3_mk_int_sort(ctx);
+    // Use from's variable name as the shared variable for both predicates.
+    const std::string& varName = from->getVariableName();
+    Z3_symbol sym   = Z3_mk_string_symbol(ctx, varName.c_str());
+    Z3_ast varConst = Z3_mk_const(ctx, sym, intSort);
+
+    Z3_ast fromZ3 = exprToZ3(ctx, predFrom, varName, varConst);
+    // Re-encode to's predicate using from's variable (handles differing variable names).
+    Z3_ast toZ3   = exprToZ3(ctx, predTo, to->getVariableName(), varConst);
+
+    if (!fromZ3 || !toZ3) {
+        Z3_del_context(ctx);
+        return false;
+    }
+
+    Z3_solver solver = Z3_mk_solver(ctx);
+    Z3_solver_inc_ref(ctx, solver);
+    // Assert P_from ∧ ¬P_to — UNSAT means from implies to.
+    Z3_solver_assert(ctx, solver, fromZ3);
+    Z3_solver_assert(ctx, solver, Z3_mk_not(ctx, toZ3));
+    Z3_lbool result = Z3_solver_check(ctx, solver);
+    Z3_solver_dec_ref(ctx, solver);
+    Z3_del_context(ctx);
+    return result == Z3_L_FALSE; // Z3_L_FALSE = UNSAT: implication holds
+#else
+    return false;
+#endif
 }
 
 } // namespace semantic
