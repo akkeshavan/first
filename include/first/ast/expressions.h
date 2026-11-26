@@ -528,5 +528,21 @@ private:
     std::unique_ptr<Type> errType_;
 };
 
+// ByExpr: proof term — `by refl`, `by decide(expr)`, `by omega(expr)`
+// Type is Bool at runtime (emits i64 1); type checker verifies the proof obligation.
+class ByExpr : public Expr {
+public:
+    enum class Tactic { Refl, Decide, Omega };
+    ByExpr(const SourceLocation& loc, Tactic tactic, std::unique_ptr<Expr> arg)
+        : Expr(loc), tactic_(tactic), arg_(std::move(arg)) {}
+    Tactic getTactic() const { return tactic_; }
+    Expr* getArg() const { return arg_.get(); }
+    std::string getNodeType() const override { return "ByExpr"; }
+    void accept(ASTVisitor& visitor) override { visitor.visitByExpr(this); }
+private:
+    Tactic tactic_;
+    std::unique_ptr<Expr> arg_;
+};
+
 } // namespace ast
 } // namespace first

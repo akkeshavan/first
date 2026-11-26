@@ -1,0 +1,3 @@
+function f() -> Bool {
+  return by decide(2 + 2 == 4);
+}

@@ -2548,6 +2548,29 @@ std::unique_ptr<ast::Expr> FirstParser::parseDoBlockExpr() {
     case TokenKind::Identifier: {
          SourceLocation loc = current().loc;
          std::string name = current().lexeme;
+         // Contextual keyword: `by refl` / `by decide(expr)` / `by omega(expr)`
+         if (name == "by" && tokens_.lookahead(1).kind == TokenKind::Identifier) {
+             advance(); // consume 'by'
+             std::string tacticName = current().lexeme;
+             if (tacticName == "refl") {
+                 advance(); // consume 'refl'
+                 return std::make_unique<ast::ByExpr>(loc, ast::ByExpr::Tactic::Refl, nullptr);
+             } else if (tacticName == "decide" || tacticName == "omega") {
+                 ast::ByExpr::Tactic tactic = (tacticName == "decide") ? ast::ByExpr::Tactic::Decide
+                                                                        : ast::ByExpr::Tactic::Omega;
+                 advance(); // consume tactic name
+                 std::unique_ptr<ast::Expr> arg;
+                 if (current().kind == TokenKind::LParen) {
+                     advance(); // '('
+                     arg = parseExpression();
+                     expect(TokenKind::RParen, "expected ')' after tactic argument");
+                 }
+                 return std::make_unique<ast::ByExpr>(loc, tactic, std::move(arg));
+             } else {
+                 reportSyntaxError("unknown tactic '" + tacticName + "': expected refl, decide, or omega");
+                 return nullptr;
+             }
+         }
          advance();
          return std::make_unique<ast::VariableExpr>(loc, name);
      }

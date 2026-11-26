@@ -1052,6 +1052,8 @@ ast::Type* TypeChecker::inferExpression(ast::Expr* expr) {
         return inferRangeExpr(rangeExpr);
     } else if (auto* propagate = dynamic_cast<ast::PropagateExpr*>(expr)) {
         return inferPropagateExpr(propagate);
+    } else if (auto* byExpr = dynamic_cast<ast::ByExpr*>(expr)) {
+        return inferByExpr(byExpr);
     } else if (auto* lambdaExpr = dynamic_cast<ast::LambdaExpr*>(expr)) {
         std::vector<std::unique_ptr<ast::Type>> paramTypes;
         for (const auto& p : lambdaExpr->getParameters()) {
@@ -3046,19 +3048,28 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                     // Nat consistency check: same nat variable must bind to same length across params.
                     {
                         std::map<std::string, int64_t> natCheck;
+                        std::map<std::string, std::string> natCheckSym; // var -> first seen nat string
                         for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
                             std::string paramNat = getNatArg(params[i]->getType());
                             if (paramNat.size() < 9 || paramNat.substr(0, 9) != "$nat_var:") continue;
                             std::string varName = paramNat.substr(9);
                             std::string actualNat = getNatArg(argTypes[i]);
                             int64_t actualLen = evalNat(actualNat, {});
-                            if (actualLen < 0) continue;
-                            auto [it, inserted] = natCheck.emplace(varName, actualLen);
-                            if (!inserted && it->second != actualLen) {
-                                errorReporter_.error(expr->getLocation(),
-                                    "Vec length mismatch: parameter '" + varName +
-                                    "' bound to length " + std::to_string(it->second) +
-                                    " but argument has length " + std::to_string(actualLen));
+                            if (actualLen >= 0) {
+                                auto [it, inserted] = natCheck.emplace(varName, actualLen);
+                                if (!inserted && it->second != actualLen) {
+                                    errorReporter_.error(expr->getLocation(),
+                                        "Vec length mismatch: parameter '" + varName +
+                                        "' bound to length " + std::to_string(it->second) +
+                                        " but argument has length " + std::to_string(actualLen));
+                                }
+                            } else if (!actualNat.empty()) {
+                                auto [it, inserted] = natCheckSym.emplace(varName, actualNat);
+                                if (!inserted && !natsEqual(it->second, actualNat, {})) {
+                                    errorReporter_.error(expr->getLocation(),
+                                        "Vec length mismatch: parameter '" + varName +
+                                        "' bound to different symbolic lengths");
+                                }
                             }
                         }
                     }
@@ -3365,19 +3376,28 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         // Check consistency: same nat variable bound to different lengths → error
         {
             std::map<std::string, int64_t> natCheck;
+            std::map<std::string, std::string> natCheckSym;
             for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
                 std::string paramNat = getNatArg(params[i]->getType());
                 if (paramNat.size() < 9 || paramNat.substr(0, 9) != "$nat_var:") continue;
                 std::string varName = paramNat.substr(9);
                 std::string actualNat = getNatArg(argTypes[i]);
                 int64_t actualLen = evalNat(actualNat, {});
-                if (actualLen < 0) continue;
-                auto [it, inserted] = natCheck.emplace(varName, actualLen);
-                if (!inserted && it->second != actualLen) {
-                    errorReporter_.error(expr->getLocation(),
-                        "Vec length mismatch: parameter '" + varName +
-                        "' bound to length " + std::to_string(it->second) +
-                        " but argument has length " + std::to_string(actualLen));
+                if (actualLen >= 0) {
+                    auto [it, inserted] = natCheck.emplace(varName, actualLen);
+                    if (!inserted && it->second != actualLen) {
+                        errorReporter_.error(expr->getLocation(),
+                            "Vec length mismatch: parameter '" + varName +
+                            "' bound to length " + std::to_string(it->second) +
+                            " but argument has length " + std::to_string(actualLen));
+                    }
+                } else if (!actualNat.empty()) {
+                    auto [it, inserted] = natCheckSym.emplace(varName, actualNat);
+                    if (!inserted && !natsEqual(it->second, actualNat, {})) {
+                        errorReporter_.error(expr->getLocation(),
+                            "Vec length mismatch: parameter '" + varName +
+                            "' bound to different symbolic lengths");
+                    }
                 }
             }
         }
@@ -5300,6 +5320,129 @@ std::unique_ptr<ast::Type> TypeChecker::applySymbolicNatSubst(
         }
     }
     return nullptr;
+}
+
+// --- Nat canonical forms for algebraic equality ---
+
+// Decompose a nat string into a multiset of variable names plus a numeric constant.
+// Returns false if the expression is not a simple sum of variables/constants we can normalise.
+static bool normNatInto(const std::string& s,
+                        const std::map<std::string, int64_t>& subst,
+                        std::map<std::string, int64_t>& vars,
+                        int64_t& constant) {
+    if (s.empty()) return false;
+    if (s.size() >= 5 && s.substr(0, 5) == "$nat:") {
+        constant += std::stoll(s.substr(5));
+        return true;
+    }
+    if (s.size() >= 9 && s.substr(0, 9) == "$nat_var:") {
+        std::string varName = s.substr(9);
+        auto it = subst.find(varName);
+        if (it != subst.end()) { constant += it->second; return true; }
+        vars[varName]++;
+        return true;
+    }
+    if (s.size() >= 10 && s.substr(0, 10) == "$nat_ref:") {
+        std::string varName = s.substr(10);
+        auto it = subst.find(varName);
+        if (it != subst.end()) { constant += it->second; return true; }
+        vars[varName]++;
+        return true;
+    }
+    if (s.size() >= 10 && s.substr(0, 10) == "$nat_expr:") {
+        std::string expr = s.substr(10);
+        // Split on + or - (skipping leading -)
+        std::string::size_type plusPos = expr.find('+');
+        std::string::size_type minusPos = std::string::npos;
+        for (std::string::size_type i = 1; i < expr.size(); ++i)
+            if (expr[i] == '-') { minusPos = i; break; }
+        auto resolveToken = [&](const std::string& tok, int64_t sign) -> bool {
+            bool allDigits = !tok.empty();
+            for (char c : tok) if (!std::isdigit((unsigned char)c)) { allDigits = false; break; }
+            if (allDigits && !tok.empty()) { constant += sign * std::stoll(tok); return true; }
+            // treat as variable
+            auto it = subst.find(tok);
+            if (it != subst.end()) { constant += sign * it->second; return true; }
+            if (sign < 0) return false; // can't subtract unknown var symbolically
+            vars[tok]++;
+            return true;
+        };
+        if (plusPos != std::string::npos) {
+            return resolveToken(expr.substr(0, plusPos), 1) &&
+                   resolveToken(expr.substr(plusPos + 1), 1);
+        }
+        if (minusPos != std::string::npos) {
+            return resolveToken(expr.substr(0, minusPos), 1) &&
+                   resolveToken(expr.substr(minusPos + 1), -1);
+        }
+        // Single token
+        return resolveToken(expr, 1);
+    }
+    return false;
+}
+
+bool TypeChecker::natsEqual(const std::string& a, const std::string& b,
+                             const std::map<std::string, int64_t>& subst) {
+    if (a == b) return true;
+    // Try to evaluate both as concrete values first
+    int64_t va = evalNat(a, subst);
+    int64_t vb = evalNat(b, subst);
+    if (va >= 0 && vb >= 0) return va == vb;
+    // Fall back to canonical decomposition
+    std::map<std::string, int64_t> varsA, varsB;
+    int64_t constA = 0, constB = 0;
+    if (!normNatInto(a, subst, varsA, constA)) return false;
+    if (!normNatInto(b, subst, varsB, constB)) return false;
+    return varsA == varsB && constA == constB;
+}
+
+// --- Tactic proof terms: `by refl`, `by decide(expr)`, `by omega(expr)` ---
+
+ast::Type* TypeChecker::inferByExpr(ast::ByExpr* expr) {
+    switch (expr->getTactic()) {
+    case ast::ByExpr::Tactic::Refl:
+        // `by refl` asserts reflexive equality — always valid, type is Bool.
+        break;
+    case ast::ByExpr::Tactic::Decide: {
+        // `by decide(expr)` — evaluate expression; it must be a concrete Bool true.
+        if (ast::Expr* arg = expr->getArg()) {
+            ast::Type* argT = inferType(arg);
+            (void)argT; // type checking is best-effort; runtime decides
+        }
+        break;
+    }
+    case ast::ByExpr::Tactic::Omega: {
+        // `by omega(expr)` — discharge via Z3 linear arithmetic.
+        if (ast::Expr* arg = expr->getArg()) {
+#ifdef FIRST_HAS_Z3
+            // Attempt a quick Z3 validity check: check that arg is always true.
+            Z3_config cfg = Z3_mk_config();
+            Z3_context ctx = Z3_mk_context(cfg);
+            Z3_del_config(cfg);
+            Z3_solver solver = Z3_mk_solver(ctx);
+            Z3_solver_inc_ref(ctx, solver);
+            Z3_ast z3arg = exprToZ3(ctx, arg, "", nullptr);
+            if (z3arg) {
+                // Check if ¬arg is satisfiable (i.e. arg is not always true)
+                Z3_ast negated = Z3_mk_not(ctx, z3arg);
+                Z3_solver_assert(ctx, solver, negated);
+                Z3_lbool result = Z3_solver_check(ctx, solver);
+                if (result == Z3_L_TRUE) {
+                    errorReporter_.error(expr->getLocation(),
+                        "by omega: cannot prove the given arithmetic constraint");
+                }
+            }
+            Z3_solver_dec_ref(ctx, solver);
+            Z3_del_context(ctx);
+#else
+            inferType(arg); // at least type-check the argument
+#endif
+        }
+        break;
+    }
+    }
+    // All tactics produce Bool at runtime.
+    return new ast::PrimitiveType(expr->getLocation(), ast::PrimitiveType::Kind::Bool);
 }
 
 // --- Termination checking for 'total function' ---

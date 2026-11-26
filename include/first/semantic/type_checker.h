@@ -109,6 +109,7 @@ private:
     ast::Type* inferIfExpr(ast::IfExpr* expr);
     ast::Type* inferRangeExpr(ast::RangeExpr* expr);
     ast::Type* inferPropagateExpr(ast::PropagateExpr* expr);
+    ast::Type* inferByExpr(ast::ByExpr* expr);
 
     // For for-in: get element type if iterable (Range -> Int, Array<T> -> T)
     ast::Type* getIterableElementType(ast::Expr* iterable);
@@ -144,6 +145,9 @@ private:
     // Nat helpers for Vec<T, n> dependent types
     std::string getNatArg(ast::Type* t);
     int64_t evalNat(const std::string& natStr, const std::map<std::string, int64_t>& subst);
+    // Canonical form for a nat expression; natsEqual uses it to handle n+0==n, m+n==n+m, etc.
+    bool natsEqual(const std::string& a, const std::string& b,
+                   const std::map<std::string, int64_t>& subst);
     void buildNatSubst(ast::Type* paramType, ast::Type* actualType,
                        std::map<std::string, int64_t>& subst);
     std::unique_ptr<ast::Type> applyNatSubst(ast::Type* type,

@@ -848,6 +848,11 @@ void IRGenerator::visitPropagateExpr(ast::PropagateExpr* node) {
     currentValue_ = phi;
 }
 
+void IRGenerator::visitByExpr(ast::ByExpr* node) {
+    // Proof terms have no runtime content — emit true (i64 1).
+    currentValue_ = llvm::ConstantInt::get(context_, llvm::APInt(64, 1, true));
+}
+
 void IRGenerator::visitForInStmt(ast::ForInStmt* node) {
     generateForInStmt(node);
 }

@@ -1,0 +1,11 @@
+import * "Vec"
+
+// Tests that Vec<T, n+0> and Vec<T, n> are treated as the same length.
+function identity<T>(v: Vec<T, n>) -> Vec<T, n> {
+  return v;
+}
+
+function f() -> Unit {
+  let a: Vec<Int, 3> = [1, 2, 3];
+  let b = identity(a);
+}

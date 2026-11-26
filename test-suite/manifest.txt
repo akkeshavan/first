@@ -194,3 +194,6 @@ pass typecheck decreasing_fib
 fail typecheck decreasing_no_decrease
 fail typecheck dependent_head_empty
 pass typecheck dependent_pi_sigma
+pass typecheck tactic_refl
+pass typecheck tactic_decide
+pass typecheck nat_norm

@@ -26,6 +26,7 @@ namespace ast {
     class BlockExpr;
     class IfExpr;
     class PropagateExpr;
+    class ByExpr;
     class VariableDecl;
     class ReturnStmt;
     class ExprStmt;
@@ -76,6 +77,7 @@ public:
     virtual void visitBlockExpr(BlockExpr* node) {}
     virtual void visitIfExpr(IfExpr* node) {}
     virtual void visitPropagateExpr(PropagateExpr* node) {}
+    virtual void visitByExpr(ByExpr* node) {}
 
     // Statement nodes
     virtual void visitVariableDecl(VariableDecl* node) {}
