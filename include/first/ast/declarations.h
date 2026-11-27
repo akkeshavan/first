@@ -20,7 +20,8 @@ class Parameter;
 enum class GenericParamKind {
     Star,         // default: type parameter stands for a type (e.g. Int, List<Int>)
     StarArrowStar, // higher-kinded: parameter stands for a type constructor (e.g. List, Option)
-    Univ          // universe variable: erased at runtime (e.g. u: Univ)
+    Univ,         // universe variable: erased at runtime (e.g. u: Univ)
+    PropSort      // proposition type: proof-irrelevant, erased at runtime (e.g. P: Prop)
 };
 
 // Generic parameter with optional interface constraint (e.g. T : Eq) or Scala-like kind (e.g. F<_>, F<_, _>)

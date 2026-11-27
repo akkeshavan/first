@@ -204,3 +204,6 @@ pass typecheck dep_match_empty
 pass typecheck univ_id
 pass typecheck univ_konst
 pass typecheck univ_levels
+pass typecheck prop_irrel
+pass typecheck prop_multi
+pass typecheck prop_univ_combined

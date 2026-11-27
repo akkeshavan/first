@@ -1,0 +1,8 @@
+// P: Prop declares a proposition type parameter (proof-irrelevant, erased at runtime)
+function withProof<P: Prop>(x: Int) -> Int {
+  return x;
+}
+
+function test() -> Int {
+  return withProof(42);
+}

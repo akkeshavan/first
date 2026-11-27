@@ -365,6 +365,15 @@ private:
     std::vector<std::unique_ptr<Type>> argumentTypes_;
 };
 
+// Prop sort: the sort of propositions (erased at runtime — compiles to unit)
+// Values of a Prop type are proof-irrelevant: any two proofs are considered equal.
+class PropType : public Type {
+public:
+    PropType(const SourceLocation& location) : Type(location) {}
+    void accept(ASTVisitor& visitor) override { visitor.visitPropType(this); }
+    std::string getNodeType() const override { return "PropType"; }
+};
+
 // Universe type: Type, Type 0, Type 1, Type u (erased at runtime — compiles to unit)
 class UniverseType : public Type {
 public:

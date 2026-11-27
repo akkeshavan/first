@@ -922,10 +922,13 @@ llvm::Type* IRGenerator::convertType(ast::Type* type) {
         if (it != typeDeclsMap_.end() && it->second) {
             return convertType(it->second);
         }
-        // Type parameter of current generic function/interaction: use erased pointer representation
+        // Type parameter of current generic function/interaction
         if (currentFunctionDecl_) {
             for (const auto& gp : currentFunctionDecl_->getGenericParams()) {
                 if (gp.name == name) {
+                    // PropSort params compile to zero-size struct (proof erased)
+                    if (gp.kind == ast::GenericParamKind::PropSort)
+                        return llvm::StructType::get(context_);
                     return llvm::PointerType::get(context_, 0);
                 }
             }
@@ -933,12 +936,17 @@ llvm::Type* IRGenerator::convertType(ast::Type* type) {
         if (currentInteractionDecl_) {
             for (const auto& gp : currentInteractionDecl_->getGenericParams()) {
                 if (gp.name == name) {
+                    if (gp.kind == ast::GenericParamKind::PropSort)
+                        return llvm::StructType::get(context_);
                     return llvm::PointerType::get(context_, 0);
                 }
             }
         }
         // Unsubstituted generic (e.g. when generating external decl for some<T>, optionMap<A,B>): use opaque ptr
         return llvm::PointerType::get(context_, 0);
+    } else if (dynamic_cast<ast::PropType*>(type)) {
+        // Prop sort: proof-irrelevant, erased at runtime; represent as zero-size struct (Unit)
+        return llvm::StructType::get(context_);
     } else if (dynamic_cast<ast::UniverseType*>(type)) {
         // Universe types (Type, Type u) are erased at runtime; represent as zero-size struct (Unit)
         return llvm::StructType::get(context_);
@@ -2187,10 +2195,10 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
                     typeArgs.push_back(it->second);
                 }
                 // In monomorphized body, infer type for no-arg generics (e.g. none()) from current function return type
-                size_t noArgNonUniv = 0;
+                size_t noArgNonErased = 0;
                 for (const auto& gp : astFunc->getGenericParams())
-                    if (!gp.isUniv()) noArgNonUniv++;
-                if (typeArgs.empty() && noArgNonUniv == 1 && currentFunctionDecl_ &&
+                    if (!gp.isUniv() && gp.kind != ast::GenericParamKind::PropSort) noArgNonErased++;
+                if (typeArgs.empty() && noArgNonErased == 1 && currentFunctionDecl_ &&
                     currentFunctionDecl_->getReturnType()) {
                     std::unique_ptr<ast::Type> subRet = substituteType(currentFunctionDecl_->getReturnType(), *currentTypeSubst_);
                     if (subRet) {
@@ -2240,12 +2248,12 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
                             subst[gParam->getName()] = argType;
                         }
                     }
-                    size_t nonUnivGP = 0;
+                    size_t nonErasedGP = 0;
                     for (const auto& gp : astFunc->getGenericParams())
-                        if (!gp.isUniv()) nonUnivGP++;
-                    if (subst.size() == nonUnivGP) {
+                        if (!gp.isUniv() && gp.kind != ast::GenericParamKind::PropSort) nonErasedGP++;
+                    if (subst.size() == nonErasedGP) {
                         for (const auto& gp : astFunc->getGenericParams()) {
-                            if (gp.isUniv()) continue;
+                            if (gp.isUniv() || gp.kind == ast::GenericParamKind::PropSort) continue;
                             auto it = subst.find(gp.name);
                             if (it == subst.end() || !it->second) break;
                             typeArgs.push_back(it->second);
@@ -2253,10 +2261,10 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
                     }
                 }
             }
-            size_t nonUnivGP = 0;
+            size_t nonErasedGP = 0;
             for (const auto& gp : astFunc->getGenericParams())
-                if (!gp.isUniv()) nonUnivGP++;
-            if (typeArgs.size() == nonUnivGP) {
+                if (!gp.isUniv() && gp.kind != ast::GenericParamKind::PropSort) nonErasedGP++;
+            if (typeArgs.size() == nonErasedGP) {
                 bool allConcrete = true;
                 for (ast::Type* ta : typeArgs) {
                     if (ta && dynamic_cast<ast::GenericType*>(ta)) {
@@ -6656,16 +6664,16 @@ llvm::Function* IRGenerator::monomorphizeFunction(ast::FunctionDecl* func,
         return it->second;
     }
     
-    // Build substitution map from generic parameters to type arguments (Univ params are erased)
+    // Build substitution map from generic parameters to type arguments (Univ/PropSort params are erased)
     const auto& genericParams = func->getGenericParams();
-    size_t nonUnivParamCount = 0;
+    size_t nonErasedParamCount = 0;
     for (const auto& gp : genericParams)
-        if (!gp.isUniv()) nonUnivParamCount++;
-    if (nonUnivParamCount != typeArgs.size()) {
+        if (!gp.isUniv() && gp.kind != ast::GenericParamKind::PropSort) nonErasedParamCount++;
+    if (nonErasedParamCount != typeArgs.size()) {
         errorReporter_.error(
             func->getLocation(),
             "Generic function '" + func->getName() + "' expects " +
-            std::to_string(nonUnivParamCount) + " type arguments, got " +
+            std::to_string(nonErasedParamCount) + " type arguments, got " +
             std::to_string(typeArgs.size())
         );
         return nullptr;
@@ -6675,7 +6683,7 @@ llvm::Function* IRGenerator::monomorphizeFunction(ast::FunctionDecl* func,
     {
         size_t typeArgIdx = 0;
         for (const auto& gp : genericParams) {
-            if (gp.isUniv()) continue;
+            if (gp.isUniv() || gp.kind == ast::GenericParamKind::PropSort) continue;
             substitutions[gp.name] = typeArgs[typeArgIdx++];
         }
     }
@@ -6740,7 +6748,10 @@ llvm::Function* IRGenerator::monomorphizeFunction(ast::FunctionDecl* func,
 void IRGenerator::generateMonomorphizedBody(ast::FunctionDecl* astFunc,
                                             const std::vector<ast::Type*>& typeArgs,
                                             llvm::Function* monoFunc) {
-    if (!astFunc || !monoFunc || typeArgs.size() != astFunc->getGenericParams().size()) {
+    size_t bodyNonUnivCount = 0;
+    for (const auto& gp : astFunc->getGenericParams())
+        if (!gp.isUniv() && gp.kind != ast::GenericParamKind::PropSort) bodyNonUnivCount++;
+    if (!astFunc || !monoFunc || typeArgs.size() != bodyNonUnivCount) {
         return;
     }
     if (monoFunc->arg_size() != astFunc->getParameters().size()) {
@@ -6754,8 +6765,12 @@ void IRGenerator::generateMonomorphizedBody(ast::FunctionDecl* astFunc,
     }
     generatingMonomorphized_.insert(monoFunc);
     std::map<std::string, ast::Type*> subst;
-    for (size_t i = 0; i < astFunc->getGenericParams().size(); ++i) {
-        subst[astFunc->getGenericParams()[i].name] = typeArgs[i];
+    {
+        size_t typeArgIdx = 0;
+        for (const auto& gp : astFunc->getGenericParams()) {
+            if (gp.isUniv() || gp.kind == ast::GenericParamKind::PropSort) continue;
+            subst[gp.name] = typeArgs[typeArgIdx++];
+        }
     }
     std::map<std::string, ast::Type*>* savedSubst = currentTypeSubst_;
     currentTypeSubst_ = &subst;

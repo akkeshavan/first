@@ -406,6 +406,8 @@
                         advance();
                         if (cname == "Univ") {
                             p.kind = ast::GenericParamKind::Univ;
+                        } else if (cname == "Prop") {
+                            p.kind = ast::GenericParamKind::PropSort;
                         } else if (cname == "Type") {
                             // T: Type u — optional universe level; treated as unconstrained T
                             if (current().kind == TokenKind::Identifier ||
@@ -784,6 +786,8 @@
                     advance();
                     if (cname == "Univ") {
                         p.kind = ast::GenericParamKind::Univ;
+                    } else if (cname == "Prop") {
+                        p.kind = ast::GenericParamKind::PropSort;
                     } else if (cname == "Type") {
                         // T: Type u — optional universe level; treated as unconstrained T
                         if (current().kind == TokenKind::Identifier ||
@@ -913,6 +917,8 @@ void FirstParser::parseInterfaceDecl(ast::Program& program) {
                         advance();
                         if (cname == "Univ") {
                             p.kind = ast::GenericParamKind::Univ;
+                        } else if (cname == "Prop") {
+                            p.kind = ast::GenericParamKind::PropSort;
                         } else if (cname == "Type") {
                             // T: Type u — optional universe level; treated as unconstrained T
                             if (current().kind == TokenKind::Identifier ||
@@ -1471,6 +1477,10 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
     case TokenKind::Identifier: {
         std::string name = current().lexeme;
         advance();
+        // Prop sort: the sort of propositions (proof-irrelevant)
+        if (name == "Prop") {
+            return std::make_unique<ast::PropType>(loc);
+        }
         // Universe type: Type, Type 0, Type u
         if (name == "Type") {
             std::string level;

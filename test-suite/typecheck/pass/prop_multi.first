@@ -1,0 +1,8 @@
+// Multiple proposition parameters alongside regular type parameters
+function checked<P: Prop, Q: Prop, T>(x: T, y: T) -> T {
+  return x;
+}
+
+function test() -> Int {
+  return checked(10, 20);
+}

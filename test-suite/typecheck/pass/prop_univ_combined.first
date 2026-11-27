@@ -1,0 +1,8 @@
+// Combining universe polymorphism and proposition parameters
+function cast<u: Univ, P: Prop, T: Type u>(x: T) -> T {
+  return x;
+}
+
+function test() -> Int {
+  return cast(99);
+}

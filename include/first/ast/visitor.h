@@ -86,6 +86,9 @@ public:
     // Universe type node
     virtual void visitUniverseType(class UniverseType* node) {}
 
+    // Prop sort node
+    virtual void visitPropType(class PropType* node) {}
+
     // Statement nodes
     virtual void visitVariableDecl(VariableDecl* node) {}
     virtual void visitReturnStmt(ReturnStmt* node) {}
