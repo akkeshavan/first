@@ -197,3 +197,7 @@ pass typecheck dependent_pi_sigma
 pass typecheck tactic_refl
 pass typecheck tactic_decide
 pass typecheck nat_norm
+pass typecheck dep_match_head
+pass typecheck dep_match_tail
+pass typecheck dep_match_sum
+pass typecheck dep_match_empty

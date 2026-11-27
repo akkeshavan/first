@@ -79,6 +79,10 @@ public:
     virtual void visitPropagateExpr(PropagateExpr* node) {}
     virtual void visitByExpr(ByExpr* node) {}
 
+    // Vec pattern nodes
+    virtual void visitVecNilPattern(class VecNilPattern* node) {}
+    virtual void visitVecConsPattern(class VecConsPattern* node) {}
+
     // Statement nodes
     virtual void visitVariableDecl(VariableDecl* node) {}
     virtual void visitReturnStmt(ReturnStmt* node) {}

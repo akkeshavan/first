@@ -1,0 +1,15 @@
+import * "Vec"
+import * "Prelude"
+import * "Array"
+
+total function vsum(v: Vec<Int, n>) -> Int {
+  decreasing(arrayLength(v));
+  return match v {
+    []    => 0,
+    [h|t] => h + vsum(t)
+  };
+}
+
+function test() -> Int {
+  return vsum([1, 2, 3, 4, 5]);
+}

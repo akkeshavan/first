@@ -1,0 +1,16 @@
+import * "Vec"
+import * "Prelude"
+import * "Array"
+
+function safeTail<T>(v: Vec<T, n>) -> Array<T> {
+  return match v {
+    []    => drop(v, 0),
+    [h|t] => t
+  };
+}
+
+function test() -> Int {
+  let v: Vec<Int, 3> = [10, 20, 30];
+  let t = safeTail(v);
+  return arrayLength(t);
+}

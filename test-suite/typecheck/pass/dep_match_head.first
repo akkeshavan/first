@@ -1,0 +1,14 @@
+import * "Vec"
+import * "Prelude"
+
+function safeHead<T>(v: Vec<T, n>) -> Option<T> {
+  return match v {
+    []    => none(),
+    [h|t] => some(h)
+  };
+}
+
+function test() -> Option<Int> {
+  let v: Vec<Int, 3> = [1, 2, 3];
+  return safeHead(v);
+}

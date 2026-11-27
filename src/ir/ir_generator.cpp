@@ -3071,9 +3071,10 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
         const auto& tdInferred = expr->getInferredTypeArgs();
         if (tdInferred.empty() || !tdInferred[0]) return nullptr;
         ast::Type* elemType = tdInferred[0].get();
+        std::unique_ptr<ast::Type> subStorage;
         if (currentTypeSubst_) {
-            auto sub = substituteType(elemType, *currentTypeSubst_);
-            if (sub) elemType = sub.get();
+            subStorage = substituteType(elemType, *currentTypeSubst_);
+            if (subStorage) elemType = subStorage.get();
         }
         llvm::Type* elemLlvm = convertType(elemType);
         if (!elemLlvm) return nullptr;
@@ -3097,9 +3098,10 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
         const auto& tdInferred = expr->getInferredTypeArgs();
         if (tdInferred.empty() || !tdInferred[0]) return nullptr;
         ast::Type* elemType = tdInferred[0].get();
+        std::unique_ptr<ast::Type> subStorage;
         if (currentTypeSubst_) {
-            auto sub = substituteType(elemType, *currentTypeSubst_);
-            if (sub) elemType = sub.get();
+            subStorage = substituteType(elemType, *currentTypeSubst_);
+            if (subStorage) elemType = subStorage.get();
         }
         llvm::Type* elemLlvm = convertType(elemType);
         if (!elemLlvm) return nullptr;
@@ -4479,7 +4481,17 @@ llvm::Value* IRGenerator::evaluateMatch(ast::MatchExpr* expr) {
         }
         if (coveredTrue && coveredFalse) hasExplicitCatchAll = true;
     }
-    
+    // Vec patterns: Nil + Cons together are exhaustive
+    if (!hasExplicitCatchAll) {
+        bool hasNil = false, hasCons = false;
+        for (const auto& c : cases) {
+            if (!c || c->hasGuard()) continue;
+            if (dynamic_cast<ast::VecNilPattern*>(c->getPattern())) hasNil = true;
+            if (dynamic_cast<ast::VecConsPattern*>(c->getPattern())) hasCons = true;
+        }
+        if (hasNil && hasCons) hasExplicitCatchAll = true;
+    }
+
     // Start with first case
     builder_->CreateBr(caseBlocks[0]);
     
@@ -4949,7 +4961,35 @@ bool IRGenerator::generatePatternMatch(ast::Pattern* pattern, llvm::Value* value
         // The as-pattern name binding will be handled in bindPatternVariables
         return innerMatch;
     }
-    
+    else if (dynamic_cast<ast::VecNilPattern*>(pattern)) {
+        // Match if arrayLength(value) == 0
+        llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+        llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
+        llvm::Function* flen = module_->getFunction("first_array_length");
+        if (!flen) flen = llvm::Function::Create(
+            llvm::FunctionType::get(i64, {ptrTy, i64}, false),
+            llvm::Function::ExternalLinkage, "first_array_length", module_.get());
+        llvm::Value* arrPtr = builder_->CreateBitCast(value, ptrTy, "nilchkptr");
+        llvm::Value* len = builder_->CreateCall(flen, {arrPtr, builder_->getInt64(0)}, "nillen");
+        llvm::Value* cond = builder_->CreateICmpEQ(len, builder_->getInt64(0), "isnil");
+        builder_->CreateCondBr(cond, matchBB, nextBB);
+        return true;
+    }
+    else if (dynamic_cast<ast::VecConsPattern*>(pattern)) {
+        // Match if arrayLength(value) > 0
+        llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+        llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
+        llvm::Function* flen = module_->getFunction("first_array_length");
+        if (!flen) flen = llvm::Function::Create(
+            llvm::FunctionType::get(i64, {ptrTy, i64}, false),
+            llvm::Function::ExternalLinkage, "first_array_length", module_.get());
+        llvm::Value* arrPtr = builder_->CreateBitCast(value, ptrTy, "conschkptr");
+        llvm::Value* len = builder_->CreateCall(flen, {arrPtr, builder_->getInt64(0)}, "conslen");
+        llvm::Value* cond = builder_->CreateICmpSGT(len, builder_->getInt64(0), "iscons");
+        builder_->CreateCondBr(cond, matchBB, nextBB);
+        return true;
+    }
+
     // Unknown pattern type
     errorReporter_.error(
         pattern->getLocation(),
@@ -5382,6 +5422,69 @@ void IRGenerator::bindPatternVariables(ast::Pattern* pattern, llvm::Value* value
         
         // Also bind inner pattern variables
         bindPatternVariables(asPattern->getPattern(), value);
+    }
+    // VecNilPattern: no variable bindings
+    else if (dynamic_cast<ast::VecNilPattern*>(pattern)) {
+        return;
+    }
+    // VecConsPattern: bind head (element at index 0) and tail (drop 1)
+    else if (auto* consPattern = dynamic_cast<ast::VecConsPattern*>(pattern)) {
+        llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+        llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
+
+        // Determine element LLVM type from arrayMetadata_ or scrutineeType
+        llvm::Type* elemTy = i64;
+        auto it = arrayMetadata_.find(value);
+        if (it == arrayMetadata_.end()) {
+            if (auto* load = llvm::dyn_cast<llvm::LoadInst>(value))
+                it = arrayMetadata_.find(load->getPointerOperand());
+        }
+        if (it != arrayMetadata_.end() && it->second.elementType) {
+            elemTy = it->second.elementType;
+        } else if (scrutineeType) {
+            ast::Type* elemAstType = nullptr;
+            if (auto* at = dynamic_cast<ast::ArrayType*>(scrutineeType)) {
+                elemAstType = at->getElementType();
+            } else if (auto* pt = dynamic_cast<ast::ParameterizedType*>(scrutineeType)) {
+                if ((pt->getBaseName() == "Vec" || pt->getBaseName() == "Array")
+                    && !pt->getTypeArgs().empty() && pt->getTypeArgs()[0])
+                    elemAstType = pt->getTypeArgs()[0].get();
+            }
+            if (elemAstType) {
+                llvm::Type* t = convertType(elemAstType);
+                if (t) elemTy = t;
+            }
+        }
+
+        // Bind head = value[0]  (value already points to first element)
+        llvm::Value* arrPtr = builder_->CreateBitCast(value, ptrTy, "headarrptr");
+        llvm::Value* headElemPtr = builder_->CreateGEP(elemTy, arrPtr, builder_->getInt64(0), "headptr");
+        llvm::Value* headVal = builder_->CreateLoad(elemTy, headElemPtr, "headval");
+        llvm::AllocaInst* headAlloca = builder_->CreateAlloca(elemTy, nullptr, consPattern->getHeadName());
+        builder_->CreateStore(headVal, headAlloca);
+        setVariable(consPattern->getHeadName(), headAlloca, elemTy);
+
+        // Bind tail = first_array_drop(value, 1, elemSize)
+        const llvm::DataLayout& DL = module_->getDataLayout();
+        uint64_t elemSize = DL.getTypeAllocSize(elemTy);
+        llvm::Function* fdrop = module_->getFunction("first_array_drop");
+        if (!fdrop) fdrop = llvm::Function::Create(
+            llvm::FunctionType::get(ptrTy, {ptrTy, i64, i64}, false),
+            llvm::Function::ExternalLinkage, "first_array_drop", module_.get());
+        llvm::Value* tailVal = builder_->CreateCall(fdrop,
+            {arrPtr, builder_->getInt64(1), builder_->getInt64(static_cast<int64_t>(elemSize))},
+            "tailval");
+        llvm::AllocaInst* tailAlloca = builder_->CreateAlloca(ptrTy, nullptr, consPattern->getTailName());
+        builder_->CreateStore(tailVal, tailAlloca);
+        setVariable(consPattern->getTailName(), tailAlloca, ptrTy);
+        // Register array metadata so indexing/arrayLength work on the tail
+        ArrayMetadata tailMeta;
+        tailMeta.elementType = elemTy;
+        tailMeta.size = 0;
+        tailMeta.alloca = nullptr;
+        tailMeta.lengthAlloca = nullptr;
+        arrayMetadata_[tailAlloca] = tailMeta;
+        arrayMetadata_[tailVal] = tailMeta;
     }
     // Wildcard and literal patterns don't bind variables
 }

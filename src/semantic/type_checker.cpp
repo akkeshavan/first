@@ -5001,6 +5001,47 @@ void TypeChecker::bindPatternVariables(ast::Pattern* pattern, ast::Type* matched
         }
         return;
     }
+    // VecNilPattern: no variable bindings (matches [] — empty array/vec)
+    if (dynamic_cast<ast::VecNilPattern*>(pattern)) {
+        return;
+    }
+    // VecConsPattern: bind head (element type T) and tail (Array<T>)
+    if (auto* consPattern = dynamic_cast<ast::VecConsPattern*>(pattern)) {
+        // Extract element type from Vec<T,n> or Array<T> scrutinee
+        ast::Type* elemAstType = nullptr;
+        if (auto* at = dynamic_cast<ast::ArrayType*>(matchedType)) {
+            elemAstType = at->getElementType();
+        } else if (auto* pt = dynamic_cast<ast::ParameterizedType*>(matchedType)) {
+            if ((pt->getBaseName() == "Vec" || pt->getBaseName() == "Array")
+                && !pt->getTypeArgs().empty() && pt->getTypeArgs()[0]) {
+                elemAstType = pt->getTypeArgs()[0].get();
+            }
+        }
+        if (!elemAstType) {
+            // Fallback: bind as Int
+            auto intType = std::make_unique<ast::PrimitiveType>(
+                pattern->getLocation(), ast::PrimitiveType::Kind::Int);
+            symbolTable_.insert(std::make_unique<VariableSymbol>(
+                consPattern->getHeadName(), pattern->getLocation(), copyType(intType.get())));
+            // Tail gets same type as scrutinee
+            if (auto t = copyType(matchedType))
+                symbolTable_.insert(std::make_unique<VariableSymbol>(
+                    consPattern->getTailName(), pattern->getLocation(), std::move(t)));
+            return;
+        }
+        // Bind head: T
+        if (auto headType = copyType(elemAstType))
+            symbolTable_.insert(std::make_unique<VariableSymbol>(
+                consPattern->getHeadName(), pattern->getLocation(), std::move(headType)));
+        // Bind tail: Array<T> — Array<T> is assignable to Vec<T,n> (see isAssignable)
+        std::vector<std::unique_ptr<ast::Type>> tailArgs;
+        tailArgs.push_back(copyType(elemAstType));
+        auto tailType = std::make_unique<ast::ParameterizedType>(
+            pattern->getLocation(), "Array", std::move(tailArgs));
+        symbolTable_.insert(std::make_unique<VariableSymbol>(
+            consPattern->getTailName(), pattern->getLocation(), std::move(tailType)));
+        return;
+    }
     // WildcardPattern, LiteralPattern: no variable bindings
 }
 

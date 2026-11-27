@@ -2886,6 +2886,34 @@ std::unique_ptr<ast::Pattern> FirstParser::parsePattern() {
         return base;
     }
 
+    // Vec patterns: [] (nil) or [h|t] (cons)
+    if (current().kind == TokenKind::LBracket) {
+        SourceLocation patLoc = current().loc;
+        advance(); // consume '['
+        if (current().kind == TokenKind::RBracket) {
+            advance(); // consume ']'
+            return std::make_unique<ast::VecNilPattern>(patLoc);
+        }
+        // [h|t] pattern
+        if (current().kind == TokenKind::Identifier) {
+            std::string headName = current().lexeme;
+            advance();
+            if (current().kind == TokenKind::OpPipe) {
+                advance(); // consume '|'
+                if (current().kind == TokenKind::Identifier) {
+                    std::string tailName = current().lexeme;
+                    advance();
+                    if (current().kind == TokenKind::RBracket) {
+                        advance(); // consume ']'
+                        return std::make_unique<ast::VecConsPattern>(patLoc, headName, tailName);
+                    }
+                }
+            }
+        }
+        reportSyntaxError("expected '[]' or '[h|t]' vec pattern");
+        return nullptr;
+    }
+
     // Constructor or variable pattern
     if (current().kind == TokenKind::Identifier) {
         std::string name = current().lexeme;

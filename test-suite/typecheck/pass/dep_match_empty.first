@@ -1,0 +1,15 @@
+import * "Vec"
+import * "Prelude"
+import * "Array"
+
+function isEmpty<T>(v: Vec<T, n>) -> Bool {
+  return match v {
+    []    => true,
+    [h|t] => false
+  };
+}
+
+function test() -> Bool {
+  let nonEmpty: Vec<Int, 2> = [1, 2];
+  return isEmpty(nonEmpty);
+}

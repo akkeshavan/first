@@ -138,5 +138,40 @@ private:
     std::string name_;
 };
 
+// VecNilPattern: matches an empty Vec/Array — written as []
+class VecNilPattern : public Pattern {
+public:
+    VecNilPattern(const SourceLocation& location) : Pattern(location) {}
+
+    void accept(ASTVisitor& visitor) override {
+        visitor.visitVecNilPattern(this);
+    }
+
+    std::string getNodeType() const override { return "VecNilPattern"; }
+};
+
+// VecConsPattern: matches a non-empty Vec/Array — written as [h|t]
+// Binds the head element to `headName` and the tail array to `tailName`.
+class VecConsPattern : public Pattern {
+public:
+    VecConsPattern(const SourceLocation& location,
+                   const std::string& headName,
+                   const std::string& tailName)
+        : Pattern(location), headName_(headName), tailName_(tailName) {}
+
+    const std::string& getHeadName() const { return headName_; }
+    const std::string& getTailName() const { return tailName_; }
+
+    void accept(ASTVisitor& visitor) override {
+        visitor.visitVecConsPattern(this);
+    }
+
+    std::string getNodeType() const override { return "VecConsPattern"; }
+
+private:
+    std::string headName_;
+    std::string tailName_;
+};
+
 } // namespace ast
 } // namespace first
