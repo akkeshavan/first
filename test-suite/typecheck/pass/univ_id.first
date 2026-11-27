@@ -1,0 +1,7 @@
+function id<u: Univ, T: Type u>(x: T) -> T {
+  return x;
+}
+
+function test() -> Int {
+  return id(42);
+}

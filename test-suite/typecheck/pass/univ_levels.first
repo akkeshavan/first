@@ -1,0 +1,13 @@
+function idLevel0<T: Type 0>(x: T) -> T {
+  return x;
+}
+
+function idLevel1<T: Type 1>(x: T) -> T {
+  return x;
+}
+
+function test() -> Int {
+  let a = idLevel0(10);
+  let b = idLevel1(20);
+  return a + b;
+}

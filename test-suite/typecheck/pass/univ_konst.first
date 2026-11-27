@@ -1,0 +1,7 @@
+function konst<u: Univ, v: Univ, A: Type u, B: Type v>(a: A, b: B) -> A {
+  return a;
+}
+
+function test() -> Int {
+  return konst(42, true);
+}

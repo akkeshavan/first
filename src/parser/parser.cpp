@@ -402,8 +402,17 @@
                     p.kindArity = kindArity;
                 } else if (match(TokenKind::Colon)) {
                     if (current().kind == TokenKind::Identifier) {
-                        p.constraint = current().lexeme;
+                        std::string cname = current().lexeme;
                         advance();
+                        if (cname == "Univ") {
+                            p.kind = ast::GenericParamKind::Univ;
+                        } else if (cname == "Type") {
+                            // T: Type u — optional universe level; treated as unconstrained T
+                            if (current().kind == TokenKind::Identifier ||
+                                current().kind == TokenKind::IntLiteral) advance();
+                        } else {
+                            p.constraint = cname;
+                        }
                     } else if (current().kind == TokenKind::OpMul) {
                         advance();
                         if (!expect(TokenKind::OpArrow, "expected '->' in kind annotation '* -> *'")) { break; }
@@ -771,8 +780,17 @@
                 p.kindArity = kindArity;
             } else if (match(TokenKind::Colon)) {
                 if (current().kind == TokenKind::Identifier) {
-                    p.constraint = current().lexeme;
+                    std::string cname = current().lexeme;
                     advance();
+                    if (cname == "Univ") {
+                        p.kind = ast::GenericParamKind::Univ;
+                    } else if (cname == "Type") {
+                        // T: Type u — optional universe level; treated as unconstrained T
+                        if (current().kind == TokenKind::Identifier ||
+                            current().kind == TokenKind::IntLiteral) advance();
+                    } else {
+                        p.constraint = cname;
+                    }
                 } else if (current().kind == TokenKind::OpMul) {
                     // Kind annotation: * -> *
                     advance();
@@ -891,8 +909,17 @@ void FirstParser::parseInterfaceDecl(ast::Program& program) {
                     p.kindArity = kindArity;
                 } else if (match(TokenKind::Colon)) {
                     if (current().kind == TokenKind::Identifier) {
-                        p.constraint = current().lexeme;
+                        std::string cname = current().lexeme;
                         advance();
+                        if (cname == "Univ") {
+                            p.kind = ast::GenericParamKind::Univ;
+                        } else if (cname == "Type") {
+                            // T: Type u — optional universe level; treated as unconstrained T
+                            if (current().kind == TokenKind::Identifier ||
+                                current().kind == TokenKind::IntLiteral) advance();
+                        } else {
+                            p.constraint = cname;
+                        }
                     } else if (current().kind == TokenKind::OpMul) {
                         advance();
                         if (!expect(TokenKind::OpArrow, "expected '->' in kind annotation '* -> *'")) { break; }
@@ -1444,6 +1471,16 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
     case TokenKind::Identifier: {
         std::string name = current().lexeme;
         advance();
+        // Universe type: Type, Type 0, Type u
+        if (name == "Type") {
+            std::string level;
+            if (current().kind == TokenKind::IntLiteral ||
+                current().kind == TokenKind::Identifier) {
+                level = current().lexeme;
+                advance();
+            }
+            return std::make_unique<ast::UniverseType>(loc, std::move(level));
+        }
         // Handle parameterized types like Option<Int> or Array<Int>.
         if (current().kind == TokenKind::OpLt) {
             advance(); // '<'

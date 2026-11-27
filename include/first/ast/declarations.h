@@ -16,21 +16,23 @@ namespace ast {
 class Stmt;
 class Parameter;
 
-// Kind of a type parameter: * (concrete type) or * -> * (type constructor)
+// Kind of a type parameter: * (concrete type), * -> * (type constructor), or Univ (universe variable)
 enum class GenericParamKind {
     Star,         // default: type parameter stands for a type (e.g. Int, List<Int>)
-    StarArrowStar // higher-kinded: parameter stands for a type constructor (e.g. List, Option)
+    StarArrowStar, // higher-kinded: parameter stands for a type constructor (e.g. List, Option)
+    Univ          // universe variable: erased at runtime (e.g. u: Univ)
 };
 
 // Generic parameter with optional interface constraint (e.g. T : Eq) or Scala-like kind (e.g. F<_>, F<_, _>)
 struct GenericParam {
     std::string name;
-    std::string constraint;  // interface name when kind is Star; empty when higher-kinded
+    std::string constraint;  // interface name when kind is Star; empty when higher-kinded or Univ
     GenericParamKind kind = GenericParamKind::Star;
     // For higher-kinded params: number of type arguments (F<_> => 1, F<_, _> => 2). Default 1.
     int kindArity = 1;
 
     bool isHigherKinded() const { return kind == GenericParamKind::StarArrowStar; }
+    bool isUniv() const { return kind == GenericParamKind::Univ; }
 };
 
 // Function parameter

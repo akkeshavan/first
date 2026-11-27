@@ -201,3 +201,6 @@ pass typecheck dep_match_head
 pass typecheck dep_match_tail
 pass typecheck dep_match_sum
 pass typecheck dep_match_empty
+pass typecheck univ_id
+pass typecheck univ_konst
+pass typecheck univ_levels

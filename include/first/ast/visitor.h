@@ -83,6 +83,9 @@ public:
     virtual void visitVecNilPattern(class VecNilPattern* node) {}
     virtual void visitVecConsPattern(class VecConsPattern* node) {}
 
+    // Universe type node
+    virtual void visitUniverseType(class UniverseType* node) {}
+
     // Statement nodes
     virtual void visitVariableDecl(VariableDecl* node) {}
     virtual void visitReturnStmt(ReturnStmt* node) {}

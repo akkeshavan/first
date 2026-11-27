@@ -939,6 +939,9 @@ llvm::Type* IRGenerator::convertType(ast::Type* type) {
         }
         // Unsubstituted generic (e.g. when generating external decl for some<T>, optionMap<A,B>): use opaque ptr
         return llvm::PointerType::get(context_, 0);
+    } else if (dynamic_cast<ast::UniverseType*>(type)) {
+        // Universe types (Type, Type u) are erased at runtime; represent as zero-size struct (Unit)
+        return llvm::StructType::get(context_);
     } else if (auto* paramType = dynamic_cast<ast::ParameterizedType*>(type)) {
         return convertParameterizedType(paramType);
     } else if (auto* refType = dynamic_cast<ast::RefinementType*>(type)) {
@@ -2184,7 +2187,10 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
                     typeArgs.push_back(it->second);
                 }
                 // In monomorphized body, infer type for no-arg generics (e.g. none()) from current function return type
-                if (typeArgs.empty() && astFunc->getGenericParams().size() == 1 && currentFunctionDecl_ &&
+                size_t noArgNonUniv = 0;
+                for (const auto& gp : astFunc->getGenericParams())
+                    if (!gp.isUniv()) noArgNonUniv++;
+                if (typeArgs.empty() && noArgNonUniv == 1 && currentFunctionDecl_ &&
                     currentFunctionDecl_->getReturnType()) {
                     std::unique_ptr<ast::Type> subRet = substituteType(currentFunctionDecl_->getReturnType(), *currentTypeSubst_);
                     if (subRet) {
@@ -2234,8 +2240,12 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
                             subst[gParam->getName()] = argType;
                         }
                     }
-                    if (subst.size() == astFunc->getGenericParams().size()) {
+                    size_t nonUnivGP = 0;
+                    for (const auto& gp : astFunc->getGenericParams())
+                        if (!gp.isUniv()) nonUnivGP++;
+                    if (subst.size() == nonUnivGP) {
                         for (const auto& gp : astFunc->getGenericParams()) {
+                            if (gp.isUniv()) continue;
                             auto it = subst.find(gp.name);
                             if (it == subst.end() || !it->second) break;
                             typeArgs.push_back(it->second);
@@ -2243,7 +2253,10 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
                     }
                 }
             }
-            if (typeArgs.size() == astFunc->getGenericParams().size()) {
+            size_t nonUnivGP = 0;
+            for (const auto& gp : astFunc->getGenericParams())
+                if (!gp.isUniv()) nonUnivGP++;
+            if (typeArgs.size() == nonUnivGP) {
                 bool allConcrete = true;
                 for (ast::Type* ta : typeArgs) {
                     if (ta && dynamic_cast<ast::GenericType*>(ta)) {
@@ -6643,21 +6656,28 @@ llvm::Function* IRGenerator::monomorphizeFunction(ast::FunctionDecl* func,
         return it->second;
     }
     
-    // Build substitution map from generic parameters to type arguments
+    // Build substitution map from generic parameters to type arguments (Univ params are erased)
     const auto& genericParams = func->getGenericParams();
-    if (genericParams.size() != typeArgs.size()) {
+    size_t nonUnivParamCount = 0;
+    for (const auto& gp : genericParams)
+        if (!gp.isUniv()) nonUnivParamCount++;
+    if (nonUnivParamCount != typeArgs.size()) {
         errorReporter_.error(
             func->getLocation(),
-            "Generic function '" + func->getName() + "' expects " + 
-            std::to_string(genericParams.size()) + " type arguments, got " +
+            "Generic function '" + func->getName() + "' expects " +
+            std::to_string(nonUnivParamCount) + " type arguments, got " +
             std::to_string(typeArgs.size())
         );
         return nullptr;
     }
-    
+
     std::map<std::string, ast::Type*> substitutions;
-    for (size_t i = 0; i < genericParams.size(); ++i) {
-        substitutions[genericParams[i].name] = typeArgs[i];
+    {
+        size_t typeArgIdx = 0;
+        for (const auto& gp : genericParams) {
+            if (gp.isUniv()) continue;
+            substitutions[gp.name] = typeArgs[typeArgIdx++];
+        }
     }
     
     // Substitute types in function signature

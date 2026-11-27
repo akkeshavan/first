@@ -365,5 +365,17 @@ private:
     std::vector<std::unique_ptr<Type>> argumentTypes_;
 };
 
+// Universe type: Type, Type 0, Type 1, Type u (erased at runtime — compiles to unit)
+class UniverseType : public Type {
+public:
+    UniverseType(const SourceLocation& location, std::string level = "")
+        : Type(location), level_(std::move(level)) {}
+    const std::string& getLevel() const { return level_; }
+    void accept(ASTVisitor& visitor) override { visitor.visitUniverseType(this); }
+    std::string getNodeType() const override { return "UniverseType"; }
+private:
+    std::string level_;
+};
+
 } // namespace ast
 } // namespace first

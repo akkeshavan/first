@@ -416,6 +416,7 @@ void TypeChecker::checkGenericParamsAppearInParameterTypes(ast::FunctionDecl* fu
         }
     }
     for (const auto& gp : genericParams) {
+        if (gp.kind == ast::GenericParamKind::Univ) continue;
         const std::string& name = gp.name;
         if (namesInParams.count(name) == 0) {
             errorReporter_.error(
@@ -436,6 +437,7 @@ void TypeChecker::checkGenericParamsAppearInParameterTypes(ast::InteractionDecl*
         }
     }
     for (const auto& gp : genericParams) {
+        if (gp.kind == ast::GenericParamKind::Univ) continue;
         const std::string& name = gp.name;
         if (namesInParams.count(name) == 0) {
             errorReporter_.error(
@@ -3301,14 +3303,17 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
     // get type args from the current monomorphized body's substitution in the IR generator.
     if (!subst.empty() && !matchedFunc->getGenericParams().empty()) {
         std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        size_t nonUnivCount = 0;
         for (const auto& gp : matchedFunc->getGenericParams()) {
+            if (gp.kind == ast::GenericParamKind::Univ) continue;
+            nonUnivCount++;
             auto it = subst.find(gp.name);
             if (it == subst.end() || !it->second) break;
             auto c = copyType(it->second);
             if (!c) break;
             typeArgs.push_back(std::move(c));
         }
-        if (typeArgs.size() == matchedFunc->getGenericParams().size()) {
+        if (typeArgs.size() == nonUnivCount) {
             expr->setInferredTypeArgs(std::move(typeArgs));
         }
     }
