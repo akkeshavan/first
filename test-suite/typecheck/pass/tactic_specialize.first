@@ -1,0 +1,5 @@
+// specialize: instantiate a function hypothesis by applying it to an argument
+theorem specializeBasic(h: function(Eq(1, 1)) -> Eq(1, 1), p: Eq(1, 1)) -> Eq(1, 1) by {
+  specialize h p;
+  assumption;
+}

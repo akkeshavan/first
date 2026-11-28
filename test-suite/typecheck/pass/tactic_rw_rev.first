@@ -1,0 +1,5 @@
+// rw <-: rewrite in reverse direction (substitute rhs → lhs)
+theorem rwRevBasic(a: Int, b: Int, h: Eq(a, b)) -> Eq(b, b) by {
+  rw <- h;
+  rfl;
+}

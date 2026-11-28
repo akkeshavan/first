@@ -230,3 +230,11 @@ pass typecheck tactic_trivial
 pass typecheck tactic_symm
 pass typecheck tactic_exfalso
 pass typecheck tactic_congr
+pass typecheck tactic_use
+pass typecheck tactic_obtain
+pass typecheck tactic_by_contra
+pass typecheck tactic_contrapose
+pass typecheck tactic_specialize
+pass typecheck tactic_calc
+pass typecheck tactic_push_neg
+pass typecheck tactic_rw_rev

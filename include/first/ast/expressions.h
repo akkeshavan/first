@@ -544,6 +544,16 @@ private:
     std::unique_ptr<Expr> arg_;
 };
 
+// CalcStep: one step in a calc block (proves an equality by transitivity).
+// The proof tactics are parsed for syntax validation but not stored here;
+// chaining is verified structurally in the type checker.
+struct CalcStep {
+    std::unique_ptr<Type> stepType;
+    CalcStep() = default;
+    CalcStep(CalcStep&&) = default;
+    CalcStep& operator=(CalcStep&&) = default;
+};
+
 // TacticNode: a single tactic in a by { ... } block.
 struct TacticNode {
     enum class Kind {
@@ -557,18 +567,28 @@ struct TacticNode {
         Sorry,        // sorry — close any goal with a warning (placeholder proof)
         Rfl,          // rfl — alias for refl
         Trivial,      // trivial — try refl, assumption, decide in sequence
-        Symm,         // symm — reverse Eq goal: Eq(a,b) → Eq(b,a); or symm h: Eq(b,a) from h: Eq(a,b)
+        Symm,         // symm — reverse Eq goal: Eq(a,b) → Eq(b,a); or symm h
         Exfalso,      // exfalso — change goal to False
         Split,        // split — alias for constructor on And/product goals
-        Congr         // congr — from Eq(f a, f b), reduce to Eq(a, b)
+        Congr,        // congr — from Eq(f a, f b), reduce to Eq(a, b)
+        // Tier 5
+        Calc,         // calc { Eq(a,b) by {...}; Eq(b,c) by {...}; } — transitivity chain
+        Use,          // use e — provide witness for Exists/Sigma goal
+        Obtain,       // obtain a b := h — destructure And/Exists hypothesis
+        ByContra,     // by_contra h — proof by contradiction: add ¬goal, change goal to False
+        Contrapose,   // contrapose — transform P→Q goal to ¬Q→¬P
+        PushNeg,      // push_neg — eliminate double negation ¬¬P → P
+        Specialize    // specialize h arg — instantiate universal hypothesis h with argument
     };
     Kind kind = Kind::Refl;
     SourceLocation loc;
-    std::vector<std::string> names;         // intro names; simp lemma names; cases var
+    std::vector<std::string> names;         // intro names; simp lemma names; cases var; obtain/specialize args
     std::unique_ptr<Expr> term;             // apply/exact/have value / decide arg
     std::unique_ptr<Type> type;             // have type / show type
     std::string bindName;                   // have bind name ("h" in "have h : T = e")
     std::vector<std::string> rwLemmas;      // rewrite/rw lemma list
+    bool rwReverse = false;                 // true when rw ← (reverse direction)
+    std::vector<CalcStep> calcSteps;        // steps in a calc block
     TacticNode() = default;
     TacticNode(TacticNode&&) = default;
     TacticNode& operator=(TacticNode&&) = default;

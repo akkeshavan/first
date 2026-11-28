@@ -1,0 +1,7 @@
+// calc: prove an equality by chaining transitivity steps
+theorem calcBasic(a: Int, b: Int, c: Int, h1: Eq(a, b), h2: Eq(b, c)) -> Eq(a, c) by {
+  calc {
+    Eq(a, b) by { assumption };
+    Eq(b, c) by { assumption };
+  }
+}

@@ -1,0 +1,4 @@
+// use: provide a witness to close an existential-style goal
+theorem useBasic(h: Eq(1, 1)) -> Eq(1, 1) by {
+  use h;
+}

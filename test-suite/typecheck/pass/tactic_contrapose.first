@@ -1,0 +1,6 @@
+// contrapose: transform implication goal to its contrapositive
+type False = Falsum;
+theorem contraposeBasic() -> function(Eq(1, 1)) -> Eq(2, 2) by {
+  contrapose;
+  sorry;
+}

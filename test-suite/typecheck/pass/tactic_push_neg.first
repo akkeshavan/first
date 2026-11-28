@@ -1,0 +1,6 @@
+// push_neg: eliminate double negation ¬¬P → P
+type False = Falsum;
+theorem pushNegDouble(p: Eq(1, 1)) -> function(function(Eq(1, 1)) -> False) -> False by {
+  push_neg;
+  assumption;
+}

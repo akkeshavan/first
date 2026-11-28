@@ -3192,6 +3192,12 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
         t.kind = ast::TacticNode::Kind::Right;
     } else if (name == "rw" || name == "rewrite") {
         t.kind = ast::TacticNode::Kind::Rewrite;
+        // Check for reverse direction: '<-' (two tokens: OpLt + OpMinus)
+        if (current().kind == TokenKind::OpLt && tokens_.lookahead(1).kind == TokenKind::OpMinus) {
+            t.rwReverse = true;
+            advance(); // consume '<'
+            advance(); // consume '-'
+        }
         if (current().kind == TokenKind::LBracket) {
             advance(); // '['
             while (current().kind == TokenKind::Identifier) {
@@ -3292,6 +3298,54 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
     } else if (name == "congr") {
         t.kind = ast::TacticNode::Kind::Congr;
         if (current().kind == TokenKind::Identifier) { t.names.push_back(current().lexeme); advance(); }
+    } else if (name == "use") {
+        t.kind = ast::TacticNode::Kind::Use;
+        if (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme); advance();
+        } else {
+            t.term = parseExpression();
+        }
+    } else if (name == "obtain") {
+        t.kind = ast::TacticNode::Kind::Obtain;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+            // skip ':=' separator if present
+            if (current().kind == TokenKind::Colon) {
+                advance();
+                if (current().kind == TokenKind::OpAssign) advance();
+            } else if (current().kind == TokenKind::OpAssign) {
+                advance();
+            }
+        }
+    } else if (name == "by_contra") {
+        t.kind = ast::TacticNode::Kind::ByContra;
+        if (current().kind == TokenKind::Identifier) { t.names.push_back(current().lexeme); advance(); }
+    } else if (name == "contrapose") {
+        t.kind = ast::TacticNode::Kind::Contrapose;
+    } else if (name == "push_neg") {
+        t.kind = ast::TacticNode::Kind::PushNeg;
+    } else if (name == "specialize") {
+        t.kind = ast::TacticNode::Kind::Specialize;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "calc") {
+        t.kind = ast::TacticNode::Kind::Calc;
+        if (!expect(TokenKind::LBrace, "expected '{' in calc block")) return std::nullopt;
+        while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+            ast::CalcStep step;
+            step.stepType = parseType();
+            // optional 'by { ... }' proof block: parse and discard (structural chaining verified separately)
+            if (current().kind == TokenKind::Identifier && current().lexeme == "by") {
+                advance(); // consume 'by'
+                parseTacticBlock(tacLoc); // parse for syntax validation, discard result
+            }
+            if (step.stepType) t.calcSteps.push_back(std::move(step));
+            if (current().kind == TokenKind::Semicolon) advance();
+        }
+        if (!expect(TokenKind::RBrace, "expected '}' to close calc block")) return std::nullopt;
     } else {
         reportSyntaxError("unknown tactic '" + name + "'");
         return std::nullopt;

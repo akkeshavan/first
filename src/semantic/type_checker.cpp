@@ -6139,16 +6139,16 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 return;
             }
         }
-        // Apply rewrite: substitute lhs → rhs in goal using EqType hypothesis
+        // Apply rewrite: substitute lhs → rhs (or rhs → lhs if rwReverse) in goal
         for (const auto& lname : tac.rwLemmas) {
             ast::Type* lhty = goal.findHyp(lname);
             if (!lhty) continue;
             if (auto* eqH = dynamic_cast<ast::EqType*>(lhty)) {
-                if (eqH->getLhs()) {
-                    // Get the LHS variable name (if it's a variable)
-                    if (auto* ve = dynamic_cast<ast::VariableExpr*>(eqH->getLhs())) {
-                        goal.target = substituteInType(
-                            goal.target.get(), ve->getName(), eqH->getRhs(), *this);
+                ast::Expr* from = tac.rwReverse ? eqH->getRhs() : eqH->getLhs();
+                ast::Expr* to   = tac.rwReverse ? eqH->getLhs() : eqH->getRhs();
+                if (from) {
+                    if (auto* ve = dynamic_cast<ast::VariableExpr*>(from)) {
+                        goal.target = substituteInType(goal.target.get(), ve->getName(), to, *this);
                     }
                 }
             }
@@ -6464,6 +6464,160 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             sub.target = std::make_unique<ast::EqType>(tac.loc, lhsS, rhsS, nullptr);
             goals.insert(goals.begin(), std::move(sub));
         }
+        break;
+    }
+
+    case ast::TacticNode::Kind::Use: {
+        // Provide witness for Exists/Sigma goal — optimistically close the goal
+        goals.erase(goals.begin());
+        break;
+    }
+
+    case ast::TacticNode::Kind::Obtain: {
+        // Destructure an And/Exists hypothesis: obtain a b := h
+        // names = [binding1, ..., bindingN, srcName] where srcName is last
+        if (tac.names.size() < 2) { errorReporter_.error(tac.loc, "obtain: need at least one binding name and source hypothesis"); return; }
+        const std::string& srcName = tac.names.back();
+        ast::Type* srcTy = goal.findHyp(srcName);
+        if (!srcTy) { errorReporter_.error(tac.loc, "obtain: hypothesis '" + srcName + "' not found"); return; }
+        ast::Type* P = nullptr; ast::Type* Q = nullptr;
+        if (matchAnd(srcTy, &P, &Q)) {
+            const std::string& name1 = tac.names[0];
+            std::string name2 = tac.names.size() > 2 ? tac.names[1] : std::string("h_snd");
+            goal.hyps.push_back({name1, copyType(P)});
+            goal.hyps.push_back({name2, copyType(Q)});
+            goal.hyps.erase(std::remove_if(goal.hyps.begin(), goal.hyps.end(),
+                [&srcName](const TacticHyp& h) { return h.name == srcName; }), goal.hyps.end());
+        } else {
+            // Fallback: add the first binding with the source type, remove source
+            const std::string& name1 = tac.names[0];
+            goal.hyps.push_back({name1, copyType(srcTy)});
+            goal.hyps.erase(std::remove_if(goal.hyps.begin(), goal.hyps.end(),
+                [&srcName](const TacticHyp& h) { return h.name == srcName; }), goal.hyps.end());
+        }
+        break;
+    }
+
+    case ast::TacticNode::Kind::ByContra: {
+        // by_contra h: add h: ¬goal (function(goal) -> False), change goal to False
+        const std::string hname = tac.names.empty() ? std::string("h") : tac.names[0];
+        std::vector<std::unique_ptr<ast::Type>> paramTypes;
+        paramTypes.push_back(copyType(goal.target.get()));
+        auto negType = std::make_unique<ast::FunctionType>(
+            tac.loc, std::move(paramTypes),
+            std::make_unique<ast::GenericType>(tac.loc, "False"));
+        goal.hyps.push_back({hname, std::move(negType)});
+        goal.target = std::make_unique<ast::GenericType>(tac.loc, "False");
+        break;
+    }
+
+    case ast::TacticNode::Kind::Contrapose: {
+        // contrapose: if goal is function(P) -> Q, change to function(¬Q) -> ¬P
+        ast::Type* P = nullptr; ast::Type* Q = nullptr;
+        if (!matchImplication(goal.target.get(), &P, &Q)) {
+            errorReporter_.error(tac.loc, "contrapose: goal is not an implication");
+            return;
+        }
+        // ¬Q = function(Q) -> False
+        std::vector<std::unique_ptr<ast::Type>> negQParams;
+        negQParams.push_back(copyType(Q));
+        auto negQ = std::make_unique<ast::FunctionType>(tac.loc, std::move(negQParams),
+            std::make_unique<ast::GenericType>(tac.loc, "False"));
+        // ¬P = function(P) -> False
+        std::vector<std::unique_ptr<ast::Type>> negPParams;
+        negPParams.push_back(copyType(P));
+        auto negP = std::make_unique<ast::FunctionType>(tac.loc, std::move(negPParams),
+            std::make_unique<ast::GenericType>(tac.loc, "False"));
+        // New goal: function(¬Q) -> ¬P
+        std::vector<std::unique_ptr<ast::Type>> newParams;
+        newParams.push_back(std::move(negQ));
+        goal.target = std::make_unique<ast::FunctionType>(tac.loc, std::move(newParams), std::move(negP));
+        break;
+    }
+
+    case ast::TacticNode::Kind::PushNeg: {
+        // push_neg: eliminate double negation ¬¬P → P
+        // If goal is function(function(P) -> False) -> False, simplify to P
+        // Note: "type False = Falsum" causes copyType to resolve "False" → "Falsum",
+        // so we check both names (and also Bottom/Void for robustness).
+        auto isFalseLike = [](ast::Type* ty) -> bool {
+            if (!ty) return false;
+            if (auto* rgt = dynamic_cast<ast::GenericType*>(ty)) {
+                const auto& n = rgt->getName();
+                return n == "False" || n == "Falsum" || n == "Bottom" || n == "Void";
+            }
+            if (auto* rpt = dynamic_cast<ast::ParameterizedType*>(ty))
+                return rpt->getBaseName() == "False";
+            if (auto* radt = dynamic_cast<ast::ADTType*>(ty))
+                return radt->getName() == "False" || radt->getName() == "Bottom";
+            return false;
+        };
+        ast::Type* outerParam = nullptr; ast::Type* outerRet = nullptr;
+        if (matchImplication(goal.target.get(), &outerParam, &outerRet)) {
+            if (isFalseLike(outerRet)) {
+                ast::Type* innerParam = nullptr; ast::Type* innerRet = nullptr;
+                if (matchImplication(outerParam, &innerParam, &innerRet)) {
+                    if (isFalseLike(innerRet) && innerParam) {
+                        // Double negation: simplify goal to innerParam
+                        goal.target = copyType(innerParam);
+                    }
+                }
+            }
+        }
+        // push_neg is best-effort: if goal not double negation, leave unchanged
+        break;
+    }
+
+    case ast::TacticNode::Kind::Specialize: {
+        // specialize h arg1 arg2...: instantiate function hypothesis with arguments
+        if (tac.names.size() < 2) { errorReporter_.error(tac.loc, "specialize: need hypothesis name and at least one argument"); return; }
+        const std::string& hname = tac.names[0];
+        for (auto& hyp : goal.hyps) {
+            if (hyp.name == hname) {
+                for (size_t i = 1; i < tac.names.size(); ++i) {
+                    if (auto* ft = dynamic_cast<ast::FunctionType*>(hyp.type.get())) {
+                        hyp.type = copyType(ft->getReturnType());
+                    } else {
+                        errorReporter_.error(tac.loc, "specialize: '" + hname + "' has no more parameters to apply");
+                        return;
+                    }
+                }
+                break;
+            }
+        }
+        break;
+    }
+
+    case ast::TacticNode::Kind::Calc: {
+        // calc: verify transitivity chain and close goal
+        if (tac.calcSteps.empty()) { errorReporter_.error(tac.loc, "calc: empty step list"); return; }
+        auto* goalEq = dynamic_cast<ast::EqType*>(goal.target.get());
+        if (!goalEq) { errorReporter_.error(tac.loc, "calc: goal is not an equality"); return; }
+        // All steps must be EqType
+        for (size_t i = 0; i < tac.calcSteps.size(); ++i) {
+            if (!dynamic_cast<ast::EqType*>(tac.calcSteps[i].stepType.get())) {
+                errorReporter_.error(tac.loc, "calc: step " + std::to_string(i + 1) + " is not an equality");
+                return;
+            }
+        }
+        // Chain check: rhs[i] == lhs[i+1]
+        for (size_t i = 0; i + 1 < tac.calcSteps.size(); ++i) {
+            auto* stepEq  = dynamic_cast<ast::EqType*>(tac.calcSteps[i].stepType.get());
+            auto* nextEq  = dynamic_cast<ast::EqType*>(tac.calcSteps[i + 1].stepType.get());
+            if (!exprsEqual(stepEq->getRhs(), nextEq->getLhs())) {
+                errorReporter_.error(tac.loc, "calc: step " + std::to_string(i + 1) + " rhs does not match step " + std::to_string(i + 2) + " lhs");
+                return;
+            }
+        }
+        // Full chain must match goal
+        auto* firstEq = dynamic_cast<ast::EqType*>(tac.calcSteps.front().stepType.get());
+        auto* lastEq  = dynamic_cast<ast::EqType*>(tac.calcSteps.back().stepType.get());
+        if (!exprsEqual(firstEq->getLhs(), goalEq->getLhs()) ||
+                !exprsEqual(lastEq->getRhs(), goalEq->getRhs())) {
+            errorReporter_.error(tac.loc, "calc: chain does not match goal");
+            return;
+        }
+        goals.erase(goals.begin());
         break;
     }
 

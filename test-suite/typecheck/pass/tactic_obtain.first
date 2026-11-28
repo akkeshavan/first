@@ -1,0 +1,6 @@
+// obtain: destructure an And hypothesis into two bindings
+type And<P, Q> = Conj(P, Q);
+theorem obtainBasic(h: And<Eq(1, 1), Eq(2, 2)>) -> Eq(1, 1) by {
+  obtain a b := h;
+  assumption;
+}

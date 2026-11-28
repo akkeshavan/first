@@ -1,0 +1,6 @@
+// by_contra: proof by contradiction — add negation hypothesis, change goal to False
+type False = Falsum;
+theorem byContraTest(h1: Eq(1, 1), h2: function(Eq(1, 1)) -> False) -> Eq(2, 3) by {
+  by_contra hf;
+  absurd h1 h2;
+}
