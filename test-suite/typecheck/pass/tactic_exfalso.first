@@ -1,0 +1,6 @@
+// exfalso: change goal to False, then derive it from a contradiction
+type False = Falsum;
+theorem exfalsoTest(h1: Eq(1, 1), h2: function(Eq(1, 1)) -> False) -> Eq(2, 3) by {
+  exfalso;
+  exact h2(h1);
+}

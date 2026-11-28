@@ -1,0 +1,6 @@
+// congr: reduce Eq(f(a), f(b)) to Eq(a, b)
+import "Nat";
+theorem congrSucc(a: Nat, b: Nat, h: Eq(a, b)) -> Eq(Succ(a), Succ(b)) by {
+  congr;
+  assumption;
+}

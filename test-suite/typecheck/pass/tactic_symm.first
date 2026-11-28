@@ -1,0 +1,10 @@
+// symm: reverse an Eq goal or hypothesis
+theorem symmGoal(h: Eq(1, 1)) -> Eq(1, 1) by {
+  symm;
+  refl;
+}
+
+theorem symmHyp(h: Eq(1, 1)) -> Eq(1, 1) by {
+  symm h;
+  assumption;
+}

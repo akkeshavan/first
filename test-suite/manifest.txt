@@ -224,3 +224,9 @@ pass typecheck tactic_discriminate
 pass typecheck tactic_injection
 pass typecheck tactic_absurd
 pass typecheck tactic_induction_nat
+pass typecheck tactic_sorry
+pass typecheck tactic_rfl
+pass typecheck tactic_trivial
+pass typecheck tactic_symm
+pass typecheck tactic_exfalso
+pass typecheck tactic_congr

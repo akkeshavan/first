@@ -3276,6 +3276,22 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
             t.names.push_back(current().lexeme);
             advance();
         }
+    } else if (name == "sorry") {
+        t.kind = ast::TacticNode::Kind::Sorry;
+    } else if (name == "rfl") {
+        t.kind = ast::TacticNode::Kind::Rfl;
+    } else if (name == "trivial") {
+        t.kind = ast::TacticNode::Kind::Trivial;
+    } else if (name == "symm") {
+        t.kind = ast::TacticNode::Kind::Symm;
+        if (current().kind == TokenKind::Identifier) { t.names.push_back(current().lexeme); advance(); }
+    } else if (name == "exfalso") {
+        t.kind = ast::TacticNode::Kind::Exfalso;
+    } else if (name == "split") {
+        t.kind = ast::TacticNode::Kind::Split;
+    } else if (name == "congr") {
+        t.kind = ast::TacticNode::Kind::Congr;
+        if (current().kind == TokenKind::Identifier) { t.names.push_back(current().lexeme); advance(); }
     } else {
         reportSyntaxError("unknown tactic '" + name + "'");
         return std::nullopt;

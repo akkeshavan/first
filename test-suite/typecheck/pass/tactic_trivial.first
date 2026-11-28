@@ -1,0 +1,8 @@
+// trivial: auto-closes goals by trying refl, assumption, decide
+theorem trivialRefl() -> Eq(5, 5) by {
+  trivial;
+}
+
+theorem trivialAssumption(h: Eq(1, 2)) -> Eq(1, 2) by {
+  trivial;
+}

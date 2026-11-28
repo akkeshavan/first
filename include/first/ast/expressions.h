@@ -553,7 +553,14 @@ struct TacticNode {
         Induction,    // induction x — structural induction on ADT variable
         Injection,    // injection h — constructor injectivity: Ctor(a)=Ctor(b) → a=b
         Discriminate, // discriminate h — distinct constructors derive False
-        Absurd        // absurd h1 h2 — h1: P and h2: ¬P → close any goal
+        Absurd,       // absurd h1 h2 — h1: P and h2: ¬P → close any goal
+        Sorry,        // sorry — close any goal with a warning (placeholder proof)
+        Rfl,          // rfl — alias for refl
+        Trivial,      // trivial — try refl, assumption, decide in sequence
+        Symm,         // symm — reverse Eq goal: Eq(a,b) → Eq(b,a); or symm h: Eq(b,a) from h: Eq(a,b)
+        Exfalso,      // exfalso — change goal to False
+        Split,        // split — alias for constructor on And/product goals
+        Congr         // congr — from Eq(f a, f b), reduce to Eq(a, b)
     };
     Kind kind = Kind::Refl;
     SourceLocation loc;

@@ -1,0 +1,4 @@
+// sorry: placeholder proof — closes any goal with a warning
+theorem sorryTest(h: Eq(1, 2)) -> Eq(3, 4) by {
+  sorry;
+}

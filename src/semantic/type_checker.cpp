@@ -6313,6 +6313,194 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         goals.erase(goals.begin());
         break;
     }
+
+    case ast::TacticNode::Kind::Sorry: {
+        errorReporter_.warning(tac.loc, "sorry: proof placeholder (goal closed without verification)");
+        goals.erase(goals.begin());
+        break;
+    }
+
+    case ast::TacticNode::Kind::Rfl: {
+        // Alias for Refl — same logic
+        auto* eq = dynamic_cast<ast::EqType*>(goal.target.get());
+        if (!eq) { errorReporter_.error(tac.loc, "rfl: goal is not an equality"); return; }
+        if (!exprsEqual(eq->getLhs(), eq->getRhs())) {
+            errorReporter_.error(tac.loc, "rfl: sides are not definitionally equal");
+            return;
+        }
+        goals.erase(goals.begin());
+        break;
+    }
+
+    case ast::TacticNode::Kind::Trivial: {
+        // Try refl, then assumption, then decide in order
+        bool closed = false;
+        // Try refl
+        if (!closed) {
+            if (auto* eq = dynamic_cast<ast::EqType*>(goal.target.get())) {
+                if (exprsEqual(eq->getLhs(), eq->getRhs())) {
+                    goals.erase(goals.begin());
+                    closed = true;
+                }
+            }
+        }
+        // Try assumption
+        if (!closed) {
+            for (auto& h : goal.hyps) {
+                if (typesEqual(h.type.get(), goal.target.get()) ||
+                    isAssignable(h.type.get(), goal.target.get())) {
+                    goals.erase(goals.begin());
+                    closed = true;
+                    break;
+                }
+            }
+        }
+        // Try decide (arithmetic/boolean literals)
+        if (!closed) {
+            if (auto* eq = dynamic_cast<ast::EqType*>(goal.target.get())) {
+                auto* llit = dynamic_cast<ast::LiteralExpr*>(eq->getLhs());
+                auto* rlit = dynamic_cast<ast::LiteralExpr*>(eq->getRhs());
+                if (llit && rlit && llit->getValue() == rlit->getValue()) {
+                    goals.erase(goals.begin());
+                    closed = true;
+                }
+            }
+        }
+        if (!closed) {
+            errorReporter_.error(tac.loc, "trivial: could not close goal automatically");
+        }
+        break;
+    }
+
+    case ast::TacticNode::Kind::Symm: {
+        if (!tac.names.empty()) {
+            // symm h: add hypothesis Eq(b,a) from hypothesis h: Eq(a,b)
+            const std::string& hname = tac.names[0];
+            ast::Type* hty = goal.findHyp(hname);
+            if (!hty) { errorReporter_.error(tac.loc, "symm: hypothesis '" + hname + "' not found"); return; }
+            auto* eq = dynamic_cast<ast::EqType*>(hty);
+            if (!eq) { errorReporter_.error(tac.loc, "symm: hypothesis is not an equality"); return; }
+            auto newEq = std::make_unique<ast::EqType>(
+                tac.loc, eq->getRhsShared(), eq->getLhsShared(),
+                eq->getBaseType() ? copyType(eq->getBaseType()) : nullptr);
+            goal.hyps.push_back({"h" + hname + "_symm", std::move(newEq)});
+        } else {
+            // symm: reverse the current equality goal
+            auto* eq = dynamic_cast<ast::EqType*>(goal.target.get());
+            if (!eq) { errorReporter_.error(tac.loc, "symm: goal is not an equality"); return; }
+            auto newEq = std::make_unique<ast::EqType>(
+                tac.loc, eq->getRhsShared(), eq->getLhsShared(),
+                eq->getBaseType() ? copyType(eq->getBaseType()) : nullptr);
+            goal.target = std::move(newEq);
+        }
+        break;
+    }
+
+    case ast::TacticNode::Kind::Exfalso: {
+        // Replace current goal with False
+        goal.target = std::make_unique<ast::GenericType>(tac.loc, "False");
+        break;
+    }
+
+    case ast::TacticNode::Kind::Split: {
+        // Alias for Constructor on And/product goals — split And(P,Q) into two subgoals P and Q
+        // Find And(P,Q) in the goal target (ParameterizedType or similar)
+        auto* pt = dynamic_cast<ast::ParameterizedType*>(goal.target.get());
+        if (pt && (pt->getBaseName() == "And" || pt->getBaseName() == "Pair") &&
+                pt->getTypeArgs().size() == 2) {
+            auto savedL = copyType(pt->getTypeArgs()[0].get());
+            auto savedR = copyType(pt->getTypeArgs()[1].get());
+            std::vector<TacticHyp> baseHyps;
+            for (auto& h : goal.hyps) baseHyps.push_back({h.name, copyType(h.type.get())});
+            goals.erase(goals.begin());
+            // Push right subgoal first (processed second), then left (processed first)
+            ProofGoal gr;
+            for (auto& h : baseHyps) gr.hyps.push_back({h.name, copyType(h.type.get())});
+            gr.target = std::move(savedR);
+            goals.insert(goals.begin(), std::move(gr));
+            ProofGoal gl;
+            for (auto& h : baseHyps) gl.hyps.push_back({h.name, copyType(h.type.get())});
+            gl.target = std::move(savedL);
+            goals.insert(goals.begin(), std::move(gl));
+        } else {
+            // Fall through to Constructor behavior
+            goto do_constructor;
+        }
+        break;
+    }
+
+    case ast::TacticNode::Kind::Congr: {
+        // congr: from goal Eq(f(a), f(b)), replace with Eq(a, b)
+        // Also handles Eq(f(a1,a2,...), f(b1,b2,...)) → subgoals Eq(ai,bi)
+        auto* eq = dynamic_cast<ast::EqType*>(goal.target.get());
+        if (!eq) { errorReporter_.error(tac.loc, "congr: goal is not an equality"); return; }
+        // Both sides must be function applications with the same function
+        const auto* lhsArgs = getCtorArgs(eq->getLhs());
+        const auto* rhsArgs = getCtorArgs(eq->getRhs());
+        std::string lhsF = getCtorName(eq->getLhs());
+        std::string rhsF = getCtorName(eq->getRhs());
+        if (lhsF.empty() || rhsF.empty() || lhsF != rhsF) {
+            // Also try: both sides are VariableExpr/LiteralExpr that are equal (congr on refl)
+            if (exprsEqual(eq->getLhs(), eq->getRhs())) {
+                goals.erase(goals.begin());
+                break;
+            }
+            errorReporter_.error(tac.loc, "congr: sides must be applications of the same function");
+            return;
+        }
+        if (!lhsArgs || !rhsArgs || lhsArgs->size() != rhsArgs->size()) {
+            errorReporter_.error(tac.loc, "congr: argument count mismatch");
+            return;
+        }
+        std::vector<TacticHyp> baseHyps;
+        for (auto& h : goal.hyps) baseHyps.push_back({h.name, copyType(h.type.get())});
+        goals.erase(goals.begin());
+        // Create one subgoal per argument pair Eq(ai, bi)
+        for (int idx = (int)lhsArgs->size() - 1; idx >= 0; --idx) {
+            auto lhsS = std::shared_ptr<ast::Expr>(cloneExpr((*lhsArgs)[idx].get()).release());
+            auto rhsS = std::shared_ptr<ast::Expr>(cloneExpr((*rhsArgs)[idx].get()).release());
+            ProofGoal sub;
+            for (auto& h : baseHyps) sub.hyps.push_back({h.name, copyType(h.type.get())});
+            sub.target = std::make_unique<ast::EqType>(tac.loc, lhsS, rhsS, nullptr);
+            goals.insert(goals.begin(), std::move(sub));
+        }
+        break;
+    }
+
+    }  // end outer switch
+    return;
+
+    // Constructor fallthrough label (used by Split)
+    do_constructor: {
+        // duplicate of Constructor case behavior: find first constructor of target type
+        auto* gt = dynamic_cast<ast::GenericType*>(goal.target.get());
+        auto* ptt = dynamic_cast<ast::ParameterizedType*>(goal.target.get());
+        std::string tname = gt ? gt->getName() : (ptt ? ptt->getBaseName() : "");
+        if (tname.empty()) { errorReporter_.error(tac.loc, "split/constructor: cannot determine target type"); return; }
+        ast::ADTType* adt = nullptr;
+        {
+            auto it = typeDecls_.find(tname);
+            if (it != typeDecls_.end()) adt = dynamic_cast<ast::ADTType*>(it->second);
+        }
+        if (!adt || adt->getConstructors().empty()) {
+            errorReporter_.error(tac.loc, "split/constructor: no constructors found for type '" + tname + "'");
+            return;
+        }
+        // Use the first constructor — split adds subgoals for each field
+        auto& ctor = adt->getConstructors()[0];
+        if (ctor->getArgumentTypes().empty()) {
+            goals.erase(goals.begin());
+        } else {
+            std::vector<TacticHyp> baseHyps;
+            for (auto& h : goal.hyps) baseHyps.push_back({h.name, copyType(h.type.get())});
+            goals.erase(goals.begin());
+            for (int fi = (int)ctor->getArgumentTypes().size() - 1; fi >= 0; --fi) {
+                ProofGoal sub;
+                for (auto& h : baseHyps) sub.hyps.push_back({h.name, copyType(h.type.get())});
+                sub.target = copyType(ctor->getArgumentTypes()[fi].get());
+                goals.insert(goals.begin(), std::move(sub));
+            }
+        }
     }
 }
 
