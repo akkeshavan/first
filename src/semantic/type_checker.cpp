@@ -1763,6 +1763,41 @@ ast::Type* TypeChecker::inferVariable(ast::VariableExpr* expr) {
     Symbol* symbol = symbolTable_.lookup(expr->getName());
     
     if (!symbol) {
+        // Check if this is a 0-arg ADT constructor (e.g. Zero, Nil, None used as a value).
+        // The parser emits VariableExpr for 0-arg constructors in expression position.
+        const std::string& ctorName = expr->getName();
+        auto findAdtForCtor = [&]() -> ast::ADTType* {
+            // Search locally registered types
+            for (auto& kv : typeDecls_) {
+                if (auto* adt = dynamic_cast<ast::ADTType*>(kv.second)) {
+                    for (const auto& c : adt->getConstructors()) {
+                        if (c && c->getName() == ctorName && c->getArgumentTypes().empty())
+                            return adt;
+                    }
+                }
+            }
+            // Search module-imported types
+            if (moduleResolver_) {
+                for (const auto& mn : moduleResolver_->getLoadedModuleNames()) {
+                    ast::Program* mod = moduleResolver_->getModule(mn);
+                    if (!mod) continue;
+                    for (const auto& td : mod->getTypeDecls()) {
+                        if (!td) continue;
+                        if (auto* adt = dynamic_cast<ast::ADTType*>(td->getType())) {
+                            for (const auto& c : adt->getConstructors()) {
+                                if (c && c->getName() == ctorName && c->getArgumentTypes().empty())
+                                    return adt;
+                            }
+                        }
+                    }
+                }
+            }
+            return nullptr;
+        };
+        if (ast::ADTType* adt = findAdtForCtor()) {
+            // Return the ADT type as a GenericType reference (by name)
+            return new ast::GenericType(expr->getLocation(), adt->getName());
+        }
         errorReporter_.error(
             expr->getLocation(),
             "Undefined variable: " + expr->getName()

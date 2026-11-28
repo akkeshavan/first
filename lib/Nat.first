@@ -1,6 +1,67 @@
-// Nat — Peano natural numbers for use in theorem proving.
+// Nat — Peano natural numbers for theorem proving and computation.
 // Zero: the natural number 0.
 // Succ(n): the successor of n (n + 1).
 module Nat;
 
 export type Nat = Zero | Succ(Nat);
+
+// Convert Nat to machine Int
+export function natToInt(n: Nat) -> Int {
+  return match n {
+    Zero    => 0,
+    Succ(n2) => 1 + natToInt(n2)
+  };
+}
+
+// Convert machine Int to Nat (negative values become Zero)
+export function intToNat(n: Int) -> Nat {
+  return if (n <= 0) { Zero } else { Succ(intToNat(n - 1)) };
+}
+
+// Addition
+export function add(n: Nat, m: Nat) -> Nat {
+  return match n {
+    Zero    => m,
+    Succ(n2) => Succ(add(n2, m))
+  };
+}
+
+// Multiplication
+export function mul(n: Nat, m: Nat) -> Nat {
+  return match n {
+    Zero    => Zero,
+    Succ(n2) => add(mul(n2, m), m)
+  };
+}
+
+// Predecessor (Zero stays Zero)
+export function pred(n: Nat) -> Nat {
+  return match n {
+    Zero    => Zero,
+    Succ(n2) => n2
+  };
+}
+
+// Subtraction (saturating: Zero when result would be negative)
+export function sub(n: Nat, m: Nat) -> Nat {
+  return match m {
+    Zero    => n,
+    Succ(m2) => sub(pred(n), m2)
+  };
+}
+
+// Less-than-or-equal
+export function leq(n: Nat, m: Nat) -> Bool {
+  return match n {
+    Zero    => true,
+    Succ(n2) => match m {
+      Zero    => false,
+      Succ(m2) => leq(n2, m2)
+    }
+  };
+}
+
+// Equality
+export function eq(n: Nat, m: Nat) -> Bool {
+  return leq(n, m) && leq(m, n);
+}

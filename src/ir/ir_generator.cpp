@@ -1918,6 +1918,28 @@ llvm::Value* IRGenerator::evaluateVariable(ast::VariableExpr* expr) {
         if (llvm::Function* f = module_->getFunction(name)) {
             return builder_->CreateBitCast(f, llvm::PointerType::get(context_, 0), name + "_fnptr");
         }
+        // 0-arg ADT constructors (e.g. Zero, Nil, True) are parsed as VariableExpr.
+        // Emit a heap-allocated tagged struct with just the discriminant tag.
+        {
+            auto cit = constructorIndexMap_.find(name);
+            if (cit != constructorIndexMap_.end()) {
+                int tagIndex = cit->second.second;
+                llvm::Type* tagType = llvm::Type::getInt64Ty(context_);
+                llvm::StructType* fullType = createStructTypeSafe(context_, {tagType});
+                const llvm::DataLayout& DL = module_->getDataLayout();
+                uint64_t fullSize = DL.getTypeAllocSize(fullType);
+                llvm::Value* rawPtr = builder_->CreateCall(
+                    getOrCreateFirstAlloc(),
+                    {llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), fullSize)},
+                    "adtheap");
+                llvm::Value* structPtr = builder_->CreateBitCast(rawPtr, llvm::PointerType::get(context_, 0), "adtstruct");
+                builder_->CreateAlignedStore(
+                    llvm::ConstantInt::get(context_, llvm::APInt(64, tagIndex)),
+                    builder_->CreateStructGEP(fullType, structPtr, 0, "tagptr"),
+                    llvm::Align(8));
+                return builder_->CreateBitCast(rawPtr, llvm::PointerType::get(context_, 0), "adtptr");
+            }
+        }
         errorReporter_.error(expr->getLocation(), "Undefined variable: " + name);
         return nullptr;
     }
