@@ -1,0 +1,10 @@
+// axiom: rational field axioms used in proofs
+import "Rat";
+
+theorem ratAddComm(p: Rat, q: Rat) -> Eq(ratAdd(p, q), ratAdd(q, p)) by {
+  exact ratAdd_comm(p, q);
+}
+
+theorem ratMulOne(p: Rat) -> Eq(ratMul(p, ratOne()), p) by {
+  exact ratMul_one(p);
+}

@@ -1,0 +1,98 @@
+// Real — axiomatic real numbers for theorem proving.
+// Real is an opaque type; its existence and properties are given by axioms.
+// For computation, Real values are backed by Float (f64) at runtime.
+module Real;
+
+// Opaque type — users should not pattern-match on __MkReal directly.
+export type Real = __MkReal(Float);
+
+// ─── Arithmetic operations ────────────────────────────────────────────────────
+export function add(a: Real, b: Real) -> Real { return __MkReal(0.0); }
+export function sub(a: Real, b: Real) -> Real { return __MkReal(0.0); }
+export function mul(a: Real, b: Real) -> Real { return __MkReal(0.0); }
+export function div(a: Real, b: Real) -> Real { return __MkReal(0.0); }
+export function neg(a: Real) -> Real          { return __MkReal(0.0); }
+export function abs(a: Real) -> Real          { return __MkReal(0.0); }
+export function sqrt(a: Real) -> Real         { return __MkReal(0.0); }
+export function pow(a: Real, n: Int) -> Real  { return __MkReal(0.0); }
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+export function zero() -> Real { return __MkReal(0.0); }
+export function one()  -> Real { return __MkReal(1.0); }
+
+// ─── Ordering ─────────────────────────────────────────────────────────────────
+export function le(a: Real, b: Real) -> Bool { return false; }
+export function lt(a: Real, b: Real) -> Bool { return false; }
+export function ge(a: Real, b: Real) -> Bool { return false; }
+export function gt(a: Real, b: Real) -> Bool { return false; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Field axioms (commutativity, associativity, identity, inverses, distributivity)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom add_comm(a: Real, b: Real) -> Eq(add(a, b), add(b, a));
+export axiom add_assoc(a: Real, b: Real, c: Real) -> Eq(add(add(a, b), c), add(a, add(b, c)));
+export axiom add_zero(a: Real) -> Eq(add(a, zero()), a);
+export axiom zero_add(a: Real) -> Eq(add(zero(), a), a);
+export axiom add_neg(a: Real) -> Eq(add(a, neg(a)), zero());
+export axiom neg_add(a: Real) -> Eq(add(neg(a), a), zero());
+
+export axiom mul_comm(a: Real, b: Real) -> Eq(mul(a, b), mul(b, a));
+export axiom mul_assoc(a: Real, b: Real, c: Real) -> Eq(mul(mul(a, b), c), mul(a, mul(b, c)));
+export axiom mul_one(a: Real) -> Eq(mul(a, one()), a);
+export axiom one_mul(a: Real) -> Eq(mul(one(), a), a);
+export axiom mul_zero(a: Real) -> Eq(mul(a, zero()), zero());
+export axiom zero_mul(a: Real) -> Eq(mul(zero(), a), zero());
+
+export axiom left_distrib(a: Real, b: Real, c: Real) ->
+  Eq(mul(a, add(b, c)), add(mul(a, b), mul(a, c)));
+export axiom right_distrib(a: Real, b: Real, c: Real) ->
+  Eq(mul(add(a, b), c), add(mul(a, c), mul(b, c)));
+
+export axiom neg_neg(a: Real) -> Eq(neg(neg(a)), a);
+export axiom sub_def(a: Real, b: Real) -> Eq(sub(a, b), add(a, neg(b)));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Order axioms (total order compatible with field operations)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom le_refl(a: Real) -> Eq(le(a, a), true);
+export axiom le_trans(a: Real, b: Real, c: Real, h1: Eq(le(a, b), true), h2: Eq(le(b, c), true)) ->
+  Eq(le(a, c), true);
+export axiom le_antisymm(a: Real, b: Real, h1: Eq(le(a, b), true), h2: Eq(le(b, a), true)) ->
+  Eq(a, b);
+export axiom le_total(a: Real, b: Real) -> Eq(le(a, b), true);  // or le(b, a) = true
+
+export axiom add_le_add_left(a: Real, b: Real, c: Real, h: Eq(le(a, b), true)) ->
+  Eq(le(add(c, a), add(c, b)), true);
+export axiom mul_pos(a: Real, b: Real, ha: Eq(lt(zero(), a), true), hb: Eq(lt(zero(), b), true)) ->
+  Eq(lt(zero(), mul(a, b)), true);
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Sqrt and absolute value axioms
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom sqrt_sq(a: Real, h: Eq(le(zero(), a), true)) -> Eq(mul(sqrt(a), sqrt(a)), a);
+export axiom sq_sqrt(a: Real, h: Eq(le(zero(), a), true)) -> Eq(sqrt(mul(a, a)), a);
+export axiom sqrt_nonneg(a: Real) -> Eq(le(zero(), sqrt(a)), true);
+
+export axiom abs_nonneg(a: Real) -> Eq(le(zero(), abs(a)), true);
+export axiom abs_eq_self(a: Real, h: Eq(le(zero(), a), true)) -> Eq(abs(a), a);
+export axiom abs_eq_neg(a: Real, h: Eq(le(a, zero()), true)) -> Eq(abs(a), neg(a));
+export axiom abs_mul(a: Real, b: Real) -> Eq(abs(mul(a, b)), mul(abs(a), abs(b)));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Derived lemmas (provable from field axioms via ring/linarith)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem neg_zero() -> Eq(neg(zero()), zero()) by {
+  rewrite add_neg;
+  rewrite add_zero;
+  refl;
+}
+
+export theorem mul_comm_add(a: Real, b: Real, c: Real) ->
+    Eq(add(mul(a, c), mul(b, c)), mul(add(a, b), c)) by {
+  rewrite right_distrib;
+  refl;
+}

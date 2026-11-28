@@ -280,6 +280,15 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
         symbolTable_.insert(std::move(varSymbol));
     }
 
+    // Axiom: trusted proposition with no proof body. Warn and return.
+    if (func->isAxiom()) {
+        errorReporter_.warning(func->getLocation(),
+            "axiom '" + func->getName() + "' is accepted without proof");
+        symbolTable_.exitScope();
+        currentFunction_ = nullptr;
+        return;
+    }
+
     // Function signature (no body): validate the signature, but do not enforce return statements.
     if (func->isSignature()) {
         symbolTable_.exitScope();

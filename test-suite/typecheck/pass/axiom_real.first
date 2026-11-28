@@ -1,0 +1,14 @@
+// axiom: trusted propositions; Real field axioms used in proofs
+import "Real";
+
+theorem realAddComm(a: Real, b: Real) -> Eq(add(a, b), add(b, a)) by {
+  exact add_comm(a, b);
+}
+
+theorem realZeroAdd(a: Real) -> Eq(add(zero(), a), a) by {
+  exact zero_add(a);
+}
+
+theorem realMulOne(a: Real) -> Eq(mul(a, one()), a) by {
+  exact mul_one(a);
+}

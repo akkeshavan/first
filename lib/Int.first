@@ -1,0 +1,65 @@
+// Int — theorems about machine integers (i64).
+// Operations are built-in; this module provides axioms and proved lemmas.
+module Int;
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Ring axioms for Int
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom add_comm(a: Int, b: Int) -> Eq(a + b, b + a);
+export axiom add_assoc(a: Int, b: Int, c: Int) -> Eq((a + b) + c, a + (b + c));
+export axiom add_zero(a: Int) -> Eq(a + 0, a);
+export axiom zero_add(a: Int) -> Eq(0 + a, a);
+export axiom add_neg(a: Int) -> Eq(a + (-a), 0);
+export axiom neg_add(a: Int) -> Eq((-a) + a, 0);
+
+export axiom mul_comm(a: Int, b: Int) -> Eq(a * b, b * a);
+export axiom mul_assoc(a: Int, b: Int, c: Int) -> Eq((a * b) * c, a * (b * c));
+export axiom mul_one(a: Int) -> Eq(a * 1, a);
+export axiom one_mul(a: Int) -> Eq(1 * a, a);
+export axiom mul_zero(a: Int) -> Eq(a * 0, 0);
+export axiom zero_mul(a: Int) -> Eq(0 * a, 0);
+
+export axiom left_distrib(a: Int, b: Int, c: Int) -> Eq(a * (b + c), a * b + a * c);
+export axiom right_distrib(a: Int, b: Int, c: Int) -> Eq((a + b) * c, a * c + b * c);
+
+export axiom neg_neg(a: Int) -> Eq(-(-a), a);
+export axiom sub_def(a: Int, b: Int) -> Eq(a - b, a + (-b));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Order axioms for Int
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom le_refl(a: Int) -> Eq(a <= a, true);
+export axiom le_trans(a: Int, b: Int, c: Int, h1: Eq(a <= b, true), h2: Eq(b <= c, true)) ->
+  Eq(a <= c, true);
+export axiom le_antisymm(a: Int, b: Int, h1: Eq(a <= b, true), h2: Eq(b <= a, true)) ->
+  Eq(a, b);
+export axiom le_total(a: Int, b: Int, h: Eq(a <= b, false)) -> Eq(b <= a, true);
+export axiom add_le_add_left(a: Int, b: Int, c: Int, h: Eq(a <= b, true)) ->
+  Eq(c + a <= c + b, true);
+export axiom mul_pos(a: Int, b: Int, ha: Eq(0 < a, true), hb: Eq(0 < b, true)) ->
+  Eq(0 < a * b, true);
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Divisibility and modular arithmetic axioms
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom div_mod(a: Int, b: Int, h: Eq(b == 0, false)) ->
+  Eq(a, (a / b) * b + (a - (a / b) * b));
+export axiom mod_lt(a: Int, b: Int, h1: Eq(0 <= a, true), h2: Eq(0 < b, true)) ->
+  Eq(a - (a / b) * b < b, true);
+export axiom mod_nonneg(a: Int, b: Int, h1: Eq(0 <= a, true), h2: Eq(0 < b, true)) ->
+  Eq(0 <= a - (a / b) * b, true);
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Proved lemmas (follow from ring/omega tactics)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem add_sub_cancel(a: Int, b: Int) -> Eq(a + b - b, a) by { ring; }
+export theorem sub_self(a: Int) -> Eq(a - a, 0) by { ring; }
+export theorem neg_zero() -> Eq(-0, 0) by { ring; }
+export theorem mul_neg_one(a: Int) -> Eq((-1) * a, -a) by { ring; }
+export theorem sq_nonneg(a: Int) -> Eq(0 <= a * a, true) by { linarith; }
+export theorem add_right_comm(a: Int, b: Int, c: Int) -> Eq(a + b + c, a + c + b) by { ring; }
+export theorem mul_two(a: Int) -> Eq(2 * a, a + a) by { ring; }

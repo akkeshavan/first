@@ -238,3 +238,6 @@ pass typecheck tactic_specialize
 pass typecheck tactic_calc
 pass typecheck tactic_push_neg
 pass typecheck tactic_rw_rev
+pass typecheck axiom_real
+pass typecheck axiom_int
+pass typecheck axiom_rat

@@ -319,6 +319,15 @@ void IRGenerator::visitFunctionDecl(ast::FunctionDecl* node) {
         return;
     }
 
+    // Axiom: trusted proposition with no proof — emit stub returning i64 1 (proof-irrelevant)
+    if (node->isAxiom()) {
+        enterFunction(func);
+        builder_->CreateRet(llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1));
+        exitFunction();
+        currentFunctionDecl_ = nullptr;
+        return;
+    }
+
     // Generate function body
     enterFunction(func);
     

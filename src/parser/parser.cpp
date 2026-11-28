@@ -552,6 +552,12 @@
                 parseFunctionDecl(program, false, true, true, isEx);
                 break;
             }
+            // axiom — trusted proposition accepted without proof
+            if (kw == "axiom") {
+                advance(); // consume 'axiom'
+                parseAxiomDecl(program, false);
+                break;
+            }
         }
         // Skip unknown top-level
         advance();
@@ -660,6 +666,9 @@
                 (current().lexeme == "theorem" || current().lexeme == "lemma")) {
          advance(); // consume theorem/lemma
          parseFunctionDecl(program, true, true, true, false);
+     } else if (current().kind == TokenKind::Identifier && current().lexeme == "axiom") {
+         advance(); // consume 'axiom'
+         parseAxiomDecl(program, true);
      } else if (current().kind == TokenKind::KwInteraction) {
          // export interaction name(...) -> T { ... }
          SourceLocation loc = current().loc;
@@ -920,6 +929,63 @@
     if (isTheorem || isExample) funcDecl->setTheorem(true);
     program.addFunction(std::move(funcDecl));
  }
+
+// axiom Name<T,...>(p: T, ...) -> PropType;
+// No proof body — accepted as a trusted foundation.
+void FirstParser::parseAxiomDecl(ast::Program& program, bool exported) {
+    SourceLocation loc = locCurrent();
+    if (current().kind != TokenKind::Identifier) {
+        reportSyntaxError("expected axiom name");
+        return;
+    }
+    std::string name = current().lexeme;
+    advance();
+
+    // Optional generic params <T, ...>
+    std::vector<ast::GenericParam> genericParams;
+    if (current().kind == TokenKind::OpLt) {
+        advance();
+        while (current().kind != TokenKind::OpGt && current().kind != TokenKind::EndOfFile) {
+            if (current().kind == TokenKind::Identifier) {
+                genericParams.push_back({current().lexeme, {}});
+                advance();
+            }
+            if (current().kind == TokenKind::Comma) advance();
+            else break;
+        }
+        expect(TokenKind::OpGt, "expected '>' after generic params");
+    }
+
+    // Parameter list
+    std::vector<std::unique_ptr<ast::Parameter>> params;
+    expect(TokenKind::LParen, "expected '(' after axiom name");
+    while (current().kind != TokenKind::RParen && current().kind != TokenKind::EndOfFile) {
+        SourceLocation pLoc = locCurrent();
+        if (current().kind != TokenKind::Identifier) break;
+        std::string pName = current().lexeme; advance();
+        expect(TokenKind::Colon, "expected ':' after parameter name");
+        auto pType = parseType();
+        params.push_back(std::make_unique<ast::Parameter>(pLoc, pName, std::move(pType)));
+        if (current().kind == TokenKind::Comma) advance();
+        else break;
+    }
+    expect(TokenKind::RParen, "expected ')' after axiom parameters");
+
+    // Return type
+    std::unique_ptr<ast::Type> retType;
+    if (match(TokenKind::OpArrow)) retType = parseType();
+    if (!retType) retType = std::make_unique<ast::PrimitiveType>(loc, ast::PrimitiveType::Kind::Unit);
+
+    // Consume trailing semicolon if present
+    if (current().kind == TokenKind::Semicolon) advance();
+
+    auto funcDecl = std::make_unique<ast::FunctionDecl>(
+        loc, name, std::move(genericParams), std::move(params),
+        std::move(retType), std::vector<std::unique_ptr<ast::Stmt>>{}, exported);
+    funcDecl->setTheorem(true);
+    funcDecl->setAxiom(true);
+    program.addFunction(std::move(funcDecl));
+}
 
 void FirstParser::parseInterfaceDecl(ast::Program& program) {
     SourceLocation loc = locCurrent();

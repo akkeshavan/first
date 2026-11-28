@@ -79,6 +79,7 @@
      void parseExportFunctionDecl(ast::Program& program);
      void parseFunctionDecl(ast::Program& program, bool exported, bool isTotal = false,
                             bool isTheorem = false, bool isExample = false);
+     void parseAxiomDecl(ast::Program& program, bool exported);
      void parseExternDecl(ast::Program& program);
     void parseInterfaceDecl(ast::Program& program);
     void parseImplementationDecl(ast::Program& program);

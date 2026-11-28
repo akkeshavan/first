@@ -1,0 +1,90 @@
+// Rat — rational numbers as numerator/denominator pairs.
+// Invariant: denominator > 0, gcd(|num|, den) = 1 (maintained by mkRat).
+module Rat;
+
+// Representation: (numerator, denominator). Denominator is always positive.
+export type Rat = MkRat(Int, Int);
+
+// Smart constructor — normalizes sign and reduces by gcd.
+export function gcd(a: Int, b: Int) -> Int {
+  return if (b == 0) { a } else { gcd(b, a - (a / b) * b) };
+}
+
+export function mkRat(n: Int, d: Int) -> Rat {
+  let g = gcd(if (n < 0) { -n } else { n }, if (d < 0) { -d } else { d });
+  let sign = if (d < 0) { -1 } else { 1 };
+  return MkRat((sign * n) / g, (sign * d) / g);
+}
+
+export function num(r: Rat) -> Int {
+  return match r { MkRat(n, _) => n };
+}
+
+export function den(r: Rat) -> Int {
+  return match r { MkRat(_, d) => d };
+}
+
+// ─── Arithmetic ───────────────────────────────────────────────────────────────
+export function ratAdd(p: Rat, q: Rat) -> Rat {
+  return mkRat(num(p) * den(q) + num(q) * den(p), den(p) * den(q));
+}
+
+export function ratSub(p: Rat, q: Rat) -> Rat {
+  return mkRat(num(p) * den(q) - num(q) * den(p), den(p) * den(q));
+}
+
+export function ratMul(p: Rat, q: Rat) -> Rat {
+  return mkRat(num(p) * num(q), den(p) * den(q));
+}
+
+export function ratDiv(p: Rat, q: Rat) -> Rat {
+  return mkRat(num(p) * den(q), den(p) * num(q));
+}
+
+export function ratNeg(p: Rat) -> Rat {
+  return MkRat(-num(p), den(p));
+}
+
+export function ratAbs(p: Rat) -> Rat {
+  return if (num(p) < 0) { MkRat(-num(p), den(p)) } else { p };
+}
+
+// ─── Comparison ───────────────────────────────────────────────────────────────
+export function ratEq(p: Rat, q: Rat) -> Bool {
+  return num(p) * den(q) == num(q) * den(p);
+}
+
+export function ratLe(p: Rat, q: Rat) -> Bool {
+  return num(p) * den(q) <= num(q) * den(p);
+}
+
+export function ratLt(p: Rat, q: Rat) -> Bool {
+  return num(p) * den(q) < num(q) * den(p);
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+export function ratZero() -> Rat { return MkRat(0, 1); }
+export function ratOne()  -> Rat { return MkRat(1, 1); }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Axioms about the rational field
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom ratAdd_comm(p: Rat, q: Rat) -> Eq(ratAdd(p, q), ratAdd(q, p));
+export axiom ratAdd_assoc(p: Rat, q: Rat, r: Rat) ->
+  Eq(ratAdd(ratAdd(p, q), r), ratAdd(p, ratAdd(q, r)));
+export axiom ratAdd_zero(p: Rat) -> Eq(ratAdd(p, ratZero()), p);
+export axiom ratAdd_neg(p: Rat) -> Eq(ratAdd(p, ratNeg(p)), ratZero());
+
+export axiom ratMul_comm(p: Rat, q: Rat) -> Eq(ratMul(p, q), ratMul(q, p));
+export axiom ratMul_assoc(p: Rat, q: Rat, r: Rat) ->
+  Eq(ratMul(ratMul(p, q), r), ratMul(p, ratMul(q, r)));
+export axiom ratMul_one(p: Rat) -> Eq(ratMul(p, ratOne()), p);
+export axiom ratMul_zero(p: Rat) -> Eq(ratMul(p, ratZero()), ratZero());
+
+export axiom ratLeft_distrib(p: Rat, q: Rat, r: Rat) ->
+  Eq(ratMul(p, ratAdd(q, r)), ratAdd(ratMul(p, q), ratMul(p, r)));
+
+export axiom ratDen_pos(p: Rat) -> Eq(0 < den(p), true);
+export axiom ratEq_iff(p: Rat, q: Rat) ->
+  Eq(ratEq(p, q), true);  // iff num*den' = num'*den

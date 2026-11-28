@@ -1,0 +1,14 @@
+// axiom: Int ring axioms and proved lemmas
+import "Int";
+
+theorem intAddComm(a: Int, b: Int) -> Eq(a + b, b + a) by {
+  exact add_comm(a, b);
+}
+
+theorem intSubSelf(a: Int) -> Eq(a - a, 0) by {
+  exact sub_self(a);
+}
+
+theorem intMulTwo(a: Int) -> Eq(2 * a, a + a) by {
+  exact mul_two(a);
+}
