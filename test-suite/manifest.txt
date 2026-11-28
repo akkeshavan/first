@@ -207,3 +207,6 @@ pass typecheck univ_levels
 pass typecheck prop_irrel
 pass typecheck prop_multi
 pass typecheck prop_univ_combined
+pass typecheck theorem_basic
+pass typecheck eq_type_parsing
+pass typecheck eq_refl_proof

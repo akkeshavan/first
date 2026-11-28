@@ -282,6 +282,29 @@ private:
     std::unique_ptr<Type> bodyType_;
 };
 
+// EqType: propositional equality  Eq(lhs, rhs)  or  Eq<T>(lhs, rhs)
+// lhs_ and rhs_ are value-level expressions lifted into type position.
+// All values of EqType are proof-irrelevant and compile to i64 1.
+class EqType : public Type {
+public:
+    EqType(const SourceLocation& loc,
+           std::shared_ptr<Expr> lhs,
+           std::shared_ptr<Expr> rhs,
+           std::unique_ptr<Type> baseType = nullptr)
+        : Type(loc), lhs_(std::move(lhs)), rhs_(std::move(rhs)), baseType_(std::move(baseType)) {}
+    Expr* getLhs() const { return lhs_.get(); }
+    Expr* getRhs() const { return rhs_.get(); }
+    std::shared_ptr<Expr> getLhsShared() const { return lhs_; }
+    std::shared_ptr<Expr> getRhsShared() const { return rhs_; }
+    Type* getBaseType() const { return baseType_.get(); }
+    std::string getNodeType() const override { return "EqType"; }
+    void accept(ASTVisitor& visitor) override { visitor.visitEqType(this); }
+private:
+    std::shared_ptr<Expr> lhs_;
+    std::shared_ptr<Expr> rhs_;
+    std::unique_ptr<Type> baseType_;
+};
+
 // Generic type parameter
 class GenericType : public Type {
 public:

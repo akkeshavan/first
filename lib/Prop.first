@@ -1,0 +1,70 @@
+// Prop — basic propositional logic connectives.
+// All Prop values are proof-irrelevant: any two proofs of the same proposition are equal.
+// At runtime, proof witnesses are erased (backed by i64 1).
+module Prop;
+import * "Prelude"
+
+// True: the trivially-true proposition. Always provable.
+type True = TrueIntro;
+
+// And<P, Q>: conjunction. Provable iff both P and Q are provable.
+type And<P, Q> = Conj(P, Q);
+
+// Or<P, Q>: disjunction. Provable iff at least one of P or Q is provable.
+type Or<P, Q> = OrLeft(P) | OrRight(Q);
+
+// Iff<P, Q>: biconditional (P ↔ Q). Holds when P → Q and Q → P.
+type Iff<P, Q> = IffIntro(function(P) -> Q, function(Q) -> P);
+
+// Introduction for True
+export function trueIntro() -> True {
+  return TrueIntro;
+}
+
+// Introduction for And
+export function andIntro<P, Q>(p: P, q: Q) -> And<P, Q> {
+  return Conj(p, q);
+}
+
+// Elimination for And (left)
+export function andLeft<P, Q>(h: And<P, Q>) -> P {
+  return match h {
+    Conj(p, _) => p
+  };
+}
+
+// Elimination for And (right)
+export function andRight<P, Q>(h: And<P, Q>) -> Q {
+  return match h {
+    Conj(_, q) => q
+  };
+}
+
+// Introduction for Or (left)
+export function orIntroLeft<P, Q>(p: P) -> Or<P, Q> {
+  return OrLeft(p);
+}
+
+// Introduction for Or (right)
+export function orIntroRight<P, Q>(q: Q) -> Or<P, Q> {
+  return OrRight(q);
+}
+
+// Introduction for Iff
+export function iffIntro<P, Q>(mp: function(P) -> Q, mq: function(Q) -> P) -> Iff<P, Q> {
+  return IffIntro(mp, mq);
+}
+
+// Forward direction of Iff
+export function iffMp<P, Q>(h: Iff<P, Q>, p: P) -> Q {
+  return match h {
+    IffIntro(mp, _) => mp(p)
+  };
+}
+
+// Backward direction of Iff
+export function iffMpr<P, Q>(h: Iff<P, Q>, q: Q) -> P {
+  return match h {
+    IffIntro(_, mq) => mq(q)
+  };
+}

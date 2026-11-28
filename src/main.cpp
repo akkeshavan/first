@@ -59,6 +59,7 @@ void printUsage(const char* programName) {
     std::cout << "\nOptions:\n";
     std::cout << "  -o <file>        Output file: .o = object only; .ll = LLVM IR; else executable (object + link)\n";
     std::cout << "  --eval <code>    Compile and run a snippet (wraps code in interaction main)\n";
+    std::cout << "  --check <decl>   Type-check a theorem/function declaration without running it\n";
     std::cout << "  --version, -v    Print version information\n";
     std::cout << "  --help, -h       Print this help message\n";
     std::cout << "  --verbose        Enable verbose output\n";
@@ -94,6 +95,7 @@ int main(int argc, char* argv[]) {
     std::string sourceFile;
     std::string outputFile;
     std::string evalCode;
+    std::string checkCode;
     bool verbose = false;
 
     // Parse command line arguments
@@ -110,6 +112,8 @@ int main(int argc, char* argv[]) {
             verbose = true;
         } else if (arg == "--eval" && i + 1 < argc) {
             evalCode = argv[++i];
+        } else if (arg == "--check" && i + 1 < argc) {
+            checkCode = argv[++i];
         } else if (arg == "-o" && i + 1 < argc) {
             outputFile = argv[++i];
         } else if (arg.size() > 2 && arg.compare(0, 2, "-o") == 0) {
@@ -165,6 +169,39 @@ int main(int argc, char* argv[]) {
         int ret = std::system(binPath.c_str());
         std::filesystem::remove_all(evalDir);
         return (ret == 0) ? 0 : 1;
+    }
+
+    if (!checkCode.empty()) {
+        // --check: type-check a declaration snippet without running it.
+        std::filesystem::path tmpDir = std::filesystem::temp_directory_path();
+        auto now = std::chrono::system_clock::now().time_since_epoch().count();
+        std::filesystem::path checkDir = tmpDir / ("firstc_check_" + std::to_string(now));
+        std::error_code ec;
+        std::filesystem::create_directories(checkDir, ec);
+        std::filesystem::path srcPath = checkDir / "check.first";
+
+        {
+            std::ofstream out(srcPath);
+            out << "import \"Prelude\";\n\n";
+            out << checkCode << "\n";
+        }
+
+        first::Compiler compiler;
+        std::string exePath = getExecutablePath(argv[0]);
+        if (!exePath.empty()) {
+            std::string installLib = getInstallLibDir(exePath);
+            if (!installLib.empty()) compiler.setInstallLibPath(installLib);
+        }
+
+        bool ok = compiler.compileToIR(srcPath.string());
+        std::filesystem::remove_all(checkDir);
+
+        if (!ok || compiler.getErrorReporter().hasErrors()) {
+            compiler.getErrorReporter().printErrors();
+            return 1;
+        }
+        std::cout << "OK\n";
+        return 0;
     }
 
     if (sourceFile.empty()) {

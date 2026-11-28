@@ -1,0 +1,12 @@
+// theorem keyword parses like a function declaration with isTheorem=true
+theorem addZero(n: Int) -> Bool {
+  return true;
+}
+
+lemma mulOne(n: Int) -> Bool {
+  return true;
+}
+
+function test() -> Bool {
+  return addZero(5) && mulOne(3);
+}

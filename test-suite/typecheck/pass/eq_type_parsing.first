@@ -1,0 +1,8 @@
+// Eq(a, b) in return type position (propositional equality type)
+theorem reflProof(n: Int) -> Eq(n, n) {
+  return by refl;
+}
+
+theorem eqSymmProof(a: Int, b: Int, h: Eq(a, b)) -> Eq(b, a) {
+  return eqSymm(h);
+}

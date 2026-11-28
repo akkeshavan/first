@@ -329,8 +329,10 @@
                    current().kind == TokenKind::KwFunction ||
                    current().kind == TokenKind::KwInterface ||
                    current().kind == TokenKind::KwImplementation ||
-                   current().kind == TokenKind::KwInteraction) {
+                   current().kind == TokenKind::KwInteraction ||
+                   current().kind == TokenKind::Identifier) {
             // Next top-level declaration; do not advance, loop will parse it.
+            // Identifier covers: theorem, lemma, example, total, derive, extern, etc.
         } else {
             // Try to recover by skipping unexpected tokens until a semicolon or EOF.
             advance();
@@ -540,6 +542,16 @@
             parseExternDecl(program);
             break;
         }
+        // theorem/lemma/example — proof-level functions (contextual keywords)
+        if (current().kind == TokenKind::Identifier) {
+            const std::string& kw = current().lexeme;
+            if (kw == "theorem" || kw == "lemma" || kw == "example") {
+                bool isEx = (kw == "example");
+                advance(); // consume theorem/lemma/example
+                parseFunctionDecl(program, false, true, true, isEx);
+                break;
+            }
+        }
         // Skip unknown top-level
         advance();
         break;
@@ -643,6 +655,10 @@
      }
      if (current().kind == TokenKind::KwFunction) {
          parseFunctionDecl(program, true, exportIsTotal);
+     } else if (current().kind == TokenKind::Identifier &&
+                (current().lexeme == "theorem" || current().lexeme == "lemma")) {
+         advance(); // consume theorem/lemma
+         parseFunctionDecl(program, true, true, true, false);
      } else if (current().kind == TokenKind::KwInteraction) {
          // export interaction name(...) -> T { ... }
          SourceLocation loc = current().loc;
@@ -750,17 +766,30 @@
      }
  }
 
- void FirstParser::parseFunctionDecl(ast::Program& program, bool exported, bool isTotal) {
+ void FirstParser::parseFunctionDecl(ast::Program& program, bool exported, bool isTotal,
+                                      bool isTheorem, bool isExample) {
     // function name<T,...>(...) -> Type { ... }
+    // theorem/lemma name<T,...>(...) -> Type { ... }  (isTheorem=true, no 'function' keyword)
+    // example name?<T,...>(...) -> Type { ... }       (isExample=true, name may be absent)
      SourceLocation loc = current().loc;
-     expect(TokenKind::KwFunction, "expected 'function'");
+    if (!isTheorem && !isExample) {
+        expect(TokenKind::KwFunction, "expected 'function'");
+    }
 
-     if (current().kind != TokenKind::Identifier) {
-         reportSyntaxError("expected function name");
-         return;
-     }
-    std::string name = current().lexeme;
-    advance();
+    // Static counter for anonymous example names
+    static int exampleCounter = 0;
+    std::string name;
+    if (isExample && (current().kind != TokenKind::Identifier ||
+                      current().kind == TokenKind::LParen)) {
+        name = "__example_" + std::to_string(exampleCounter++);
+    } else {
+        if (current().kind != TokenKind::Identifier) {
+            reportSyntaxError("expected function name");
+            return;
+        }
+        name = current().lexeme;
+        advance();
+    }
 
     // Optional generic parameter list: <T, U : Eq, ...> or <F<_>>
     std::vector<ast::GenericParam> genericParams;
@@ -878,6 +907,7 @@
         loc, name, std::move(genericParams), std::move(params),
         std::move(retType), std::move(body), exported);
     if (isTotal) funcDecl->setTotal(true);
+    if (isTheorem || isExample) funcDecl->setTheorem(true);
     program.addFunction(std::move(funcDecl));
  }
 
@@ -1490,6 +1520,38 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
                 advance();
             }
             return std::make_unique<ast::UniverseType>(loc, std::move(level));
+        }
+        // Propositional equality type: Eq(lhs, rhs) or Eq<T>(lhs, rhs)
+        if (name == "Eq" && (current().kind == TokenKind::LParen ||
+                             current().kind == TokenKind::OpLt)) {
+            std::unique_ptr<ast::Type> baseType;
+            if (current().kind == TokenKind::OpLt) {
+                advance(); // '<'
+                baseType = parseType();
+                if (!match(TokenKind::OpGt)) {
+                    reportSyntaxError("expected '>' after Eq type argument");
+                }
+            }
+            if (!match(TokenKind::LParen)) {
+                reportSyntaxError("expected '(' after 'Eq'");
+                return nullptr;
+            }
+            auto lhsExpr = parseExpression();
+            if (!lhsExpr) { reportSyntaxError("expected lhs in Eq(lhs, rhs)"); return nullptr; }
+            if (!match(TokenKind::Comma)) {
+                reportSyntaxError("expected ',' in Eq(lhs, rhs)");
+                return nullptr;
+            }
+            auto rhsExpr = parseExpression();
+            if (!rhsExpr) { reportSyntaxError("expected rhs in Eq(lhs, rhs)"); return nullptr; }
+            if (!match(TokenKind::RParen)) {
+                reportSyntaxError("expected ')' after Eq(lhs, rhs)");
+            }
+            return std::make_unique<ast::EqType>(
+                loc,
+                std::shared_ptr<ast::Expr>(std::move(lhsExpr)),
+                std::shared_ptr<ast::Expr>(std::move(rhsExpr)),
+                std::move(baseType));
         }
         // Handle parameterized types like Option<Int> or Array<Int>.
         if (current().kind == TokenKind::OpLt) {

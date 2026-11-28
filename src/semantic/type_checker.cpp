@@ -1836,6 +1836,33 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         for (size_t i = 0; i < n; ++i) if (!arg(i)) return nullptr;
         return createStringType().release();
     }
+    // Propositional equality proof functions — all return EqType, proof-irrelevant
+    // lhs/rhs are set to nullptr (the type is used only structurally; exprs are display-only)
+    if (name == "eqRefl") {
+        if (n != 1) return err("eqRefl(a) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return new ast::EqType(expr->getLocation(), nullptr, nullptr);
+    }
+    if (name == "eqSymm") {
+        if (n != 1) return err("eqSymm(h) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return new ast::EqType(expr->getLocation(), nullptr, nullptr);
+    }
+    if (name == "eqTrans") {
+        if (n != 2) return err("eqTrans(h1, h2) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        return new ast::EqType(expr->getLocation(), nullptr, nullptr);
+    }
+    if (name == "eqSubst") {
+        if (n != 3) return err("eqSubst(h, p, pa) expects 3 arguments");
+        if (!arg(0) || !arg(1) || !arg(2)) return nullptr;
+        return new ast::EqType(expr->getLocation(), nullptr, nullptr);
+    }
+    if (name == "eqCong") {
+        if (n != 2) return err("eqCong(h, f) expects 2 arguments");
+        if (!arg(0) || !arg(1)) return nullptr;
+        return new ast::EqType(expr->getLocation(), nullptr, nullptr);
+    }
     if (name == "sleep") {
         if (n != 1) return err("sleep(ms) expects 1 argument (Int, milliseconds)");
         if (!arg(0)) return nullptr;
@@ -4064,6 +4091,18 @@ bool TypeChecker::isAssignable(ast::Type* from, ast::Type* to) {
         return true;
     }
 
+    // EqType (propositional equality) is proof-irrelevant: any EqType is assignable to any EqType.
+    // Also assignable to Bool (can be used as a boolean condition).
+    {
+        auto* fromEq = dynamic_cast<ast::EqType*>(from);
+        auto* toEq   = dynamic_cast<ast::EqType*>(to);
+        if (fromEq && toEq) return true;
+        if (fromEq) {
+            if (auto* toP = dynamic_cast<ast::PrimitiveType*>(to))
+                if (toP->getKind() == ast::PrimitiveType::Kind::Bool) return true;
+        }
+    }
+
     // Numeric promotion: Int -> Float
     auto* fromPrim = dynamic_cast<ast::PrimitiveType*>(from);
     auto* toPrim = dynamic_cast<ast::PrimitiveType*>(to);
@@ -4411,6 +4450,21 @@ std::unique_ptr<ast::Type> TypeChecker::copyType(ast::Type* type) {
         );
     }
     
+    // Copy EqType (propositional equality — lhs/rhs shared, proof-irrelevant)
+    if (auto* eq = dynamic_cast<ast::EqType*>(type)) {
+        std::unique_ptr<ast::Type> baseCopy;
+        if (eq->getBaseType()) baseCopy = copyType(eq->getBaseType());
+        return std::make_unique<ast::EqType>(loc, eq->getLhsShared(), eq->getRhsShared(), std::move(baseCopy));
+    }
+
+    // Copy PropType / UniverseType (erased at runtime)
+    if (dynamic_cast<ast::PropType*>(type)) {
+        return std::make_unique<ast::PropType>(loc);
+    }
+    if (auto* uni = dynamic_cast<ast::UniverseType*>(type)) {
+        return std::make_unique<ast::UniverseType>(loc, uni->getLevel());
+    }
+
     // Unknown type - return nullptr
     return nullptr;
 }
@@ -5479,9 +5533,19 @@ bool TypeChecker::natsEqual(const std::string& a, const std::string& b,
 
 ast::Type* TypeChecker::inferByExpr(ast::ByExpr* expr) {
     switch (expr->getTactic()) {
-    case ast::ByExpr::Tactic::Refl:
-        // `by refl` asserts reflexive equality — always valid, type is Bool.
+    case ast::ByExpr::Tactic::Refl: {
+        // `by refl` asserts reflexive equality.
+        // If the enclosing function return type is EqType, return an EqType (proof of equality).
+        // Otherwise return Bool.
+        ast::Type* retTy = nullptr;
+        if (currentFunction_) retTy = currentFunction_->getReturnType();
+        if (retTy && dynamic_cast<ast::EqType*>(retTy)) {
+            auto* eq = dynamic_cast<ast::EqType*>(retTy);
+            return new ast::EqType(expr->getLocation(),
+                eq->getLhsShared(), eq->getRhsShared());
+        }
         break;
+    }
     case ast::ByExpr::Tactic::Decide: {
         // `by decide(expr)` — evaluate expression; it must be a concrete Bool true.
         if (ast::Expr* arg = expr->getArg()) {

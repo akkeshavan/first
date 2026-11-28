@@ -89,6 +89,8 @@ public:
     bool isExtern() const { return isExtern_; }
     bool isTotal() const { return isTotal_; }
     void setTotal(bool v) { isTotal_ = v; }
+    bool isTheorem() const { return isTheorem_; }
+    void setTheorem(bool v) { isTheorem_ = v; }
 
     void accept(ASTVisitor& visitor) override {
         visitor.visitFunctionDecl(this);
@@ -105,6 +107,7 @@ private:
     bool isExported_;
     bool isExtern_;
     bool isTotal_ = false;
+    bool isTheorem_ = false;
 };
 
 // Interaction declaration  

@@ -89,6 +89,9 @@ public:
     // Prop sort node
     virtual void visitPropType(class PropType* node) {}
 
+    // Propositional equality type: Eq(lhs, rhs)
+    virtual void visitEqType(class EqType* node) {}
+
     // Statement nodes
     virtual void visitVariableDecl(VariableDecl* node) {}
     virtual void visitReturnStmt(ReturnStmt* node) {}

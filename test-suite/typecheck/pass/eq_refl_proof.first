@@ -1,0 +1,9 @@
+// eqRefl returns an Eq proof; Eq proofs are assignable to Bool
+function boolFromEq(n: Int) -> Bool {
+  return eqRefl(n);
+}
+
+// Two Eq proofs are mutually assignable (proof-irrelevant)
+theorem idEq(n: Int) -> Eq(n, n) {
+  return eqRefl(n);
+}

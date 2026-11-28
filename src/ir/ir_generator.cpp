@@ -856,8 +856,19 @@ void IRGenerator::visitPropagateExpr(ast::PropagateExpr* node) {
 }
 
 void IRGenerator::visitByExpr(ast::ByExpr* node) {
-    // Proof terms have no runtime content — emit true (i1).
-    currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt1Ty(context_), 1);
+    // Proof terms have no runtime content.
+    // If the enclosing function return type is EqType, emit i64 1 (proof-irrelevant).
+    // Otherwise emit i1 1 (Bool).
+    bool isEqReturn = false;
+    if (currentFunctionDecl_) {
+        auto* retTy = currentFunctionDecl_->getReturnType();
+        if (retTy && dynamic_cast<ast::EqType*>(retTy)) isEqReturn = true;
+    }
+    if (isEqReturn) {
+        currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1);
+    } else {
+        currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt1Ty(context_), 1);
+    }
 }
 
 void IRGenerator::visitForInStmt(ast::ForInStmt* node) {
@@ -951,6 +962,9 @@ llvm::Type* IRGenerator::convertType(ast::Type* type) {
         }
         // Unsubstituted generic (e.g. when generating external decl for some<T>, optionMap<A,B>): use opaque ptr
         return llvm::PointerType::get(context_, 0);
+    } else if (dynamic_cast<ast::EqType*>(type)) {
+        // EqType: proof-irrelevant propositional equality; always i64 1 at runtime
+        return llvm::Type::getInt64Ty(context_);
     } else if (dynamic_cast<ast::PropType*>(type)) {
         // Prop sort: proof-irrelevant, erased at runtime; represent as zero-size struct (Unit)
         return llvm::StructType::get(context_);
@@ -2140,6 +2154,12 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
             fmtFn = llvm::Function::Create(ft, llvm::Function::ExternalLinkage, "first_fmt", module_.get());
         }
         return builder_->CreateCall(fmtFn, {args[0], llvm::ConstantInt::get(i64Ty, nArgs), arrPtr}, "fmt.result");
+    }
+
+    // Propositional equality proof builtins — all proof-irrelevant, return i64 1
+    if (name == "eqRefl" || name == "eqSymm" || name == "eqTrans" ||
+        name == "eqSubst" || name == "eqCong") {
+        return llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1);
     }
 
     // Channel built-ins: handle boxing/unboxing of values
@@ -3930,6 +3950,20 @@ void IRGenerator::generateReturnStmt(ast::ReturnStmt* stmt) {
                                 returnValue = dataPtr;
                             }
                         }
+                    }
+                }
+            }
+            // Coerce return value type to match function's LLVM return type (e.g. EqType i64 → Bool i1)
+            if (currentFunction_) {
+                llvm::Type* expectedRetTy = currentFunction_->getReturnType();
+                llvm::Type* actualTy = returnValue->getType();
+                if (expectedRetTy && actualTy != expectedRetTy) {
+                    if (expectedRetTy->isIntegerTy(1) && actualTy->isIntegerTy(64)) {
+                        // EqType (i64) returned where Bool (i1) expected: trunc
+                        returnValue = builder_->CreateTrunc(returnValue, expectedRetTy, "eq2bool");
+                    } else if (expectedRetTy->isIntegerTy(64) && actualTy->isIntegerTy(1)) {
+                        // Bool (i1) returned where i64 expected: zext
+                        returnValue = builder_->CreateZExt(returnValue, expectedRetTy, "bool2i64");
                     }
                 }
             }
