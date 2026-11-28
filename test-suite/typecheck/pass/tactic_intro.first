@@ -1,0 +1,5 @@
+// intro tactic: introduce implication antecedent into context
+theorem introTest(n: Int) -> function(Eq(n, n)) -> Eq(n, n) by {
+  intro h;
+  assumption;
+}

@@ -3,6 +3,7 @@
  #include "FirstLexer.h"
  #include <antlr4-runtime.h>
  #include <cctype>
+ #include <optional>
 
  using namespace antlr4;
 
@@ -889,7 +890,16 @@
      }
 
      std::vector<std::unique_ptr<ast::Stmt>> body;
-     if (match(TokenKind::LBrace)) {
+     // Shorthand: `theorem foo() -> T by { ... }` — wrap tactic block in return stmt
+     if (current().kind == TokenKind::Identifier && current().lexeme == "by" &&
+         tokens_.lookahead(1).kind == TokenKind::LBrace) {
+         SourceLocation byLoc = current().loc;
+         advance(); // 'by'
+         auto tacticBlock = parseTacticBlock(byLoc);
+         if (tacticBlock) {
+             body.push_back(std::make_unique<ast::ReturnStmt>(byLoc, std::move(tacticBlock)));
+         }
+     } else if (match(TokenKind::LBrace)) {
          while (current().kind != TokenKind::RBrace &&
                 current().kind != TokenKind::EndOfFile) {
              auto stmt = parseStatement();
@@ -2679,26 +2689,33 @@ std::unique_ptr<ast::Expr> FirstParser::parseDoBlockExpr() {
     case TokenKind::Identifier: {
          SourceLocation loc = current().loc;
          std::string name = current().lexeme;
-         // Contextual keyword: `by refl` / `by decide(expr)` / `by omega(expr)`
-         if (name == "by" && tokens_.lookahead(1).kind == TokenKind::Identifier) {
+         // Contextual keyword: `by refl` / `by decide(expr)` / `by omega(expr)` / `by { ... }`
+         if (name == "by") {
              advance(); // consume 'by'
-             std::string tacticName = current().lexeme;
-             if (tacticName == "refl") {
-                 advance(); // consume 'refl'
-                 return std::make_unique<ast::ByExpr>(loc, ast::ByExpr::Tactic::Refl, nullptr);
-             } else if (tacticName == "decide" || tacticName == "omega") {
-                 ast::ByExpr::Tactic tactic = (tacticName == "decide") ? ast::ByExpr::Tactic::Decide
-                                                                        : ast::ByExpr::Tactic::Omega;
-                 advance(); // consume tactic name
-                 std::unique_ptr<ast::Expr> arg;
-                 if (current().kind == TokenKind::LParen) {
-                     advance(); // '('
-                     arg = parseExpression();
-                     expect(TokenKind::RParen, "expected ')' after tactic argument");
+             if (current().kind == TokenKind::LBrace) {
+                 return parseTacticBlock(loc);
+             } else if (current().kind == TokenKind::Identifier) {
+                 std::string tacticName = current().lexeme;
+                 if (tacticName == "refl") {
+                     advance(); // consume 'refl'
+                     return std::make_unique<ast::ByExpr>(loc, ast::ByExpr::Tactic::Refl, nullptr);
+                 } else if (tacticName == "decide" || tacticName == "omega") {
+                     ast::ByExpr::Tactic tactic = (tacticName == "decide") ? ast::ByExpr::Tactic::Decide
+                                                                            : ast::ByExpr::Tactic::Omega;
+                     advance(); // consume tactic name
+                     std::unique_ptr<ast::Expr> arg;
+                     if (current().kind == TokenKind::LParen) {
+                         advance(); // '('
+                         arg = parseExpression();
+                         expect(TokenKind::RParen, "expected ')' after tactic argument");
+                     }
+                     return std::make_unique<ast::ByExpr>(loc, tactic, std::move(arg));
+                 } else {
+                     reportSyntaxError("unknown tactic '" + tacticName + "': expected refl, decide, omega, or {");
+                     return nullptr;
                  }
-                 return std::make_unique<ast::ByExpr>(loc, tactic, std::move(arg));
              } else {
-                 reportSyntaxError("unknown tactic '" + tacticName + "': expected refl, decide, or omega");
+                 reportSyntaxError("expected '{' or tactic name after 'by'");
                  return nullptr;
              }
          }
@@ -3115,6 +3132,131 @@ std::unique_ptr<ast::Pattern> FirstParser::parsePattern() {
 
     reportSyntaxError("expected pattern");
     return nullptr;
+}
+
+// -------- Tactic block parsing --------
+
+std::unique_ptr<ast::TacticBlockExpr> FirstParser::parseTacticBlock(SourceLocation loc) {
+    expect(TokenKind::LBrace, "expected '{' to open tactic block");
+    std::vector<ast::TacticNode> tactics;
+    while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+        auto tactic = parseSingleTactic();
+        if (!tactic) {
+            // skip to next ';' or '}' for error recovery
+            while (current().kind != TokenKind::Semicolon &&
+                   current().kind != TokenKind::RBrace &&
+                   current().kind != TokenKind::EndOfFile)
+                advance();
+        } else {
+            tactics.push_back(std::move(*tactic));
+        }
+        if (current().kind == TokenKind::Semicolon) advance();
+    }
+    expect(TokenKind::RBrace, "expected '}' to close tactic block");
+    return std::make_unique<ast::TacticBlockExpr>(loc, std::move(tactics));
+}
+
+std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
+    if (current().kind != TokenKind::Identifier) return std::nullopt;
+
+    SourceLocation tacLoc = current().loc;
+    std::string name = current().lexeme;
+    advance(); // consume tactic name
+
+    ast::TacticNode t;
+    t.loc = tacLoc;
+
+    if (name == "refl") {
+        t.kind = ast::TacticNode::Kind::Refl;
+    } else if (name == "intro" || name == "intros") {
+        t.kind = ast::TacticNode::Kind::Intro;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "apply") {
+        t.kind = ast::TacticNode::Kind::Apply;
+        t.term = parseExpression();
+    } else if (name == "exact") {
+        t.kind = ast::TacticNode::Kind::Exact;
+        t.term = parseExpression();
+    } else if (name == "assumption") {
+        t.kind = ast::TacticNode::Kind::Assumption;
+    } else if (name == "contradiction") {
+        t.kind = ast::TacticNode::Kind::Contradiction;
+    } else if (name == "constructor") {
+        t.kind = ast::TacticNode::Kind::Constructor;
+    } else if (name == "left") {
+        t.kind = ast::TacticNode::Kind::Left;
+    } else if (name == "right") {
+        t.kind = ast::TacticNode::Kind::Right;
+    } else if (name == "rw" || name == "rewrite") {
+        t.kind = ast::TacticNode::Kind::Rewrite;
+        if (current().kind == TokenKind::LBracket) {
+            advance(); // '['
+            while (current().kind == TokenKind::Identifier) {
+                t.rwLemmas.push_back(current().lexeme);
+                advance();
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            expect(TokenKind::RBracket, "expected ']' after rewrite lemmas");
+        } else if (current().kind == TokenKind::Identifier) {
+            t.rwLemmas.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "have") {
+        t.kind = ast::TacticNode::Kind::Have;
+        // have h : T = e
+        if (current().kind != TokenKind::Identifier) {
+            reportSyntaxError("expected variable name in 'have'");
+            return std::nullopt;
+        }
+        t.bindName = current().lexeme;
+        advance();
+        expect(TokenKind::Colon, "expected ':' in have tactic");
+        t.type = parseType();
+        expect(TokenKind::OpAssign, "expected '=' in have tactic");
+        t.term = parseExpression();
+    } else if (name == "show") {
+        t.kind = ast::TacticNode::Kind::Show;
+        t.type = parseType();
+    } else if (name == "simp") {
+        t.kind = ast::TacticNode::Kind::Simp;
+        if (current().kind == TokenKind::LBracket) {
+            advance(); // '['
+            while (current().kind == TokenKind::Identifier) {
+                t.names.push_back(current().lexeme);
+                advance();
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            expect(TokenKind::RBracket, "expected ']' in simp");
+        }
+    } else if (name == "ring") {
+        t.kind = ast::TacticNode::Kind::Ring;
+    } else if (name == "linarith") {
+        t.kind = ast::TacticNode::Kind::Linarith;
+    } else if (name == "omega") {
+        t.kind = ast::TacticNode::Kind::Omega;
+    } else if (name == "norm_num") {
+        t.kind = ast::TacticNode::Kind::NormNum;
+    } else if (name == "cases") {
+        t.kind = ast::TacticNode::Kind::Cases;
+        if (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "decide") {
+        t.kind = ast::TacticNode::Kind::Decide;
+        if (current().kind == TokenKind::LParen) {
+            advance();
+            t.term = parseExpression();
+            expect(TokenKind::RParen, "expected ')' after decide argument");
+        }
+    } else {
+        reportSyntaxError("unknown tactic '" + name + "'");
+        return std::nullopt;
+    }
+    return t;
 }
 
 } // namespace parser

@@ -1,0 +1,4 @@
+// assumption tactic: close goal by hypothesis
+theorem assumpEq(n: Int, h: Eq(n, n)) -> Eq(n, n) by {
+  assumption;
+}

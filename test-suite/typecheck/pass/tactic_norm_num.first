@@ -1,0 +1,4 @@
+// norm_num tactic: normalize numeric expressions
+theorem normNumTest(n: Int) -> Eq(n, n) by {
+  norm_num;
+}

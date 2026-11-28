@@ -1,0 +1,4 @@
+// exact tactic: close goal with explicit proof term
+theorem exactTest(n: Int) -> Eq(n, n) by {
+  exact eqRefl(n);
+}

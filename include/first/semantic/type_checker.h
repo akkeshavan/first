@@ -185,6 +185,24 @@ private:
         std::unique_ptr<ast::Type> returnType,
         bool isInteraction = false
     );
+
+    // ---- Tactic proof state ----
+    struct TacticHyp {
+        std::string name;
+        std::unique_ptr<ast::Type> type;
+    };
+    struct ProofGoal {
+        std::vector<TacticHyp> hyps;
+        std::unique_ptr<ast::Type> target;
+        ast::Type* findHyp(const std::string& n) const {
+            for (auto& h : hyps) if (h.name == n) return h.type.get();
+            return nullptr;
+        }
+    };
+    ast::Type* inferTacticBlockExpr(ast::TacticBlockExpr* expr);
+    void processTactic(const ast::TacticNode& tac,
+                       std::vector<ProofGoal>& goals,
+                       const SourceLocation& blockLoc);
 };
 
 } // namespace semantic

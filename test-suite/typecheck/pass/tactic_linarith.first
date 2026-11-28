@@ -1,0 +1,4 @@
+// linarith tactic: linear arithmetic
+theorem linarithTest(n: Int) -> Eq(n, n) by {
+  linarith;
+}

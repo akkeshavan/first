@@ -210,3 +210,13 @@ pass typecheck prop_univ_combined
 pass typecheck theorem_basic
 pass typecheck eq_type_parsing
 pass typecheck eq_refl_proof
+pass typecheck tactic_block_refl
+pass typecheck tactic_assumption
+pass typecheck tactic_have
+pass typecheck tactic_exact
+pass typecheck tactic_intro
+pass typecheck tactic_simp
+pass typecheck tactic_ring
+pass typecheck tactic_omega
+pass typecheck tactic_linarith
+pass typecheck tactic_norm_num

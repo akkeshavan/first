@@ -27,6 +27,7 @@ namespace ast {
     class IfExpr;
     class PropagateExpr;
     class ByExpr;
+    class TacticBlockExpr;
     class VariableDecl;
     class ReturnStmt;
     class ExprStmt;
@@ -78,6 +79,7 @@ public:
     virtual void visitIfExpr(IfExpr* node) {}
     virtual void visitPropagateExpr(PropagateExpr* node) {}
     virtual void visitByExpr(ByExpr* node) {}
+    virtual void visitTacticBlockExpr(TacticBlockExpr* node) { (void)node; }
 
     // Vec pattern nodes
     virtual void visitVecNilPattern(class VecNilPattern* node) {}

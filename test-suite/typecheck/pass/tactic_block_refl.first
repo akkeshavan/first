@@ -1,0 +1,4 @@
+// multi-step tactic proof: single refl in a block
+theorem reflBlock(n: Int) -> Eq(n, n) by {
+  refl;
+}

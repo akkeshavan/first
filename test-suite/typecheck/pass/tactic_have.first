@@ -1,0 +1,5 @@
+// have tactic: introduce local hypothesis
+theorem haveEq(n: Int) -> Eq(n, n) by {
+  have h : Eq(n, n) = eqRefl(n);
+  exact h;
+}

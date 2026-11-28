@@ -85,6 +85,7 @@ public:
     void visitIfExpr(ast::IfExpr* node) override;
     void visitPropagateExpr(ast::PropagateExpr* node) override;
     void visitByExpr(ast::ByExpr* node) override;
+    void visitTacticBlockExpr(ast::TacticBlockExpr* node) override;
     void visitVariableDecl(ast::VariableDecl* node) override;
     void visitReturnStmt(ast::ReturnStmt* node) override;
     void visitExprStmt(ast::ExprStmt* node) override;

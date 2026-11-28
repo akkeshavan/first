@@ -544,5 +544,37 @@ private:
     std::unique_ptr<Expr> arg_;
 };
 
+// TacticNode: a single tactic in a by { ... } block.
+struct TacticNode {
+    enum class Kind {
+        Refl, Intro, Apply, Exact, Assumption, Contradiction,
+        Constructor, Left, Right, Rewrite, Have, Show,
+        Simp, Ring, Linarith, Omega, NormNum, Cases, Decide
+    };
+    Kind kind = Kind::Refl;
+    SourceLocation loc;
+    std::vector<std::string> names;         // intro names; simp lemma names; cases var
+    std::unique_ptr<Expr> term;             // apply/exact/have value / decide arg
+    std::unique_ptr<Type> type;             // have type / show type
+    std::string bindName;                   // have bind name ("h" in "have h : T = e")
+    std::vector<std::string> rwLemmas;      // rewrite/rw lemma list
+    TacticNode() = default;
+    TacticNode(TacticNode&&) = default;
+    TacticNode& operator=(TacticNode&&) = default;
+};
+
+// TacticBlockExpr: `by { tac1; tac2; ... }`
+// Proof-irrelevant at runtime: always emits i64 1.
+class TacticBlockExpr : public Expr {
+public:
+    TacticBlockExpr(const SourceLocation& loc, std::vector<TacticNode> tactics)
+        : Expr(loc), tactics_(std::move(tactics)) {}
+    const std::vector<TacticNode>& getTactics() const { return tactics_; }
+    std::string getNodeType() const override { return "TacticBlockExpr"; }
+    void accept(ASTVisitor& visitor) override { visitor.visitTacticBlockExpr(this); }
+private:
+    std::vector<TacticNode> tactics_;
+};
+
 } // namespace ast
 } // namespace first

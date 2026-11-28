@@ -1,0 +1,4 @@
+// simp tactic: simplification closes Eq(n, n) reflexively
+theorem simpTest(n: Int) -> Eq(n, n) by {
+  simp;
+}

@@ -871,6 +871,20 @@ void IRGenerator::visitByExpr(ast::ByExpr* node) {
     }
 }
 
+void IRGenerator::visitTacticBlockExpr(ast::TacticBlockExpr* /*node*/) {
+    // Tactic blocks are proof-irrelevant at runtime.
+    bool isEqReturn = false;
+    if (currentFunctionDecl_) {
+        auto* retTy = currentFunctionDecl_->getReturnType();
+        if (retTy && dynamic_cast<ast::EqType*>(retTy)) isEqReturn = true;
+    }
+    if (isEqReturn) {
+        currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1);
+    } else {
+        currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt1Ty(context_), 1);
+    }
+}
+
 void IRGenerator::visitForInStmt(ast::ForInStmt* node) {
     generateForInStmt(node);
 }

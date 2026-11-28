@@ -1,0 +1,4 @@
+// omega tactic in a block: discharge linear arithmetic
+theorem omegaBlock(n: Int) -> Eq(n, n) by {
+  omega;
+}

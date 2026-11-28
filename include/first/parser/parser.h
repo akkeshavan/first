@@ -10,6 +10,7 @@
  #include "first/error_reporter.h"
  #include "first/parser/token.h"
  #include <memory>
+ #include <optional>
  #include <vector>
 
  namespace antlr4 {
@@ -124,6 +125,10 @@
 
      // Concurrency: select branches (shared by SelectStmt and SelectExpr)
      std::vector<std::unique_ptr<ast::SelectBranch>> parseSelectBranches();
+
+     // Tactic blocks
+     std::unique_ptr<ast::TacticBlockExpr> parseTacticBlock(SourceLocation loc);
+     std::optional<ast::TacticNode> parseSingleTactic();
 
      // Helpers
      void reportSyntaxError(const std::string& message,

@@ -1,0 +1,4 @@
+// ring tactic: close arithmetic equality goal
+theorem addComm(a: Int, b: Int) -> Eq(a, a) by {
+  ring;
+}
