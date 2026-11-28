@@ -1,0 +1,6 @@
+// absurd: h1: P and h2: function(P) -> False closes any goal
+// Define False locally to avoid importing Prop (which has IR generation issues with 0-arg ctors)
+type False = Falsum;
+theorem absurdTest(h1: Eq(1, 1), h2: function(Eq(1, 1)) -> False) -> Eq(2, 3) by {
+  absurd h1 h2;
+}

@@ -1,0 +1,29 @@
+// NatList — singly-linked inductive list of integers for theorem proving.
+module NatList;
+
+export type NatList = Nil | Cons(Int, NatList);
+
+export function length(l: NatList) -> Int {
+  return match l {
+    case Nil => 0
+    case Cons(_, rest) => 1 + length(rest)
+  };
+}
+
+export function append(l: NatList, x: Int) -> NatList {
+  return match l {
+    case Nil => Cons(x, Nil)
+    case Cons(h, t) => Cons(h, append(t, x))
+  };
+}
+
+export function reverseHelper(l: NatList, acc: NatList) -> NatList {
+  return match l {
+    case Nil => acc
+    case Cons(h, t) => reverseHelper(t, Cons(h, acc))
+  };
+}
+
+export function reverse(l: NatList) -> NatList {
+  return reverseHelper(l, Nil);
+}

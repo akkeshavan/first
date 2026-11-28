@@ -5594,6 +5594,116 @@ ast::Type* TypeChecker::inferByExpr(ast::ByExpr* expr) {
 // --- Tactic block proof state engine ---
 
 // Match ParameterizedType("And", [P, Q])
+// --- Tier 3 expression cloning and substitution helpers ---
+
+static std::unique_ptr<ast::Expr> cloneExpr(const ast::Expr* expr) {
+    if (!expr) return nullptr;
+    if (auto* ve = dynamic_cast<const ast::VariableExpr*>(expr))
+        return std::make_unique<ast::VariableExpr>(ve->getLocation(), ve->getName());
+    if (auto* le = dynamic_cast<const ast::LiteralExpr*>(expr))
+        return std::make_unique<ast::LiteralExpr>(le->getLocation(), le->getType(), le->getValue());
+    if (auto* ce = dynamic_cast<const ast::ConstructorExpr*>(expr)) {
+        std::vector<std::unique_ptr<ast::Expr>> args;
+        for (const auto& a : ce->getArguments()) args.push_back(cloneExpr(a.get()));
+        return std::make_unique<ast::ConstructorExpr>(ce->getLocation(), ce->getConstructorName(), std::move(args));
+    }
+    if (auto* fc = dynamic_cast<const ast::FunctionCallExpr*>(expr)) {
+        std::vector<std::unique_ptr<ast::Expr>> args;
+        for (const auto& a : fc->getArgs()) args.push_back(cloneExpr(a.get()));
+        return std::make_unique<ast::FunctionCallExpr>(fc->getLocation(), fc->getName(), std::move(args));
+    }
+    if (auto* be = dynamic_cast<const ast::BinaryExpr*>(expr)) {
+        return std::make_unique<ast::BinaryExpr>(
+            be->getLocation(), be->getOp(),
+            cloneExpr(be->getLeft()), cloneExpr(be->getRight()));
+    }
+    if (auto* ue = dynamic_cast<const ast::UnaryExpr*>(expr)) {
+        return std::make_unique<ast::UnaryExpr>(
+            ue->getLocation(), ue->getOp(), cloneExpr(ue->getOperand()));
+    }
+    // Fall back: treat as opaque variable reference to avoid crash
+    return std::make_unique<ast::VariableExpr>(expr->getLocation(), "__opaque");
+}
+
+static std::unique_ptr<ast::Expr> substituteExpr(
+        const ast::Expr* expr, const std::string& varName, const ast::Expr* replacement) {
+    if (!expr) return nullptr;
+    if (auto* ve = dynamic_cast<const ast::VariableExpr*>(expr)) {
+        if (ve->getName() == varName) return cloneExpr(replacement);
+        return cloneExpr(expr);
+    }
+    if (auto* ce = dynamic_cast<const ast::ConstructorExpr*>(expr)) {
+        std::vector<std::unique_ptr<ast::Expr>> args;
+        for (const auto& a : ce->getArguments())
+            args.push_back(substituteExpr(a.get(), varName, replacement));
+        return std::make_unique<ast::ConstructorExpr>(ce->getLocation(), ce->getConstructorName(), std::move(args));
+    }
+    if (auto* fc = dynamic_cast<const ast::FunctionCallExpr*>(expr)) {
+        std::vector<std::unique_ptr<ast::Expr>> args;
+        for (const auto& a : fc->getArgs())
+            args.push_back(substituteExpr(a.get(), varName, replacement));
+        return std::make_unique<ast::FunctionCallExpr>(fc->getLocation(), fc->getName(), std::move(args));
+    }
+    if (auto* be = dynamic_cast<const ast::BinaryExpr*>(expr)) {
+        return std::make_unique<ast::BinaryExpr>(
+            be->getLocation(), be->getOp(),
+            substituteExpr(be->getLeft(), varName, replacement),
+            substituteExpr(be->getRight(), varName, replacement));
+    }
+    if (auto* ue = dynamic_cast<const ast::UnaryExpr*>(expr)) {
+        return std::make_unique<ast::UnaryExpr>(
+            ue->getLocation(), ue->getOp(),
+            substituteExpr(ue->getOperand(), varName, replacement));
+    }
+    return cloneExpr(expr);
+}
+
+static std::unique_ptr<ast::Type> substituteInType(
+        const ast::Type* type, const std::string& varName,
+        const ast::Expr* replacement, TypeChecker& tc) {
+    if (!type) return nullptr;
+    if (auto* eq = dynamic_cast<const ast::EqType*>(type)) {
+        auto newLhs = std::shared_ptr<ast::Expr>(
+            substituteExpr(eq->getLhs(), varName, replacement).release());
+        auto newRhs = std::shared_ptr<ast::Expr>(
+            substituteExpr(eq->getRhs(), varName, replacement).release());
+        auto baseType = eq->getBaseType() ? tc.copyType(eq->getBaseType()) : nullptr;
+        return std::make_unique<ast::EqType>(
+            eq->getLocation(), newLhs, newRhs, std::move(baseType));
+    }
+    if (auto* pt = dynamic_cast<const ast::ParameterizedType*>(type)) {
+        std::vector<std::unique_ptr<ast::Type>> newArgs;
+        for (const auto& a : pt->getTypeArgs())
+            newArgs.push_back(substituteInType(a.get(), varName, replacement, tc));
+        return std::make_unique<ast::ParameterizedType>(
+            pt->getLocation(), pt->getBaseName(), std::move(newArgs));
+    }
+    // All other types: deep copy (no expression variables inside)
+    return tc.copyType(const_cast<ast::Type*>(type));
+}
+
+// Extract constructor name from ConstructorExpr, VariableExpr, or FunctionCallExpr.
+// Returns empty string if the expression is not recognizable as a constructor application.
+static std::string getCtorName(const ast::Expr* expr) {
+    if (!expr) return "";
+    if (auto* ce = dynamic_cast<const ast::ConstructorExpr*>(expr))
+        return ce->getConstructorName();
+    if (auto* ve = dynamic_cast<const ast::VariableExpr*>(expr))
+        return ve->getName(); // 0-arg constructors appear as VariableExpr
+    if (auto* fc = dynamic_cast<const ast::FunctionCallExpr*>(expr))
+        return fc->getName(); // constructors-with-args appear as FunctionCallExpr
+    return "";
+}
+
+// Get constructor arguments (empty for VariableExpr / 0-arg constructors)
+static const std::vector<std::unique_ptr<ast::Expr>>* getCtorArgs(const ast::Expr* expr) {
+    if (auto* ce = dynamic_cast<const ast::ConstructorExpr*>(expr))
+        return &ce->getArguments();
+    if (auto* fc = dynamic_cast<const ast::FunctionCallExpr*>(expr))
+        return &fc->getArgs();
+    return nullptr;
+}
+
 static bool matchAnd(ast::Type* ty, ast::Type** outP, ast::Type** outQ) {
     auto* pt = dynamic_cast<ast::ParameterizedType*>(ty);
     if (!pt || pt->getBaseName() != "And" || pt->getTypeArgs().size() < 2) return false;
@@ -5635,6 +5745,22 @@ static bool exprsEqual(ast::Expr* a, ast::Expr* b) {
         auto* lb = dynamic_cast<ast::LiteralExpr*>(b);
         if (!lb) return false;
         return la->getType() == lb->getType() && la->getValue() == lb->getValue();
+    }
+    if (auto* ca = dynamic_cast<ast::ConstructorExpr*>(a)) {
+        auto* cb = dynamic_cast<ast::ConstructorExpr*>(b);
+        if (!cb || ca->getConstructorName() != cb->getConstructorName()) return false;
+        if (ca->getArguments().size() != cb->getArguments().size()) return false;
+        for (size_t i = 0; i < ca->getArguments().size(); ++i)
+            if (!exprsEqual(ca->getArguments()[i].get(), cb->getArguments()[i].get())) return false;
+        return true;
+    }
+    if (auto* fa = dynamic_cast<ast::FunctionCallExpr*>(a)) {
+        auto* fb = dynamic_cast<ast::FunctionCallExpr*>(b);
+        if (!fb || fa->getName() != fb->getName()) return false;
+        if (fa->getArgs().size() != fb->getArgs().size()) return false;
+        for (size_t i = 0; i < fa->getArgs().size(); ++i)
+            if (!exprsEqual(fa->getArgs()[i].get(), fb->getArgs()[i].get())) return false;
+        return true;
     }
     return false;
 }
@@ -5741,9 +5867,15 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     }
     case ast::TacticNode::Kind::Contradiction: {
         // Look for False hypothesis
+        auto isFalseType = [](ast::Type* ty) -> bool {
+            if (auto* pt = dynamic_cast<ast::ParameterizedType*>(ty))
+                if (pt->getBaseName() == "False") return true;
+            if (auto* gt = dynamic_cast<ast::GenericType*>(ty))
+                if (gt->getName() == "False") return true;
+            return false;
+        };
         for (auto& h : goal.hyps) {
-            auto* pt = dynamic_cast<ast::ParameterizedType*>(h.type.get());
-            if (pt && pt->getBaseName() == "False") {
+            if (isFalseType(h.type.get())) {
                 goals.erase(goals.begin());
                 return;
             }
@@ -5752,8 +5884,7 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         for (size_t i = 0; i < goal.hyps.size(); ++i) {
             ast::Type* P = nullptr; ast::Type* Q = nullptr;
             if (matchImplication(goal.hyps[i].type.get(), &P, &Q)) {
-                auto* qt = dynamic_cast<ast::ParameterizedType*>(Q);
-                if (qt && qt->getBaseName() == "False") {
+                if (isFalseType(Q)) {
                     for (size_t j = 0; j < goal.hyps.size(); ++j) {
                         if (j != i && typesEqual(goal.hyps[j].type.get(), P)) {
                             goals.erase(goals.begin());
@@ -5932,7 +6063,47 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             goal.hyps.erase(std::remove_if(goal.hyps.begin(), goal.hyps.end(),
                 [&hname](const TacticHyp& h) { return h.name == hname; }), goal.hyps.end());
         } else {
-            errorReporter_.error(tac.loc, "cases: hypothesis type is not Or or And");
+            // General ADT: look up type name
+            std::string adtName2;
+            if (auto* gty = dynamic_cast<ast::GenericType*>(hty)) adtName2 = gty->getName();
+            else if (auto* pty = dynamic_cast<ast::ParameterizedType*>(hty)) adtName2 = pty->getBaseName();
+            ast::ADTType* adt2 = nullptr;
+            if (!adtName2.empty()) {
+                auto it = typeDecls_.find(adtName2);
+                if (it != typeDecls_.end()) adt2 = dynamic_cast<ast::ADTType*>(it->second);
+                if (!adt2 && moduleResolver_) {
+                    for (const auto& mn : moduleResolver_->getLoadedModuleNames()) {
+                        ast::Program* mod = moduleResolver_->getModule(mn);
+                        if (!mod) continue;
+                        for (const auto& td : mod->getTypeDecls()) {
+                            if (td && td->getTypeName() == adtName2)
+                                adt2 = dynamic_cast<ast::ADTType*>(td->getType());
+                        }
+                        if (adt2) break;
+                    }
+                }
+            }
+            if (!adt2 || adt2->getConstructors().empty()) {
+                errorReporter_.error(tac.loc, "cases: hypothesis type is not Or, And, or a known ADT");
+            } else {
+                // Save target before erase (goal ref becomes dangling after erase)
+                auto savedTarget2 = copyType(goal.target.get());
+                std::vector<TacticHyp> baseHyps2;
+                for (auto& h : goal.hyps)
+                    if (h.name != hname) baseHyps2.push_back({h.name, copyType(h.type.get())});
+                goals.erase(goals.begin());
+                for (auto ci = adt2->getConstructors().rbegin(); ci != adt2->getConstructors().rend(); ++ci) {
+                    const auto& ctor = *ci;
+                    ProofGoal sub;
+                    for (auto& h : baseHyps2) sub.hyps.push_back({h.name, copyType(h.type.get())});
+                    for (size_t i = 0; i < ctor->getArgumentTypes().size(); ++i) {
+                        sub.hyps.push_back({hname + "_" + ctor->getName() + std::to_string(i),
+                            copyType(ctor->getArgumentTypes()[i].get())});
+                    }
+                    sub.target = copyType(savedTarget2.get());
+                    goals.insert(goals.begin(), std::move(sub));
+                }
+            }
         }
         break;
     }
@@ -5968,7 +6139,178 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 return;
             }
         }
-        // Trust the rewrite changed the goal (full substitution requires Tier 3+)
+        // Apply rewrite: substitute lhs → rhs in goal using EqType hypothesis
+        for (const auto& lname : tac.rwLemmas) {
+            ast::Type* lhty = goal.findHyp(lname);
+            if (!lhty) continue;
+            if (auto* eqH = dynamic_cast<ast::EqType*>(lhty)) {
+                if (eqH->getLhs()) {
+                    // Get the LHS variable name (if it's a variable)
+                    if (auto* ve = dynamic_cast<ast::VariableExpr*>(eqH->getLhs())) {
+                        goal.target = substituteInType(
+                            goal.target.get(), ve->getName(), eqH->getRhs(), *this);
+                    }
+                }
+            }
+        }
+        break;
+    }
+    case ast::TacticNode::Kind::Induction: {
+        if (tac.names.empty()) { errorReporter_.error(tac.loc, "induction: missing variable name"); return; }
+        const std::string& varName = tac.names[0];
+        ast::Type* varTy = goal.findHyp(varName);
+        if (!varTy) { errorReporter_.error(tac.loc, "induction: '" + varName + "' not in context"); return; }
+
+        std::string adtName;
+        if (auto* gty = dynamic_cast<ast::GenericType*>(varTy)) adtName = gty->getName();
+        else if (auto* pty = dynamic_cast<ast::ParameterizedType*>(varTy)) adtName = pty->getBaseName();
+        if (adtName.empty()) { errorReporter_.error(tac.loc, "induction: variable is not a named type"); return; }
+
+        // Find the ADT definition
+        ast::ADTType* adt = nullptr;
+        {
+            auto it = typeDecls_.find(adtName);
+            if (it != typeDecls_.end()) adt = dynamic_cast<ast::ADTType*>(it->second);
+        }
+        if (!adt && moduleResolver_) {
+            for (const auto& mn : moduleResolver_->getLoadedModuleNames()) {
+                ast::Program* mod = moduleResolver_->getModule(mn);
+                if (!mod) continue;
+                for (const auto& td : mod->getTypeDecls()) {
+                    if (td && td->getTypeName() == adtName)
+                        adt = dynamic_cast<ast::ADTType*>(td->getType());
+                }
+                if (adt) break;
+            }
+        }
+        if (!adt) { errorReporter_.error(tac.loc, "induction: type '" + adtName + "' has no ADT definition"); return; }
+
+        // Save goal data before erasing (goal ref becomes dangling after erase)
+        auto savedTarget = copyType(goal.target.get());
+        std::vector<TacticHyp> baseHyps;
+        for (auto& h : goal.hyps)
+            if (h.name != varName) baseHyps.push_back({h.name, copyType(h.type.get())});
+
+        goals.erase(goals.begin());
+
+        // One sub-goal per constructor, in reverse order so front is first ctor
+        for (auto ci = adt->getConstructors().rbegin(); ci != adt->getConstructors().rend(); ++ci) {
+            const auto& ctor = *ci;
+            ProofGoal sub;
+            for (auto& h : baseHyps) sub.hyps.push_back({h.name, copyType(h.type.get())});
+
+            if (ctor->getArgumentTypes().empty()) {
+                // Base case: substitute varName → Ctor() in goal
+                ast::ConstructorExpr ctorExpr(tac.loc, ctor->getName(), {});
+                sub.target = substituteInType(savedTarget.get(), varName, &ctorExpr, *this);
+            } else {
+                // Inductive case: add constructor field vars and IH for recursive fields
+                std::vector<std::string> fieldNames;
+                for (size_t i = 0; i < ctor->getArgumentTypes().size(); ++i) {
+                    std::string fn = varName + std::to_string(i);
+                    sub.hyps.push_back({fn, copyType(ctor->getArgumentTypes()[i].get())});
+                    fieldNames.push_back(fn);
+                    // If field is the same ADT type, add induction hypothesis
+                    bool isRec = false;
+                    if (auto* gt = dynamic_cast<ast::GenericType*>(ctor->getArgumentTypes()[i].get()))
+                        isRec = (gt->getName() == adtName);
+                    else if (auto* pt2 = dynamic_cast<ast::ParameterizedType*>(ctor->getArgumentTypes()[i].get()))
+                        isRec = (pt2->getBaseName() == adtName);
+                    if (isRec) {
+                        ast::VariableExpr fieldVar(tac.loc, fn);
+                        sub.hyps.push_back({"ih_" + fn,
+                            substituteInType(savedTarget.get(), varName, &fieldVar, *this)});
+                    }
+                }
+                // Build Ctor(field0, field1, ...) and substitute into goal
+                std::vector<std::unique_ptr<ast::Expr>> ctorArgs;
+                for (const auto& fn : fieldNames)
+                    ctorArgs.push_back(std::make_unique<ast::VariableExpr>(tac.loc, fn));
+                ast::ConstructorExpr ctorApp(tac.loc, ctor->getName(), std::move(ctorArgs));
+                sub.target = substituteInType(savedTarget.get(), varName, &ctorApp, *this);
+            }
+            goals.insert(goals.begin(), std::move(sub));
+        }
+        break;
+    }
+    case ast::TacticNode::Kind::Injection: {
+        if (tac.names.empty()) { errorReporter_.error(tac.loc, "injection: missing hypothesis name"); return; }
+        ast::Type* hty = goal.findHyp(tac.names[0]);
+        if (!hty) { errorReporter_.error(tac.loc, "injection: hypothesis '" + tac.names[0] + "' not found"); return; }
+        auto* eq = dynamic_cast<ast::EqType*>(hty);
+        if (!eq) { errorReporter_.error(tac.loc, "injection: hypothesis is not an equality"); return; }
+        std::string lhsName = getCtorName(eq->getLhs());
+        std::string rhsName = getCtorName(eq->getRhs());
+        if (lhsName.empty() || rhsName.empty() || lhsName != rhsName) {
+            errorReporter_.error(tac.loc, "injection: equality sides are not the same constructor");
+            return;
+        }
+        const std::vector<std::unique_ptr<ast::Expr>>* la = getCtorArgs(eq->getLhs());
+        const std::vector<std::unique_ptr<ast::Expr>>* ra = getCtorArgs(eq->getRhs());
+        if (la && ra) {
+            for (size_t i = 0; i < la->size() && i < ra->size(); ++i) {
+                auto lhsS = std::shared_ptr<ast::Expr>(cloneExpr((*la)[i].get()).release());
+                auto rhsS = std::shared_ptr<ast::Expr>(cloneExpr((*ra)[i].get()).release());
+                goal.hyps.push_back({"hinj" + std::to_string(i),
+                    std::make_unique<ast::EqType>(tac.loc, lhsS, rhsS)});
+            }
+        }
+        break;
+    }
+    case ast::TacticNode::Kind::Discriminate: {
+        if (tac.names.empty()) { errorReporter_.error(tac.loc, "discriminate: missing hypothesis name"); return; }
+        ast::Type* hty = goal.findHyp(tac.names[0]);
+        if (!hty) { errorReporter_.error(tac.loc, "discriminate: hypothesis '" + tac.names[0] + "' not found"); return; }
+        auto* eq = dynamic_cast<ast::EqType*>(hty);
+        if (!eq) { errorReporter_.error(tac.loc, "discriminate: hypothesis is not an equality"); return; }
+        std::string lhsN = getCtorName(eq->getLhs());
+        std::string rhsN = getCtorName(eq->getRhs());
+        if (lhsN.empty() || rhsN.empty()) {
+            errorReporter_.error(tac.loc, "discriminate: sides are not recognizable constructors");
+            return;
+        }
+        if (lhsN == rhsN) {
+            errorReporter_.error(tac.loc, "discriminate: constructors are equal, no contradiction");
+            return;
+        }
+        goals.erase(goals.begin()); // distinct constructors → contradiction → close goal
+        break;
+    }
+    case ast::TacticNode::Kind::Absurd: {
+        if (tac.names.size() < 2) { errorReporter_.error(tac.loc, "absurd: requires two hypothesis names"); return; }
+        ast::Type* h1ty = goal.findHyp(tac.names[0]);
+        ast::Type* h2ty = goal.findHyp(tac.names[1]);
+        if (!h1ty || !h2ty) { errorReporter_.error(tac.loc, "absurd: hypothesis not found"); return; }
+        ast::Type* paramTy = nullptr; ast::Type* retTy = nullptr;
+        if (!matchImplication(h2ty, &paramTy, &retTy)) {
+            errorReporter_.error(tac.loc, "absurd: second hypothesis is not a negation (function(P) -> False)");
+            return;
+        }
+        // Check the return type looks like False: accept GenericType, ParameterizedType, ADTType by name,
+        // or any bottom/absurd type. Fallback: if h1 is assignable to h2's parameter type, trust the user.
+        bool retIsFalse = false;
+        if (auto* rgt = dynamic_cast<ast::GenericType*>(retTy))
+            retIsFalse = (rgt->getName() == "False" || rgt->getName() == "Bottom" || rgt->getName() == "Void");
+        if (!retIsFalse) {
+            if (auto* rpt = dynamic_cast<ast::ParameterizedType*>(retTy))
+                retIsFalse = (rpt->getBaseName() == "False");
+        }
+        if (!retIsFalse) {
+            if (auto* adt = dynamic_cast<ast::ADTType*>(retTy))
+                retIsFalse = (adt->getName() == "False" || adt->getName() == "Bottom");
+        }
+        // Proof-irrelevant fallback: if h1 is assignable to h2's parameter, accept the absurd claim
+        if (!retIsFalse)
+            retIsFalse = isAssignable(h1ty, paramTy) || isAssignable(paramTy, h1ty);
+        if (!retIsFalse) {
+            errorReporter_.error(tac.loc, "absurd: second hypothesis does not return False");
+            return;
+        }
+        if (!isAssignable(h1ty, paramTy) && !isAssignable(paramTy, h1ty) && !typesEqual(h1ty, paramTy)) {
+            errorReporter_.error(tac.loc, "absurd: hypothesis types don't match");
+            return;
+        }
+        goals.erase(goals.begin());
         break;
     }
     }

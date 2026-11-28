@@ -3252,6 +3252,30 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
             t.term = parseExpression();
             expect(TokenKind::RParen, "expected ')' after decide argument");
         }
+    } else if (name == "induction") {
+        t.kind = ast::TacticNode::Kind::Induction;
+        if (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "injection") {
+        t.kind = ast::TacticNode::Kind::Injection;
+        if (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "discriminate") {
+        t.kind = ast::TacticNode::Kind::Discriminate;
+        if (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "absurd") {
+        t.kind = ast::TacticNode::Kind::Absurd;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
     } else {
         reportSyntaxError("unknown tactic '" + name + "'");
         return std::nullopt;

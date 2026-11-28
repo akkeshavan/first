@@ -1,0 +1,5 @@
+// discriminate: distinct constructors derive False, closing any goal
+import "Nat";
+theorem zeroNeSucc(h: Eq(Zero, Succ(Zero))) -> Eq(1, 2) by {
+  discriminate h;
+}

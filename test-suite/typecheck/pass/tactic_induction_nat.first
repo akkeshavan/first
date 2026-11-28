@@ -1,0 +1,7 @@
+// induction on Nat: reflexivity in each case
+import "Nat";
+theorem natReflInduction(n: Nat) -> Eq(n, n) by {
+  induction n;
+  refl;
+  refl;
+}

@@ -220,3 +220,7 @@ pass typecheck tactic_ring
 pass typecheck tactic_omega
 pass typecheck tactic_linarith
 pass typecheck tactic_norm_num
+pass typecheck tactic_discriminate
+pass typecheck tactic_injection
+pass typecheck tactic_absurd
+pass typecheck tactic_induction_nat

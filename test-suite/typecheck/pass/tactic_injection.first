@@ -1,0 +1,6 @@
+// injection: constructor injectivity — Succ(a) = Succ(b) gives a = b
+import "Nat";
+theorem succInj(a: Nat, b: Nat, h: Eq(Succ(a), Succ(b))) -> Eq(a, b) by {
+  injection h;
+  assumption;
+}

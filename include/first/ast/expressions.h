@@ -549,7 +549,11 @@ struct TacticNode {
     enum class Kind {
         Refl, Intro, Apply, Exact, Assumption, Contradiction,
         Constructor, Left, Right, Rewrite, Have, Show,
-        Simp, Ring, Linarith, Omega, NormNum, Cases, Decide
+        Simp, Ring, Linarith, Omega, NormNum, Cases, Decide,
+        Induction,    // induction x — structural induction on ADT variable
+        Injection,    // injection h — constructor injectivity: Ctor(a)=Ctor(b) → a=b
+        Discriminate, // discriminate h — distinct constructors derive False
+        Absurd        // absurd h1 h2 — h1: P and h2: ¬P → close any goal
     };
     Kind kind = Kind::Refl;
     SourceLocation loc;

@@ -1,0 +1,6 @@
+// Nat — Peano natural numbers for use in theorem proving.
+// Zero: the natural number 0.
+// Succ(n): the successor of n (n + 1).
+module Nat;
+
+export type Nat = Zero | Succ(Nat);
