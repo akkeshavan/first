@@ -62,6 +62,10 @@ char* first_string_pad_end(const char* s, int64_t target_length, const char* pad
 char* first_string_repeat(const char* s, int64_t count);
 char* first_string_normalize(const char* s, const char* form);  // "NFC","NFD","NFKC","NFKD" or null -> NFC
 
+// --- String formatting ---
+// fmt(template, n, args): replace each {} in template with args[0..n-1]; returns heap string (GC-managed)
+char* first_fmt(const char* tmpl, int64_t n, const char** args);
+
 // --- Array (length: compiler intrinsic; map/reduce/filter for Int arrays; generic insert/delete) ---
 int64_t first_array_length(const void* arr, int64_t known_len);  // identity: returns known_len for ABI
 int64_t first_array_reduce_int_sum(const int64_t* arr, int64_t len);  // sum of elements

@@ -6,7 +6,7 @@
 
 - [x] **Multi-module linking** — fixed; external symbol declarations now correctly emitted
 - [x] **Closure capture** — `closureVarNames_` set tracks lambda-bound variables; `visitFunctionCallExpr` routes to `invokeClosure`
-- [ ] **`select` is stubbed** — always runs the first branch; needs real channel receive/send semantics (deferred to channels feature)
+- [x] **`select` is stubbed** — fixed: `first_channel_select` runtime with blocking condvar; IR generator emits channel-array + switch dispatch
 - [x] **Purity tracking** — interactions called from pure functions now produce a compiler error
 - [x] **Type name formatting in errors** — `typeToString` helper produces human-readable type names in error messages
 - [x] **Fix `lookupTarget` deprecation** — using `Triple` overload
@@ -74,13 +74,13 @@
 - [x] `find<T>(arr: Array<T>, p: function(T) -> Bool) -> Option<T>`
 - [x] `any<T>(arr: Array<T>, p: function(T) -> Bool) -> Bool`
 - [x] `all<T>(arr: Array<T>, p: function(T) -> Bool) -> Bool`
-- [ ] `zip<T, U>(a: Array<T>, b: Array<U>) -> Array<{ first: T, second: U }>`
+- [x] `zip<T, U>(a: Array<T>, b: Array<U>) -> Array<{ first: T, second: U }>`
 - [x] `concat<T>(a: Array<T>, b: Array<T>) -> Array<T>`
 - [x] `take<T>(arr: Array<T>, n: Int) -> Array<T>`
 - [x] `drop<T>(arr: Array<T>, n: Int) -> Array<T>`
 - [x] `reverse<T>(arr: Array<T>) -> Array<T>`
-- [ ] `sortBy<T>(arr: Array<T>, cmp: function(T, T) -> Int) -> Array<T>`
-- [ ] `indexOf<T : Eq>(arr: Array<T>, val: T) -> Option<Int>`
+- [x] `sortBy<T>(arr: Array<T>, cmp: function(T, T) -> Int) -> Array<T>`
+- [x] `indexOf<T : Eq>(arr: Array<T>, val: T) -> Option<Int>`
 
 ### 3.2 Strings.first ✓ (renamed from String.first; `String` is a reserved type keyword)
 - [x] `split(s: String, sep: String) -> Array<String>`
@@ -156,7 +156,7 @@
 ### 5.1 `fir.json` schema additions
 - [x] `version`, `description`, `author`, `license` fields — `fir init` generates full schema
 - [x] `dependencies: { "pkg": "^1.0.0" }` map — read/written by `fir add`, `fir remove`, `fir install`
-- [ ] Validate schema on `fir build` (parse errors printed; full JSON-schema validation deferred)
+- [x] Validate schema on `fir build` (parse errors printed; full JSON-schema validation deferred)
 
 ### 5.2 New `fir` commands
 - [x] `fir add <name>[@version]` — queries registry, caches to `~/.fir/cache/`, updates `fir.json` + `fir.lock`; graceful fallback when registry unreachable

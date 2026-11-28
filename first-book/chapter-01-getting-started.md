@@ -4,42 +4,89 @@
 
 First is a **functional-first** programming language with strong, static typing and a clear split between pure functions and side-effecting **interactions**. You write interactions when you need I/O, mutable state, or other effects; the rest of your code stays pure. The compiler targets native code via LLVM and comes with a small runtime and standard library. The **fir** tool (included with the compiler) lets you create projects, build, and run them with simple commands.
 
-This chapter gets you set up: installing First on macOS, creating a “Hello, World” project under **examples**, and using **print** and **println** to produce output.
+This chapter gets you set up: installing First on macOS or Linux, creating a “Hello, World” project, and using **print** and **println** to produce output.
 
 ---
 
 ## Installing First
 
-**First is currently only available on macOS** and can be installed using [Homebrew](https://brew.sh).
+First is available as a pre-built binary for **macOS** and **Linux** (x86\_64 and arm64/aarch64).
 
-Install the compiler and **fir** (the First project manager) with:
+### macOS
+
+Install via [Homebrew](https://brew.sh):
 
 ```bash
 brew tap akkeshavan/first
-brew install --HEAD first-compiler
+brew install first-compiler
 ```
 
-> The `--HEAD` flag installs from the latest `main` branch. Once a stable release (e.g. `v0.1.0`) is tagged, you can use `brew install first-compiler` without `--HEAD`.
-
-Then check:
+Verify:
 
 ```bash
 firstc --help
-fir
+fir --help
 ```
+
+### Linux
+
+**Quick install** — paste this into your terminal:
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/akkeshavan/first/main/scripts/install-linux.sh | bash
+```
+
+This script auto-detects your architecture (x86\_64 or aarch64), downloads the correct tarball from [GitHub Releases](https://github.com/akkeshavan/first/releases), installs `firstc` and the runtime to `/usr/local` (or `~/.local` if you don't have sudo), and adds the bin directory to your PATH.
+
+Restart your terminal, then verify:
+
+```bash
+firstc --help
+fir --help
+```
+
+**Manual install** — if you prefer to inspect the tarball yourself:
+
+```bash
+# Replace x86_64 with aarch64 for ARM
+curl -LO https://github.com/akkeshavan/first/releases/download/v0.1.0/first-compiler-0.1.0-Linux-x86_64.tar.gz
+tar -xzf first-compiler-0.1.0-Linux-x86_64.tar.gz
+sudo cp -R first-compiler-0.1.0-Linux-x86_64/bin/. /usr/local/bin/
+sudo cp -R first-compiler-0.1.0-Linux-x86_64/lib/. /usr/local/lib/
+```
+
+**Debian / Ubuntu — `.deb` package:**
+
+```bash
+# Replace x86_64 with aarch64 for ARM
+curl -LO https://github.com/akkeshavan/first/releases/download/v0.1.0/first-compiler-0.1.0-Linux-x86_64.deb
+sudo dpkg -i first-compiler-0.1.0-Linux-x86_64.deb
+```
+
+> Need a specific version? Set `FIRST_VERSION` before running the install script:
+> ```bash
+> FIRST_VERSION=0.1.0 curl -sSfL https://raw.githubusercontent.com/akkeshavan/first/main/scripts/install-linux.sh | bash
+> ```
+
+### Windows
+
+Native Windows binaries are not yet available. Install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) (Windows Subsystem for Linux), choose Ubuntu 22.04 or later from the Microsoft Store, then follow the Linux instructions above inside the WSL terminal.
+
+### Updating
+
+Re-run the same install command to update to a newer release. On macOS: `brew upgrade first-compiler`.
 
 ---
 
-## Creating the Hello project in the examples directory
+## Creating your first Hello project
 
-We’ll create a small “Hello” project inside the repo’s **examples** directory so it lives with the other sample code.
+After installing, create a new project anywhere on your machine.
 
-1. **Go to the repo and into examples**
+1. **Create a directory and initialize a project**
 
    ```bash
-   mkdir /path/to/first-tutorial
-   cd /path/to/first-tutorial  // create a new directory and switch to it
-   
+   mkdir hello-first
+   cd hello-first
    ```
 
 2. **Create a new First project named `hello`**

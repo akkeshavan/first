@@ -2077,6 +2077,71 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
         }
     }
 
+    // fmt(template, arg1, arg2, ...) dispatch: convert each arg to String then call first_fmt
+    if (name == "fmt" && !args.empty()) {
+        llvm::Type* ptrTy  = llvm::PointerType::get(context_, 0);
+        llvm::Type* i64Ty  = llvm::Type::getInt64Ty(context_);
+        llvm::Type* f64Ty  = llvm::Type::getDoubleTy(context_);
+
+        auto getOrCreateToStr = [&](const char* cname, llvm::FunctionType* ft) -> llvm::Function* {
+            if (auto* f = module_->getFunction(cname)) return f;
+            return llvm::Function::Create(ft, llvm::Function::ExternalLinkage, cname, module_.get());
+        };
+        llvm::FunctionType* intToStrFT   = llvm::FunctionType::get(ptrTy, {i64Ty}, false);
+        llvm::FunctionType* floatToStrFT = llvm::FunctionType::get(ptrTy, {f64Ty}, false);
+        llvm::FunctionType* boolToStrFT  = llvm::FunctionType::get(ptrTy, {i64Ty}, false);
+
+        // Convert args[1..] to const char*
+        std::vector<llvm::Value*> strArgs;
+        for (size_t i = 1; i < args.size(); ++i) {
+            llvm::Value* v = args[i];
+            if (!v) { strArgs.push_back(llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptrTy))); continue; }
+            llvm::Type* ty = v->getType();
+            llvm::Value* s = nullptr;
+            if (ty->isPointerTy()) {
+                s = v;
+            } else if (ty->isIntegerTy(64)) {
+                s = builder_->CreateCall(getOrCreateToStr("first_int_to_string", intToStrFT), {v}, "fmt.int");
+            } else if (ty->isDoubleTy()) {
+                s = builder_->CreateCall(getOrCreateToStr("first_float_to_string", floatToStrFT), {v}, "fmt.float");
+            } else if (ty->isIntegerTy(1)) {
+                llvm::Value* ext = builder_->CreateZExt(v, i64Ty, "fmt.b2i");
+                s = builder_->CreateCall(getOrCreateToStr("first_bool_to_string", boolToStrFT), {ext}, "fmt.bool");
+            } else if (ty->isIntegerTy()) {
+                llvm::Value* ext = builder_->CreateSExtOrTrunc(v, i64Ty, "fmt.i2i64");
+                s = builder_->CreateCall(getOrCreateToStr("first_int_to_string", intToStrFT), {ext}, "fmt.int2");
+            } else {
+                s = builder_->CreateBitOrPointerCast(v, ptrTy, "fmt.cast");
+            }
+            strArgs.push_back(s);
+        }
+
+        int64_t nArgs = static_cast<int64_t>(strArgs.size());
+        llvm::Value* arrPtr;
+        if (nArgs > 0) {
+            llvm::ArrayType* arrTy = llvm::ArrayType::get(ptrTy, nArgs);
+            llvm::AllocaInst* arr = builder_->CreateAlloca(arrTy, nullptr, "fmt.args");
+            for (size_t i = 0; i < strArgs.size(); ++i) {
+                std::vector<llvm::Value*> idx = {
+                    llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 0),
+                    llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), static_cast<uint32_t>(i))
+                };
+                llvm::Value* slot = builder_->CreateGEP(arrTy, arr, idx, "fmt.slot");
+                builder_->CreateStore(strArgs[i], slot);
+            }
+            arrPtr = builder_->CreateConstGEP2_32(arrTy, arr, 0, 0, "fmt.arr");
+        } else {
+            arrPtr = llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptrTy));
+        }
+
+        llvm::Function* fmtFn = module_->getFunction("first_fmt");
+        if (!fmtFn) {
+            llvm::FunctionType* ft = llvm::FunctionType::get(ptrTy, {ptrTy, i64Ty, ptrTy}, false);
+            fmtFn = llvm::Function::Create(ft, llvm::Function::ExternalLinkage, "first_fmt", module_.get());
+        }
+        return builder_->CreateCall(fmtFn, {args[0], llvm::ConstantInt::get(i64Ty, nArgs), arrPtr}, "fmt.result");
+    }
+
     // Channel built-ins: handle boxing/unboxing of values
     llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
     if (name == "channel" && args.empty()) {
@@ -2513,10 +2578,17 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
     };
 
     if (!func) {
-        // If this is a user-defined (or imported) non-generic function, we can forward-declare it
-        // with the correct signature from the AST. This avoids creating a mismatched default i64
-        // signature that later gets erased (leaving call sites with <badref>).
-        if (astFunc && astFunc->getGenericParams().empty()) {
+        // Check stdlib C symbol mapping first so Date/Math functions resolve to their
+        // C runtime names (e.g. "format" -> "first_date_format") before the astFunc
+        // path creates an extern with the original First name and blocks this lookup.
+        auto [cSymbol, funcType] = getStdlibSig(name);
+        if (funcType) {
+            func = module_->getFunction(cSymbol);
+            if (!func)
+                func = llvm::Function::Create(funcType, llvm::Function::ExternalLinkage, cSymbol, module_.get());
+        } else if (astFunc && astFunc->getGenericParams().empty()) {
+            // User-defined or imported non-generic function: forward-declare from AST to avoid
+            // a mismatched default i64 signature that leaves call sites with <badref>.
             std::vector<llvm::Type*> paramTypes;
             for (const auto& p : astFunc->getParameters()) {
                 llvm::Type* pt = p ? convertType(p->getType()) : nullptr;
@@ -2529,15 +2601,6 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
             if (!func) {
                 func = llvm::Function::Create(ft, llvm::Function::ExternalLinkage, name, module_.get());
             }
-        }
-    }
-
-    if (!func) {
-        auto [cSymbol, funcType] = getStdlibSig(name);
-        if (funcType) {
-            func = module_->getFunction(cSymbol);
-            if (!func)
-                func = llvm::Function::Create(funcType, llvm::Function::ExternalLinkage, cSymbol, module_.get());
         } else {
             std::vector<llvm::Type*> paramTypes;
             for (auto* v : args) paramTypes.push_back(v ? v->getType() : i64);

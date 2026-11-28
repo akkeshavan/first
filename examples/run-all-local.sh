@@ -46,7 +46,9 @@ for dir in "$EXAMPLES_DIR"/chapter-*/; do
   echo "--- $name ---"
   # chapter-03 has local imports (same/sibling/child/parent dirs); run firstc from example dir
   if [[ "$name" == "chapter-03-modules" ]]; then
-    export LIBRARY_PATH="${BUILD_DIR}:${BUILD_DIR}/runtime:${LIBRARY_PATH:-}"
+    _lp="${BUILD_DIR}"
+    [[ -d "${BUILD_DIR}/runtime" ]] && _lp="${_lp}:${BUILD_DIR}/runtime"
+    export LIBRARY_PATH="${_lp}:${LIBRARY_PATH:-}"
     if (cd "$dir" && "$FIRSTC" "src/main.first" -o "build/out" 2>&1); then
       "$dir/build/out" 2>&1 || true
       echo "[PASS] $name"

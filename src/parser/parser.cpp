@@ -1692,6 +1692,12 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
      SourceLocation loc = current().loc;
      advance(); // let/var
 
+     // Support `let mut x` as an alias for `var x` (Rust-style mutable declaration)
+     if (!isVar && current().kind == TokenKind::KwMut) {
+         isVar = true;
+         advance(); // consume 'mut'
+     }
+
      // Allow Identifier or Underscore (for "let _ = expr")
      if (current().kind != TokenKind::Identifier &&
          (current().kind != TokenKind::Underscore || current().lexeme != "_")) {
@@ -1823,6 +1829,22 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
                  break;
              }
              reportSyntaxError("expected ';' or '}' after if expression in block");
+             continue;
+         }
+         // 'match' can be either a statement (match ...; ) or trailing value expression (match ... }).
+         if (current().kind == TokenKind::KwMatch) {
+             auto matchExpr = parseMatchExpr();
+             if (!matchExpr) continue;
+             if (current().kind == TokenKind::Semicolon) {
+                 advance();
+                 statements.push_back(std::make_unique<ast::ExprStmt>(matchExpr->getLocation(), std::move(matchExpr)));
+                 continue;
+             }
+             if (current().kind == TokenKind::RBrace) {
+                 valueExpr = std::move(matchExpr);
+                 break;
+             }
+             reportSyntaxError("expected ';' or '}' after match expression in block");
              continue;
          }
          // Contextual keywords: break and loop (not in isStatementStart since ANTLR emits them as identifiers)

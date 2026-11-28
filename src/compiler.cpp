@@ -25,8 +25,19 @@
 #include <llvm/IR/PassManager.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/CodeGen.h>
-#include <llvm/TargetParser/Host.h>
-#include <llvm/TargetParser/Triple.h>
+#if __has_include(<llvm/TargetParser/Host.h>)
+// LLVM 16+
+#  include <llvm/TargetParser/Host.h>
+#  include <llvm/TargetParser/Triple.h>
+#  define FIRST_LLVM_NEW_TRIPLE_API 1
+#  define FIRST_CGFT_OBJECT llvm::CodeGenFileType::ObjectFile
+#else
+// LLVM 15
+#  include <llvm/Support/Host.h>
+#  include <llvm/ADT/Triple.h>
+#  define FIRST_LLVM_NEW_TRIPLE_API 0
+#  define FIRST_CGFT_OBJECT llvm::CGFT_ObjectFile
+#endif
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/IR/Verifier.h>
@@ -429,10 +440,18 @@ bool Compiler::writeObjectToFile(const std::string& filename) {
 
     std::string targetTripleStr = llvm::sys::getDefaultTargetTriple();
     llvm::Triple targetTriple(targetTripleStr);
+#if FIRST_LLVM_NEW_TRIPLE_API
     irModule_->setTargetTriple(targetTriple);
+#else
+    irModule_->setTargetTriple(targetTripleStr);
+#endif
 
     std::string err;
+#if FIRST_LLVM_NEW_TRIPLE_API
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(targetTriple, err);
+#else
+    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(targetTripleStr, err);
+#endif
     if (!target) {
         errorReporter_->error(
             SourceLocation(1, 1, filename),
@@ -444,9 +463,15 @@ bool Compiler::writeObjectToFile(const std::string& filename) {
     std::string cpu = "generic";
     std::string features;
     llvm::TargetOptions opt;
+#if FIRST_LLVM_NEW_TRIPLE_API
     llvm::TargetMachine* targetMachine = target->createTargetMachine(
         targetTriple, cpu, features, opt, llvm::Reloc::PIC_
     );
+#else
+    llvm::TargetMachine* targetMachine = target->createTargetMachine(
+        targetTripleStr, cpu, features, opt, llvm::Reloc::PIC_
+    );
+#endif
     if (!targetMachine) {
         errorReporter_->error(
             SourceLocation(1, 1, filename),
@@ -480,7 +505,7 @@ bool Compiler::writeObjectToFile(const std::string& filename) {
     }
     llvm::legacy::PassManager pass;
     if (targetMachine->addPassesToEmitFile(
-            pass, dest, nullptr, llvm::CodeGenFileType::ObjectFile)) {
+            pass, dest, nullptr, FIRST_CGFT_OBJECT)) {
         errorReporter_->error(
             SourceLocation(1, 1, filename),
             "TargetMachine cannot emit object file"

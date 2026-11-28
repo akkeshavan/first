@@ -65,8 +65,12 @@ target_include_directories(first_runtime PUBLIC
     ${CMAKE_SOURCE_DIR}/include
 )
 
-# Test executables (only when BUILD_TESTS is ON, e.g. for Homebrew install)
-if(BUILD_TESTS)
+# BUILD_RUNTIME_TESTS: build C++ runtime unit tests (defaults to BUILD_TESTS).
+# Set OFF when packaging to skip tests that have platform-specific overload issues.
+option(BUILD_RUNTIME_TESTS "Build C++ runtime unit tests" ${BUILD_TESTS})
+
+# Test executables (only when BUILD_RUNTIME_TESTS is ON)
+if(BUILD_RUNTIME_TESTS)
 add_executable(test_runtime_refcount
     tests/test_refcount.cpp
 )

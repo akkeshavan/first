@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build Linux installables (TGZ, ZIP, DEB) using Docker and put them in dist/.
-# Run from the project root on macOS or Linux (with Docker installed).
-# Usage: ./scripts/package-linux.sh
+# Build Linux release tarballs for x86_64 and arm64 using Docker.
+# Output lands in dist/. Requires Docker with multi-platform support.
+# Usage: ./scripts/package-linux.sh [--arch x86_64|arm64|both]
 
 set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,18 +13,41 @@ if ! command -v docker &>/dev/null; then
     exit 1
 fi
 
-IMAGE_NAME="first-linux-build"
+# Parse --arch flag (default: both)
+ARCH="${1:-both}"
+if [[ "$1" == "--arch" ]]; then ARCH="$2"; fi
+
 mkdir -p dist
 
-echo "Building Docker image (one-time or when Dockerfile changes)..."
-docker build -f docker/Dockerfile.linux -t "${IMAGE_NAME}" .
+build_for_platform() {
+    local platform="$1"   # linux/amd64 or linux/arm64
+    local arch_tag="$2"   # x86_64 or arm64
+    local image="first-linux-build-${arch_tag}"
 
-echo "Building First compiler for Linux and running cpack..."
-docker run --rm \
-    -v "${PROJECT_DIR}:/project" \
-    -w /project \
-    "${IMAGE_NAME}"
+    echo ""
+    echo "=== Building for ${platform} (${arch_tag}) ==="
+    docker build --platform "${platform}" \
+        -f docker/Dockerfile.linux \
+        -t "${image}" .
 
-echo "Done. Linux packages in dist/:"
-ls -la dist/*.tar.gz dist/*.zip 2>/dev/null || true
-ls -la dist/*.deb 2>/dev/null || true
+    docker run --rm --platform "${platform}" \
+        -v "${PROJECT_DIR}:/project" \
+        "${image}"
+}
+
+case "${ARCH}" in
+    x86_64|amd64)
+        build_for_platform linux/amd64 x86_64
+        ;;
+    arm64|aarch64)
+        build_for_platform linux/arm64 arm64
+        ;;
+    both|*)
+        build_for_platform linux/amd64 x86_64
+        build_for_platform linux/arm64 arm64
+        ;;
+esac
+
+echo ""
+echo "=== Done. Linux packages in dist/: ==="
+ls -la dist/*.tar.gz dist/*.zip dist/*.deb 2>/dev/null || true

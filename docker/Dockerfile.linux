@@ -1,0 +1,29 @@
+# Build environment for producing Linux release tarballs.
+# Usage: see scripts/package-linux.sh
+# Runs: scripts/package-linux-in-docker.sh inside the container.
+
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y \
+        wget xz-utils build-essential cmake python3 python3-pip \
+        software-properties-common default-jre \
+    && add-apt-repository universe \
+    && apt-get update \
+    && apt-get install -y libantlr4-runtime-dev \
+    && wget -qO - https://apt.llvm.org/llvm.sh | bash -s 15 \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Download ANTLR 4.9.3 jar directly (matches libantlr4-runtime-dev on Ubuntu 22.04).
+# antlr4-tools is unreliable about respecting ANTLR4_TOOLS_ANTLR_VERSION.
+RUN wget -q "https://www.antlr.org/download/antlr-4.9.3-complete.jar" \
+        -O /opt/antlr-4.9.3-complete.jar
+RUN printf '#!/usr/bin/env bash\nexec java -jar /opt/antlr-4.9.3-complete.jar "$@"\n' \
+        > /usr/local/bin/antlr4 \
+    && chmod +x /usr/local/bin/antlr4
+
+WORKDIR /project
+
+CMD ["bash", "scripts/package-linux-in-docker.sh"]

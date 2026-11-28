@@ -2,9 +2,33 @@
 
 First is a **functional-first programming language** that emphasizes pure functional programming while providing **controlled access to imperative features**. It features a strict distinction between pure functions and side-effecting interactions, strong typing with TypeScript-like expressiveness, and Haskell-style type classes.
 
-**macOS:** Install via [Homebrew](https://brew.sh): `brew tap akkeshavan/first && brew install --HEAD first-compiler`.
+## Install
 
-**Linux:** Clone the repository and build from source (see below). There is no pre-built Linux package yet.
+### macOS
+
+```bash
+brew tap akkeshavan/first
+brew install first-compiler
+```
+
+### Linux (x86\_64 and arm64)
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/akkeshavan/first/main/scripts/install-linux.sh | bash
+```
+
+Installs `firstc` and `fir` to `/usr/local/bin` (or `~/.local/bin` without sudo). Pre-built `.deb` packages are also available on the [Releases page](https://github.com/akkeshavan/first/releases).
+
+Restart your shell and verify:
+
+```bash
+firstc --help
+fir --help
+```
+
+### Windows
+
+Native Windows binaries are not yet available. Use [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) (Windows Subsystem for Linux) with Ubuntu 22.04 or later, then follow the Linux install instructions above.
 
 ## Key Features
 
@@ -25,9 +49,11 @@ First is a **functional-first programming language** that emphasizes pure functi
 
 ---
 
-## Clone and build (from source)
+## Build from source
 
-### Clone the repository
+For contributors or unsupported platforms.
+
+### Clone
 
 ```bash
 git clone https://github.com/akkeshavan/first.git
@@ -36,67 +62,46 @@ cd first
 
 ### macOS
 
-1. **Install dependencies** (Homebrew)
+```bash
+brew install llvm cmake antlr4-cpp-runtime antlr
+mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release
+cmake --build .
+```
 
-   - LLVM: `brew install llvm`
-   - ANTLR4 runtime and tool: `brew install antlr4-cpp-runtime antlr`
-   - CMake: `brew install cmake` (if not already installed)
+### Linux (Ubuntu 22.04 / Debian)
 
-2. **Configure and build**
+```bash
+# System packages + LLVM 15
+sudo apt-get update
+sudo apt-get install -y build-essential cmake python3 python3-pip \
+    software-properties-common default-jre wget
+sudo add-apt-repository universe && sudo apt-get update
+sudo apt-get install -y libantlr4-runtime-dev
+wget -qO - https://apt.llvm.org/llvm.sh | sudo bash -s 15
 
-   ```bash
-   mkdir build && cd build
-   cmake .. -DCMAKE_BUILD_TYPE=Release
-   cmake --build .
-   ```
+# ANTLR 4.9.3 tool (matches the installed runtime)
+wget -q https://www.antlr.org/download/antlr-4.9.3-complete.jar -O /opt/antlr-4.9.3-complete.jar
+sudo bash -c 'printf "#!/usr/bin/env bash\nexec java -jar /opt/antlr-4.9.3-complete.jar \"\$@\"\n" > /usr/local/bin/antlr4 && chmod +x /usr/local/bin/antlr4'
 
-### Linux (Ubuntu / Debian)
+# Configure and build
+mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+    -DLLVM_DIR=/usr/lib/llvm-15/lib/cmake/llvm \
+    -DFIRST_USE_GC=OFF -DBUILD_TESTS=ON -DBUILD_RUNTIME_TESTS=OFF
+cmake --build .
 
-1. **Install dependencies**
+# Install
+sudo cmake --install . --component first
+```
 
-   ```bash
-   sudo apt-get update
-   sudo apt-get install -y wget build-essential cmake python3 python3-pip software-properties-common
-   sudo add-apt-repository universe
-   sudo apt-get update
-   sudo apt-get install -y libantlr4-runtime-dev
-   wget -qO - https://apt.llvm.org/llvm.sh | sudo bash -s 15
-   pip3 install antlr4-tools
-   ```
+**Test in Docker** (requires Docker — builds an Ubuntu 22.04 image end-to-end):
 
-   *`libantlr4-runtime-dev` is in the `universe` repository. LLVM 15 is installed from the official [LLVM APT repository](https://apt.llvm.org/).*
+```bash
+./scripts/test-linux-docker.sh
+```
 
-2. **Configure and build**
-
-   ```bash
-   mkdir build && cd build
-   cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
-       -DLLVM_DIR=/usr/lib/llvm-15/lib/cmake/llvm \
-       -DFIRST_USE_GC=OFF -DBUILD_TESTS=ON -DBUILD_EXAMPLES=OFF
-   cmake --build .
-   ```
-
-3. **Install** (optional)
-
-   ```bash
-   sudo cmake --install . --component first
-   ```
-
-   This installs `firstc` to `/usr/local/bin` and the runtime to `/usr/local/lib`. Add `/usr/local/bin` to your PATH if it is not already there.
-
-   Alternatively, run without installing: use `./build/bin/firstc` and set `FIRST_LIB_PATH` to point at the stdlib (e.g. `build/lib/first` or the repo `lib/` directory).
-
-   **Test the Linux build in Docker** (requires Docker):
-
-   ```bash
-   ./scripts/test-linux-docker.sh
-   ```
-
-   This builds an Ubuntu 22.04 image, runs the build and install, then compiles and runs the hello example.
-
----
-
-The compiler binary is `build/bin/firstc`. The **fir** project manager is in `tools/fir`; run it from the repo (e.g. `./tools/fir build`) or add `tools` to your PATH.
+The compiler binary is `build/bin/firstc`. The **fir** project manager is at `tools/fir`.
 
 ## Run all tests
 

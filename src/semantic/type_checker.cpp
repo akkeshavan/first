@@ -1831,6 +1831,11 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         if (!arg(0)) return nullptr;
         return createUnitType().release();
     }
+    if (name == "fmt") {
+        if (n < 1) return err("fmt(template, ...) expects at least 1 argument (template String)");
+        for (size_t i = 0; i < n; ++i) if (!arg(i)) return nullptr;
+        return createStringType().release();
+    }
     if (name == "sleep") {
         if (n != 1) return err("sleep(ms) expects 1 argument (Int, milliseconds)");
         if (!arg(0)) return nullptr;
@@ -3243,12 +3248,37 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
             }
         }
         
-        // No match found
-        errorReporter_.error(
-            expr->getLocation(),
-            "No matching function signature for: " + expr->getName() + 
-            " with " + std::to_string(argTypes.size()) + " argument(s)"
-        );
+        // No match found — report all candidates to help the user diagnose the mismatch.
+        std::string msg = "No matching overload for: " + expr->getName() + "(";
+        for (size_t i = 0; i < argTypes.size(); ++i) {
+            if (i > 0) msg += ", ";
+            msg += typeToString(argTypes[i]);
+        }
+        msg += ")";
+        bool hasCandidates = false;
+        auto addCandidate = [&](const std::string& cname,
+                                const std::vector<std::unique_ptr<ast::Parameter>>& params,
+                                ast::Type* retTy) {
+            if (!hasCandidates) { msg += "\n  Candidates:"; hasCandidates = true; }
+            msg += "\n    " + cname + "(";
+            for (size_t i = 0; i < params.size(); ++i) {
+                if (i > 0) msg += ", ";
+                msg += params[i] ? typeToString(params[i]->getType()) : "?";
+            }
+            msg += ") -> " + typeToString(retTy);
+        };
+        for (Symbol* sym : functions) {
+            if (sym->getKind() == SymbolKind::Function) {
+                if (auto* fs = dynamic_cast<FunctionSymbol*>(sym))
+                    if (auto* f = fs->getFunction())
+                        addCandidate(f->getName(), f->getParameters(), f->getReturnType());
+            } else if (sym->getKind() == SymbolKind::Interaction) {
+                if (auto* is = dynamic_cast<InteractionSymbol*>(sym))
+                    if (auto* ia = is->getInteraction())
+                        addCandidate(ia->getName(), ia->getParameters(), ia->getReturnType());
+            }
+        }
+        errorReporter_.error(expr->getLocation(), msg);
         return nullptr;
     }
     

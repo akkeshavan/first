@@ -20,6 +20,8 @@ export PATH="/path/to/first/tools:$PATH"
 | `fir build` | Compile the project (uses `fir.json` and `main` entry). |
 | `fir run` | Build if needed, then run the executable. |
 
+> **Registry note:** `fir publish`, `fir search`, and `fir add` commands are planned but require the central registry at `registry.firstlang.dev`, which is not yet deployed. For now, **fir** supports local projects only. Package sharing requires copying source directly until the registry launches.
+
 ## Quick start
 
 ```bash

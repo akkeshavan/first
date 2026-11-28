@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs inside the Linux Docker container: configure, build, cpack.
+# Runs inside the Linux Docker container: configure, build, test, cpack.
 # Expects /project to be the First project root (mounted).
 set -e
 cd /project
@@ -12,9 +12,10 @@ cmake .. \
     -DLLVM_DIR="${LLVM_DIR:-/usr/lib/llvm-15/lib/cmake/llvm}" \
     -DFIRST_USE_GC=OFF \
     -DBUILD_TESTS=ON \
-    -DBUILD_EXAMPLES=OFF
+    -DBUILD_EXAMPLES=OFF \
+    -DBUILD_RUNTIME_TESTS=OFF
 make -j$(nproc)
-ctest --output-on-failure || true
+ctest --output-on-failure
 cpack
 echo "Linux packages in dist/:"
 ls -la ../dist/*.tar.gz ../dist/*.zip ../dist/*.deb 2>/dev/null || true

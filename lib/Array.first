@@ -71,3 +71,57 @@ export function take<T>(arr: Array<T>, n: Int) -> Array<T> {
 export function drop<T>(arr: Array<T>, n: Int) -> Array<T> {
   return arrayDrop(arr, n);
 }
+
+// zip: pair elements from two arrays up to the length of the shorter one.
+function zipHelper<T, U>(a: Array<T>, b: Array<U>, len: Int, i: Int,
+                         acc: Array<{ first: T, second: U }>) -> Array<{ first: T, second: U }> {
+  return if (i >= len) { acc } else {
+    let pair: { first: T, second: U } = { first: a[i], second: b[i] };
+    match insertAt(acc, pair, arrayLength(acc)) {
+      Some(newAcc) => zipHelper(a, b, len, i + 1, newAcc),
+      None => zipHelper(a, b, len, i + 1, acc)
+    }
+  };
+}
+
+export function zip<T, U>(a: Array<T>, b: Array<U>) -> Array<{ first: T, second: U }> {
+  let aLen = arrayLength(a);
+  let bLen = arrayLength(b);
+  let len = if (aLen <= bLen) { aLen } else { bLen };
+  return zipHelper(a, b, len, 0, []);
+}
+
+// sortBy: stable insertion sort ordered by cmp (cmp(a,b) < 0 means a comes before b).
+function insertSorted<T>(sorted: Array<T>, elem: T, cmp: function(T, T) -> Int, i: Int) -> Array<T> {
+  let n = arrayLength(sorted);
+  return if (i >= n) {
+    match insertAt(sorted, elem, n) {
+      Some(r) => r,
+      None => sorted
+    }
+  } else if (cmp(elem, sorted[i]) <= 0) {
+    match insertAt(sorted, elem, i) {
+      Some(r) => r,
+      None => sorted
+    }
+  } else {
+    insertSorted(sorted, elem, cmp, i + 1)
+  };
+}
+
+export function sortBy<T>(arr: Array<T>, cmp: function(T, T) -> Int) -> Array<T> {
+  return reduce(arr, [], function(sorted: Array<T>, cur: T) -> Array<T> {
+    return insertSorted(sorted, cur, cmp, 0);
+  });
+}
+
+// indexOf: find the first index where val occurs (requires T to implement Eq).
+function indexOfHelper<T : Eq>(arr: Array<T>, val: T, i: Int, n: Int) -> Option<Int> {
+  return if (i >= n) { none() } else if (arr[i] == val) { Some(i) } else {
+    indexOfHelper(arr, val, i + 1, n)
+  };
+}
+
+export function indexOf<T : Eq>(arr: Array<T>, val: T) -> Option<Int> {
+  return indexOfHelper(arr, val, 0, arrayLength(arr));
+}

@@ -167,6 +167,24 @@ char* first_unit_to_string(int64_t) {
     return strdup_heap("()");
 }
 
+char* first_fmt(const char* tmpl, int64_t n, const char** args) {
+    if (!tmpl) return strdup_heap("");
+    std::string result;
+    result.reserve(std::strlen(tmpl) + 64);
+    int64_t argIdx = 0;
+    for (const char* p = tmpl; *p; ++p) {
+        if (p[0] == '{' && p[1] == '}') {
+            if (argIdx < n && args && args[argIdx])
+                result += args[argIdx];
+            ++argIdx;
+            ++p; // skip '}'
+        } else {
+            result += *p;
+        }
+    }
+    return strdup_heap(result.c_str());
+}
+
 // --- JS-like string functions ---
 int64_t first_string_char_at(const char* s, int64_t index) {
     if (!s || index < 0) return -1;

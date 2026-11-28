@@ -120,6 +120,46 @@ for k in (sec if isinstance(sec,dict) else {}): print(k)
 PY
 }
 
+# ── fir.json validation ──────────────────────────────────────────────────────
+
+validate_fir_json() {
+  local json_file="$1"
+  if [[ ! -f "$json_file" ]]; then
+    echo "fir: fir.json not found at $json_file"
+    return 1
+  fi
+  py3 - "$json_file" <<'PY'
+import json, sys
+path = sys.argv[1]
+# Check parse
+try:
+    with open(path) as f:
+        d = json.load(f)
+except json.JSONDecodeError as e:
+    print(f"fir: fir.json parse error: {e}")
+    sys.exit(1)
+except Exception as e:
+    print(f"fir: cannot read fir.json: {e}")
+    sys.exit(1)
+# Check required fields
+errors = []
+for field in ("name", "version"):
+    if field not in d or not d[field]:
+        errors.append(f"  missing required field: \"{field}\"")
+    elif not isinstance(d[field], str):
+        errors.append(f"  field \"{field}\" must be a string")
+# Check optional field types
+for field, expected in (("description", str), ("author", str), ("license", str),
+                        ("main", str), ("dependencies", dict)):
+    if field in d and not isinstance(d[field], expected):
+        errors.append(f"  field \"{field}\" has wrong type (expected {expected.__name__})")
+if errors:
+    print("fir: fir.json schema errors:")
+    for e in errors: print(e)
+    sys.exit(1)
+PY
+}
+
 # ── fir.json helpers ─────────────────────────────────────────────────────────
 
 find_project_dir() {
@@ -329,6 +369,9 @@ EOF
 cmd_build() {
   local dir; dir="$(find_project_dir)"
   [[ -z "$dir" ]] && dir="$FIR_DIR"
+
+  # Validate fir.json schema (parse errors + required fields)
+  validate_fir_json "$dir/fir.json" || exit 1
 
   # Detect C++/CMake projects and bail out with a helpful message
   if [[ -f "$dir/CMakeLists.txt" ]]; then

@@ -150,6 +150,31 @@ else()
     message(FATAL_ERROR "ANTLR4 runtime not found. Please install antlr4-cpp-runtime")
 endif()
 
+# antlrcpp::downCast was added in ANTLR4 C++ runtime 4.9.3.
+# Ubuntu 22.04 ships libantlr4-runtime-dev 4.9.2 which is missing it.
+# Detect and generate a compatibility shim so generated code compiles on both.
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_INCLUDES "${ANTLR4_INCLUDE_DIR}")
+check_cxx_source_compiles("
+#include <antlr4-runtime.h>
+int main() { antlrcpp::downCast<antlr4::RuleContext*>((antlr4::RuleContext*)nullptr); return 0; }
+" ANTLR4_HAS_DOWNCAST)
+if(NOT ANTLR4_HAS_DOWNCAST)
+    set(_compat_hdr "${CMAKE_BINARY_DIR}/antlrcpp_compat.h")
+    file(WRITE "${_compat_hdr}"
+"#pragma once
+// Compatibility shim: antlrcpp::downCast added in ANTLR4 4.9.3 C++ runtime.
+// Ubuntu 22.04 ships libantlr4-runtime-dev 4.9.2 which is missing it.
+#ifndef ANTLRCPP_DOWNCAST_COMPAT
+#define ANTLRCPP_DOWNCAST_COMPAT
+namespace antlrcpp {
+template<typename T, typename S> T downCast(S* p) { return dynamic_cast<T>(p); }
+}
+#endif
+")
+    message(STATUS "antlrcpp::downCast not found in runtime — injecting compat shim")
+endif()
+
 # Generated lexer/parser library (ANTLR used only for lexing in the current
 # compiler pipeline; the hand-written parser lives in src/parser/parser.cpp).
 add_library(first_parser STATIC
@@ -162,6 +187,12 @@ target_include_directories(first_parser PUBLIC
     ${ANTLR4_GENERATED_DIR}
     ${ANTLR4_INCLUDE_DIR}
 )
+# Force-include the shim before every generated file when needed
+if(NOT ANTLR4_HAS_DOWNCAST)
+    target_compile_options(first_parser PRIVATE
+        "-include" "${CMAKE_BINARY_DIR}/antlrcpp_compat.h"
+    )
+endif()
 
 # Compiler source files
 set(COMPILER_SOURCES
@@ -283,6 +314,9 @@ if(APPLE)
 endif()
 if(UNIX AND NOT APPLE)
   list(APPEND CPACK_GENERATOR "DEB")
+  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "First Language <noreply@firstlang.dev>")
+  set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6 (>= 2.17), libstdc++6 (>= 9)")
 endif()
 include(CPack)
 

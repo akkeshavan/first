@@ -12,6 +12,10 @@ void  first_channel_send(void* channel, void* value);
 void* first_channel_recv(void* channel);
 // Returns NULL immediately if channel is empty (non-blocking try).
 void* first_channel_try_recv(void* channel);
+// Block until one of channels[0..n-1] has data; store value in *out.
+// Returns index of the ready channel (0..n-1).
+// If nonblocking != 0, returns -1 immediately when no channel has data.
+int   first_channel_select(void** channels, int n, void** out, int nonblocking);
 
 #ifdef __cplusplus
 }

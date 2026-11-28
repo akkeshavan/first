@@ -1,6 +1,9 @@
 #include <iostream>
+#include <fstream>
 #include <string>
 #include <filesystem>
+#include <cstdlib>
+#include <chrono>
 #include <llvm/Support/InitLLVM.h>
 #include "first/compiler.h"
 #include "first/error_reporter.h"
@@ -55,6 +58,7 @@ void printUsage(const char* programName) {
     std::cout << "Usage: " << programName << " [options] <source_file>\n";
     std::cout << "\nOptions:\n";
     std::cout << "  -o <file>        Output file: .o = object only; .ll = LLVM IR; else executable (object + link)\n";
+    std::cout << "  --eval <code>    Compile and run a snippet (wraps code in interaction main)\n";
     std::cout << "  --version, -v    Print version information\n";
     std::cout << "  --help, -h       Print this help message\n";
     std::cout << "  --verbose        Enable verbose output\n";
@@ -89,12 +93,13 @@ int main(int argc, char* argv[]) {
 
     std::string sourceFile;
     std::string outputFile;
+    std::string evalCode;
     bool verbose = false;
 
     // Parse command line arguments
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        
+
         if (arg == "--help" || arg == "-h") {
             printUsage(argv[0]);
             return 0;
@@ -103,6 +108,8 @@ int main(int argc, char* argv[]) {
             return 0;
         } else if (arg == "--verbose") {
             verbose = true;
+        } else if (arg == "--eval" && i + 1 < argc) {
+            evalCode = argv[++i];
         } else if (arg == "-o" && i + 1 < argc) {
             outputFile = argv[++i];
         } else if (arg.size() > 2 && arg.compare(0, 2, "-o") == 0) {
@@ -114,6 +121,50 @@ int main(int argc, char* argv[]) {
             printUsage(argv[0]);
             return 1;
         }
+    }
+
+    if (!evalCode.empty()) {
+        // --eval: wrap the snippet in an interaction main and compile + run it.
+        std::filesystem::path tmpDir = std::filesystem::temp_directory_path();
+        // Use a time-based unique subdirectory to avoid collisions between concurrent invocations.
+        auto now = std::chrono::system_clock::now().time_since_epoch().count();
+        std::filesystem::path evalDir = tmpDir / ("firstc_eval_" + std::to_string(now));
+        std::error_code ec;
+        std::filesystem::create_directories(evalDir, ec);
+        std::filesystem::path srcPath = evalDir / "eval.first";
+        std::filesystem::path binPath = evalDir / "eval";
+
+        {
+            std::ofstream out(srcPath);
+            out << "import \"Prelude\";\n\n";
+            out << "interaction main() -> Unit {\n";
+            out << "    " << evalCode << "\n";
+            out << "}\n";
+        }
+
+        first::Compiler compiler;
+        std::string exePath = getExecutablePath(argv[0]);
+        if (!exePath.empty()) {
+            std::string installLib = getInstallLibDir(exePath);
+            if (!installLib.empty()) compiler.setInstallLibPath(installLib);
+        }
+
+        bool ok = compiler.compileToIR(srcPath.string());
+        if (ok && !compiler.getErrorReporter().hasErrors()) {
+            std::string objPath = binPath.string() + ".o";
+            ok = compiler.writeObjectToFile(objPath);
+            if (ok) ok = compiler.linkToExecutable(objPath, binPath.string());
+        }
+
+        if (!ok || compiler.getErrorReporter().hasErrors()) {
+            compiler.getErrorReporter().printErrors();
+            std::filesystem::remove_all(evalDir);
+            return 1;
+        }
+
+        int ret = std::system(binPath.c_str());
+        std::filesystem::remove_all(evalDir);
+        return (ret == 0) ? 0 : 1;
     }
 
     if (sourceFile.empty()) {
