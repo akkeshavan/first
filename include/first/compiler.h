@@ -43,6 +43,10 @@ public:
     // looks here for stdlib modules (Prelude, etc.) so "firstc" works from any cwd after install.
     void setInstallLibPath(const std::string& path) { installLibPath_ = path; }
 
+    // Add an extra library search path (e.g. a fir package directory).
+    void addLibPath(const std::string& path) { extraLibPaths_.push_back(path); }
+    const std::vector<std::string>& getExtraLibPaths() const { return extraLibPaths_; }
+
     // When true, compileFromString runs module resolution, typecheck, and semantic checks
     // (and IR generation). Used by the test suite to exercise typecheck without writing IR.
     void setGenerateIR(bool b) { generateIR_ = b; }
@@ -79,7 +83,8 @@ public:
     bool linkRuntimeLibrary(const std::string& runtimeLibPath = "");
 
 private:
-    std::string installLibPath_;  // e.g. PREFIX/lib/first (empty = only cwd/FIRST_LIB_PATH)
+    std::string installLibPath_;        // e.g. PREFIX/lib/first (empty = only cwd/FIRST_LIB_PATH)
+    std::vector<std::string> extraLibPaths_;  // additional paths from addLibPath()
     std::unique_ptr<ErrorReporter> errorReporter_;
     std::unique_ptr<ast::Program> ast_;
     bool generateIR_;

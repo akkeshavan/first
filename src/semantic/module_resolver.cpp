@@ -176,6 +176,14 @@ std::string ModuleResolver::findModulePath(const std::string& moduleName) {
         pathsToTry.push_back(base + pathName + ".first");
     }
     
+    // Pattern 4c: Extra lib paths from --lib-path / fir package deps
+    for (const auto& extra : extraLibPaths_) {
+        std::string base = extra;
+        if (!base.empty() && base.back() != '/' && base.back() != '\\') base += '/';
+        pathsToTry.push_back(base + cleanName + ".first");
+        pathsToTry.push_back(base + pathName + ".first");
+    }
+
     // Pattern 5: FIRST_LIB_PATH (e.g. fir sets this so "Prelude" is found from any cwd)
     const char* libPath = std::getenv("FIRST_LIB_PATH");
     if (libPath && libPath[0] != '\0') {
@@ -200,6 +208,10 @@ std::string ModuleResolver::findModulePath(const std::string& moduleName) {
 
 void ModuleResolver::setInstallLibPath(const std::string& path) {
     installLibPath_ = path;
+}
+
+void ModuleResolver::addLibPath(const std::string& path) {
+    extraLibPaths_.push_back(path);
 }
 
 void ModuleResolver::registerModule(const std::string& moduleName, ast::Program* program) {
@@ -282,6 +294,8 @@ ast::Program* ModuleResolver::loadModule(const std::string& moduleName, const st
     if (!installLibPath_.empty()) {
         moduleCompiler->setInstallLibPath(installLibPath_);
     }
+    for (const auto& p : extraLibPaths_)
+        moduleCompiler->addLibPath(p);
     // Enable type checking (but not IR generation) so that inferred type args
     // set by the type checker are available when we later generate IR for the module.
     // resolveModules=false prevents recursive module loading and IR generation.

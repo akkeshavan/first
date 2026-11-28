@@ -62,6 +62,7 @@ void printUsage(const char* programName) {
     std::cout << "  --check <decl>   Type-check a theorem/function declaration without running it\n";
     std::cout << "  --version, -v    Print version information\n";
     std::cout << "  --help, -h       Print this help message\n";
+    std::cout << "  --lib-path <dir>  Add a library search path (repeatable)\n";
     std::cout << "  --verbose        Enable verbose output\n";
     std::cout << "\n";
 }
@@ -97,6 +98,7 @@ int main(int argc, char* argv[]) {
     std::string evalCode;
     std::string checkCode;
     bool verbose = false;
+    std::vector<std::string> libPaths;
 
     // Parse command line arguments
     for (int i = 1; i < argc; ++i) {
@@ -110,6 +112,8 @@ int main(int argc, char* argv[]) {
             return 0;
         } else if (arg == "--verbose") {
             verbose = true;
+        } else if (arg == "--lib-path" && i + 1 < argc) {
+            libPaths.push_back(argv[++i]);
         } else if (arg == "--eval" && i + 1 < argc) {
             evalCode = argv[++i];
         } else if (arg == "--check" && i + 1 < argc) {
@@ -152,6 +156,7 @@ int main(int argc, char* argv[]) {
             std::string installLib = getInstallLibDir(exePath);
             if (!installLib.empty()) compiler.setInstallLibPath(installLib);
         }
+        for (const auto& p : libPaths) compiler.addLibPath(p);
 
         bool ok = compiler.compileToIR(srcPath.string());
         if (ok && !compiler.getErrorReporter().hasErrors()) {
@@ -192,6 +197,7 @@ int main(int argc, char* argv[]) {
             std::string installLib = getInstallLibDir(exePath);
             if (!installLib.empty()) compiler.setInstallLibPath(installLib);
         }
+        for (const auto& p : libPaths) compiler.addLibPath(p);
 
         bool ok = compiler.compileToIR(srcPath.string());
         std::filesystem::remove_all(checkDir);
@@ -217,6 +223,7 @@ int main(int argc, char* argv[]) {
         std::string installLib = getInstallLibDir(exePath);
         if (!installLib.empty()) compiler.setInstallLibPath(installLib);
     }
+    for (const auto& p : libPaths) compiler.addLibPath(p);
 
     if (verbose) {
         std::cout << "Compiling: " << sourceFile << "\n";

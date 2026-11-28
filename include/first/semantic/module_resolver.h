@@ -65,9 +65,14 @@ public:
     void setInstallLibPath(const std::string& path);
     std::string getInstallLibPath() const { return installLibPath_; }
 
+    // Add an extra library search path (e.g. from --lib-path or fir.json deps).
+    void addLibPath(const std::string& path);
+    std::vector<std::string> getExtraLibPaths() const { return extraLibPaths_; }
+
 private:
     ErrorReporter& errorReporter_;
-    std::string installLibPath_;  // e.g. PREFIX/lib/first (empty = not set)
+    std::string installLibPath_;        // e.g. PREFIX/lib/first (empty = not set)
+    std::vector<std::string> extraLibPaths_;  // additional paths from --lib-path
     std::unordered_map<std::string, ast::Program*> modules_;
     std::set<std::string> loadedModules_; // Track which modules were loaded (have compilers)
     std::vector<std::string> importStack_; // Track import chain for circular dependency detection

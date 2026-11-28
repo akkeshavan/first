@@ -247,6 +247,11 @@ target_link_libraries(firstc
 # Ensure first_runtime is built when building firstc (needed for fir build / linking user programs)
 add_dependencies(firstc first_runtime)
 
+# fir package manager (stdlib only — no LLVM/ANTLR dependency)
+add_executable(fir src/fir/main.cpp)
+target_include_directories(fir PRIVATE ${CMAKE_SOURCE_DIR}/include)
+set_target_properties(fir PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+
 # Test suite
 if(BUILD_TESTS)
     enable_testing()
@@ -259,7 +264,7 @@ if(BUILD_EXAMPLES)
 endif()
 
 # Installation (component "first" so productbuild .pkg has payload)
-install(TARGETS firstc DESTINATION bin COMPONENT first)
+install(TARGETS firstc fir DESTINATION bin COMPONENT first)
 # Stdlib (Prelude.first, etc.) next to binary scheme: PREFIX/lib/first/
 install(DIRECTORY lib/ DESTINATION lib/first COMPONENT first)
 

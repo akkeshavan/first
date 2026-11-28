@@ -258,6 +258,8 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
             if (!installLibPath_.empty()) {
                 moduleResolver->setInstallLibPath(installLibPath_);
             }
+            for (const auto& p : extraLibPaths_)
+                moduleResolver->addLibPath(p);
             // Register current module first
             moduleResolver->registerModule(ast_->getModuleName().empty() ? "main" : ast_->getModuleName(), ast_.get());
             moduleResolver->clearImportStack();
