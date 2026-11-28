@@ -1,6 +1,6 @@
 # Chapter 17: Concurrency and async model
 
-First provides **concurrency and asynchronous** constructs so you can run work in the background and wait for results without blocking. This chapter describes the **async/await** model (promises), the **spawn/join** model (tasks), and the **select** construct for channel-based concurrency. **Spawn/join** and **async/await** are implemented: the runtime runs the spawned or async computation in a separate thread and **join** / **await** block until the result is ready. **Select** on channels is parsed and type-checked; channel creation and full select semantics are planned for future releases.
+First provides **concurrency and asynchronous** constructs so you can run work in the background and wait for results without blocking. This chapter describes the **async/await** model (promises), the **spawn/join** model (tasks), and the **select** construct for channel-based concurrency. All three are fully implemented: the runtime runs spawned/async computations in separate threads; **join** / **await** block until the result is ready; and **select** blocks on multiple channels and wakes up as soon as one becomes ready.
 
 ---
 
@@ -117,13 +117,20 @@ select {
 - **Send:** `channelExpr <- valueExpr: statement` — wait until the channel can accept a value, send **valueExpr**, then execute **statement**.
 - **Default:** `else: statement` — run **statement** if no other branch is ready (e.g. to avoid blocking).
 
-Channel types use **Channel&lt;T&gt;** (see the language specification). Creating channels and the full semantics of **select** are part of the planned concurrency runtime; the compiler currently parses and type-checks **select**, but the runtime may stub it (e.g. run the first branch or the **else** branch).
+Channel types use **Channel&lt;T&gt;** (see the language specification). Channels are created with `channel()` and the runtime's **select** uses a blocking condvar-based implementation: all receive branches register with their channels; the first channel to deliver a value atomically claims the waiter and the matching branch runs.
 
-**Example (syntax only; channels may be stubbed):**
+**Example:**
 
 ```first
-select {
-    else: println("No channel ready (stub)");
+interaction main() -> Unit {
+    let ch1 = channel();
+    let ch2 = channel();
+    ch1 <- 42;
+    select {
+        <- ch1 => v: println("ch1: " + intToString(v));
+        <- ch2 => v: println("ch2: " + intToString(v));
+        else: println("No channel ready");
+    }
 }
 ```
 

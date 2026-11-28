@@ -474,10 +474,16 @@ void IRGenerator::visitInteractionDecl(ast::InteractionDecl* node) {
         );
         return;
     }
-    
+
+    // The C entry point must be `int main()`. Promote void @main to i32 @main.
+    generatingMainEntry_ = (funcName == "main" && module_->getName() == "main" && returnType->isVoidTy());
+    if (generatingMainEntry_) {
+        returnType = llvm::Type::getInt32Ty(context_);
+    }
+
     // Create function type
     llvm::FunctionType* funcType = llvm::FunctionType::get(returnType, paramTypes, false);
-    
+
     // Determine linkage: exported interactions are externally visible,
     // non-exported are internal (unless they're in the main module).
     // Signature (bodyless) interactions must be ExternalLinkage — LLVM requires
@@ -607,6 +613,7 @@ void IRGenerator::visitInteractionDecl(ast::InteractionDecl* node) {
     }
 
     currentInteractionDecl_ = nullptr;
+    generatingMainEntry_ = false;
     exitFunction();
 }
 
@@ -849,8 +856,8 @@ void IRGenerator::visitPropagateExpr(ast::PropagateExpr* node) {
 }
 
 void IRGenerator::visitByExpr(ast::ByExpr* node) {
-    // Proof terms have no runtime content — emit true (i64 1).
-    currentValue_ = llvm::ConstantInt::get(context_, llvm::APInt(64, 1, true));
+    // Proof terms have no runtime content — emit true (i1).
+    currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt1Ty(context_), 1);
 }
 
 void IRGenerator::visitForInStmt(ast::ForInStmt* node) {
@@ -1105,16 +1112,20 @@ llvm::Type* IRGenerator::convertParameterizedType(ast::ParameterizedType* type) 
 
     // Optional/union T | null: use the non-null type so match (Cons => h, Nil => null) returns i64 (null -> 0)
     if (typeArgs.size() == 2) {
-        ast::Type* valueType = nullptr;
+        // Only trigger the T|Null optional pattern when exactly one arg is Null and one is not.
+        // Vec<T, n> has two non-Null args (T and $nat_ref:n) and must NOT be matched here.
+        ast::Type* nullArg = nullptr;
+        ast::Type* valueArg = nullptr;
         for (const auto& a : typeArgs) {
             if (!a.get()) continue;
             auto* p = dynamic_cast<ast::PrimitiveType*>(a.get());
-            if (p && p->getKind() == ast::PrimitiveType::Kind::Null) continue;
-            valueType = a.get();
-            break;
+            if (p && p->getKind() == ast::PrimitiveType::Kind::Null)
+                nullArg = a.get();
+            else
+                valueArg = a.get();
         }
-        if (valueType) {
-            llvm::Type* vt = convertType(valueType);
+        if (nullArg && valueArg) {
+            llvm::Type* vt = convertType(valueArg);
             if (vt) return vt;
         }
     }
@@ -1267,6 +1278,14 @@ static llvm::Function* getOrCreateChannelTryRecv(llvm::Module* mod, llvm::LLVMCo
     llvm::Type* ptrTy = llvm::PointerType::get(ctx, 0);
     auto* ft = llvm::FunctionType::get(ptrTy, {ptrTy}, false);
     return getOrCreateChannelFn(mod, ctx, "first_channel_try_recv", ft);
+}
+// first_channel_select(channels: ptr, n: i32, out: ptr, nonblocking: i32) -> i32
+static llvm::Function* getOrCreateChannelSelect(llvm::Module* mod, llvm::LLVMContext& ctx) {
+    if (auto* f = mod->getFunction("first_channel_select")) return f;
+    llvm::Type* ptrTy = llvm::PointerType::get(ctx, 0);
+    llvm::Type* i32Ty = llvm::Type::getInt32Ty(ctx);
+    auto* ft = llvm::FunctionType::get(i32Ty, {ptrTy, i32Ty, ptrTy, i32Ty}, false);
+    return llvm::Function::Create(ft, llvm::Function::ExternalLinkage, "first_channel_select", mod);
 }
 
 llvm::Function* IRGenerator::createTaskThunk(ast::Expr* operand) {
@@ -2709,9 +2728,12 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
         if (it != arrayMetadata_.end()) {
             if (it->second.lengthAlloca)
                 return builder_->CreateLoad(i64, it->second.lengthAlloca, "arraylen_dyn");
-            return builder_->getInt64(static_cast<int64_t>(it->second.size));
+            // Known static size: return constant (also handles empty literal []).
+            if (it->second.size > 0 || it->second.alloca)
+                return builder_->getInt64(static_cast<int64_t>(it->second.size));
+            // size==0 and no alloca: unknown-size parameter, fall through to runtime call.
         }
-        // No metadata: call runtime first_array_length(ptr, 0)
+        // No metadata or unknown size: call runtime first_array_length(ptr, 0)
         llvm::Function* flen = module_->getFunction("first_array_length");
         if (!flen) {
             flen = llvm::Function::Create(
@@ -2930,14 +2952,35 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
         return builder_->CreateBitCast(structPtr, i8ptr, "option_some_val");
     };
     if (funcName == "insertAt" && args.size() == 3) {
+        // Derive element LLVM type. inferredTypeArgs is set by type checker only when the
+        // call site was type-checked (not for functions in imported modules). Fall back to
+        // array metadata or the element arg's direct LLVM type.
+        llvm::Type* elemLlvm = nullptr;
         const auto& insertInferred = expr->getInferredTypeArgs();
-        if (insertInferred.empty() || !insertInferred[0]) return nullptr;
-        ast::Type* elemType = insertInferred[0].get();
-        if (currentTypeSubst_) {
-            auto sub = substituteType(elemType, *currentTypeSubst_);
-            if (sub) elemType = sub.get();
+        if (!insertInferred.empty() && insertInferred[0]) {
+            ast::Type* elemType = insertInferred[0].get();
+            std::unique_ptr<ast::Type> insertElemSubStorage;
+            if (currentTypeSubst_) {
+                insertElemSubStorage = substituteType(elemType, *currentTypeSubst_);
+                if (insertElemSubStorage) elemType = insertElemSubStorage.get();
+            }
+            elemLlvm = convertType(elemType);
         }
-        llvm::Type* elemLlvm = convertType(elemType);
+        if (!elemLlvm) {
+            // Try array metadata for args[0]
+            llvm::Value* arrV = args[0];
+            auto metaIt = arrayMetadata_.find(arrV);
+            if (metaIt == arrayMetadata_.end()) {
+                if (auto* li = llvm::dyn_cast<llvm::LoadInst>(arrV))
+                    metaIt = arrayMetadata_.find(li->getPointerOperand());
+            }
+            if (metaIt != arrayMetadata_.end() && metaIt->second.elementType)
+                elemLlvm = metaIt->second.elementType;
+        }
+        if (!elemLlvm) {
+            // Last resort: use element arg's direct LLVM type (works for primitives).
+            elemLlvm = args[1]->getType();
+        }
         if (!elemLlvm) return nullptr;
         uint64_t elemSize = DL.getTypeAllocSize(elemLlvm);
         llvm::Value* arrPtr = args[0];
@@ -2954,10 +2997,12 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
             const ArrayMetadata& meta = lenMetaIt->second;
             if (meta.lengthAlloca) {
                 lenVal = builder_->CreateLoad(i64, meta.lengthAlloca, "arrlen");
-            } else {
+            } else if (meta.size > 0 || meta.alloca) {
                 lenVal = builder_->getInt64(static_cast<int64_t>(meta.size));
             }
-        } else {
+            // else size==0 and no alloca: unknown-size parameter, fall through to runtime.
+        }
+        if (!lenVal) {
             llvm::Function* flen = module_->getFunction("first_array_length");
             if (!flen) {
                 flen = llvm::Function::Create(
@@ -2968,7 +3013,16 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
         }
         llvm::Value* posVal = args[2];
         llvm::AllocaInst* valueSlot = builder_->CreateAlloca(elemLlvm, nullptr, "insert_value");
-        builder_->CreateStore(args[1], valueSlot);
+        // Store element value: for primitive types args[1] IS the value; for heap-boxed
+        // structs/records args[1] is a pointer to the data — load it first.
+        if (args[1]->getType() == elemLlvm) {
+            builder_->CreateStore(args[1], valueSlot);
+        } else if (args[1]->getType()->isPointerTy() && !elemLlvm->isPointerTy()) {
+            llvm::Value* loaded = builder_->CreateLoad(elemLlvm, args[1], "elem_load");
+            builder_->CreateStore(loaded, valueSlot);
+        } else {
+            builder_->CreateStore(args[1], valueSlot);
+        }
         llvm::Function* fn = module_->getFunction("first_array_insert_at");
         if (!fn) fn = llvm::Function::Create(
             llvm::FunctionType::get(i8ptr, {i8ptr, i64, i64, i8ptr, llvm::Type::getInt64Ty(context_)}, false),
@@ -3016,9 +3070,10 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
         const auto& deleteInferred = expr->getInferredTypeArgs();
         if (deleteInferred.empty() || !deleteInferred[0]) return nullptr;
         ast::Type* elemType = deleteInferred[0].get();
+        std::unique_ptr<ast::Type> deleteElemSubStorage;
         if (currentTypeSubst_) {
-            auto sub = substituteType(elemType, *currentTypeSubst_);
-            if (sub) elemType = sub.get();
+            deleteElemSubStorage = substituteType(elemType, *currentTypeSubst_);
+            if (deleteElemSubStorage) elemType = deleteElemSubStorage.get();
         }
         llvm::Type* elemLlvm = convertType(elemType);
         if (!elemLlvm) return nullptr;
@@ -3823,8 +3878,12 @@ void IRGenerator::generateReturnStmt(ast::ReturnStmt* stmt) {
             );
         }
     } else {
-        // Void return (no value)
-        builder_->CreateRetVoid();
+        // Void return (no value); if this is the C entry point, return i32 0 instead.
+        if (generatingMainEntry_) {
+            builder_->CreateRet(llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 0));
+        } else {
+            builder_->CreateRetVoid();
+        }
     }
 }
 
@@ -5167,6 +5226,13 @@ void IRGenerator::bindPatternVariables(ast::Pattern* pattern, llvm::Value* value
             for (size_t j = 0; j < argPatterns.size(); ++j) {
                 ast::Type* resolved = resolveArgType(argTypes[j].get());
                 llvm::Type* ft = convertType(resolved);
+                // When scrutineeSubst is empty (imported module, unresolved generic) but the
+                // scrutinee has array metadata, the payload is a pointer type, not a scalar.
+                if (ft && !ft->isPointerTy() && scrutineeSubst.empty()) {
+                    auto mit = arrayMetadata_.find(value);
+                    if (mit == arrayMetadata_.end()) mit = arrayMetadata_.find(adtPtr);
+                    if (mit != arrayMetadata_.end()) ft = ptrTy;
+                }
                 fieldTypes.push_back(ft ? ft : ptrTy);
             }
         } else {
@@ -5351,6 +5417,17 @@ void IRGenerator::bindPatternVariables(ast::Pattern* pattern, llvm::Value* value
             } else {
                 // Single scalar (e.g. Term(Int)): payload is pointer to struct { scalar }; load the scalar.
                 llvm::Type* scalarTy = convertType(argType);
+                // When scrutineeSubst is empty (imported module function not type-checked) but the
+                // scrutinee has array metadata (e.g. from insertAt), the Option wraps an array
+                // pointer. Override scalarTy to ptr so the load type matches what was stored,
+                // preventing double-indirection in the recursive call.
+                if (scalarTy && !scalarTy->isPointerTy() && scrutineeSubst.empty()) {
+                    auto mit = arrayMetadata_.find(value);
+                    if (mit == arrayMetadata_.end()) mit = arrayMetadata_.find(adtPtr);
+                    if (mit != arrayMetadata_.end()) {
+                        scalarTy = llvm::PointerType::get(context_, 0);
+                    }
+                }
                 if (scalarTy) {
                     llvm::StructType* singleFieldTy = createStructTypeSafe(context_, std::vector<llvm::Type*>{scalarTy});
                     llvm::Value* structPtr = builder_->CreateBitCast(payloadPtr, llvm::PointerType::get(context_, 0), "scalarstructptr");
@@ -6060,10 +6137,21 @@ llvm::Value* IRGenerator::evaluateArrayIndex(ast::ArrayIndexExpr* expr) {
     llvm::Value* sizeVal = nullptr;
     if (metadata.lengthAlloca) {
         sizeVal = builder_->CreateLoad(llvm::Type::getInt64Ty(context_), metadata.lengthAlloca, "arrlen");
-    } else {
+    } else if (arraySize > 0 || metadata.alloca) {
+        // Known static size (literal array or stack-backed array).
         sizeVal = llvm::ConstantInt::get(context_, llvm::APInt(64, arraySize));
+    } else {
+        // Unknown size (e.g. Array/Vec function parameter): query at runtime.
+        llvm::Function* flen = module_->getFunction("first_array_length");
+        if (!flen) {
+            flen = llvm::Function::Create(
+                llvm::FunctionType::get(llvm::Type::getInt64Ty(context_),
+                    {llvm::PointerType::get(context_, 0), llvm::Type::getInt64Ty(context_)}, false),
+                llvm::Function::ExternalLinkage, "first_array_length", module_.get());
+        }
+        sizeVal = builder_->CreateCall(flen, {arrayValue, builder_->getInt64(0)}, "arrlen");
     }
-    
+
     llvm::BasicBlock* inBoundsBB = llvm::BasicBlock::Create(context_, "inbounds", currentFunction_);
     llvm::BasicBlock* outOfBoundsBB = llvm::BasicBlock::Create(context_, "outofbounds", currentFunction_);
     llvm::BasicBlock* continueBB = llvm::BasicBlock::Create(context_, "boundscont", currentFunction_);
@@ -6284,32 +6372,44 @@ void IRGenerator::generateForInStmt(ast::ForInStmt* stmt) {
         return;
     }
 
-    // Case 2: Array - iterate over indices
+    // Case 2: Array - iterate using array metadata (heap-backed or stack-backed)
     llvm::Value* arrayVal = evaluateExpr(iterable);
     if (!arrayVal) {
         errorReporter_.error(stmt->getLocation(), "Failed to evaluate iterable");
         return;
     }
-    auto resolveArrayMeta = [this](llvm::Value* v) -> std::pair<llvm::AllocaInst*, int64_t> {
-        auto it = arrayMetadata_.find(v);
-        if (it != arrayMetadata_.end())
-            return {it->second.alloca, static_cast<int64_t>(it->second.size)};
-        if (auto* load = llvm::dyn_cast<llvm::LoadInst>(v)) {
+
+    // Resolve array metadata (direct or through a load)
+    ArrayMetadata* meta = nullptr;
+    {
+        auto it = arrayMetadata_.find(arrayVal);
+        if (it != arrayMetadata_.end()) {
+            meta = &it->second;
+        } else if (auto* load = llvm::dyn_cast<llvm::LoadInst>(arrayVal)) {
             it = arrayMetadata_.find(load->getPointerOperand());
-            if (it != arrayMetadata_.end())
-                return {it->second.alloca, static_cast<int64_t>(it->second.size)};
+            if (it != arrayMetadata_.end()) meta = &it->second;
         }
-        for (const auto& p : localVars_) {
-            it = arrayMetadata_.find(p.second);
-            if (it != arrayMetadata_.end())
-                return {it->second.alloca, static_cast<int64_t>(it->second.size)};
-        }
-        return {nullptr, 0};
-    };
-    auto [baseAlloca, len] = resolveArrayMeta(arrayVal);
-    if (!baseAlloca || len <= 0) {
+    }
+    if (!meta || !meta->elementType) {
         errorReporter_.error(stmt->getLocation(), "for-in over non-array or array without metadata");
         return;
+    }
+
+    llvm::Type* elemTy = meta->elementType;
+
+    // Determine array length (compile-time or runtime)
+    llvm::Value* lenVal = nullptr;
+    if (meta->lengthAlloca) {
+        lenVal = builder_->CreateLoad(i64, meta->lengthAlloca, "for.len");
+    } else if (meta->size > 0) {
+        lenVal = builder_->getInt64(static_cast<int64_t>(meta->size));
+    } else {
+        llvm::Function* flen = module_->getFunction("first_array_length");
+        if (!flen)
+            flen = llvm::Function::Create(
+                llvm::FunctionType::get(i64, {i8ptr, i64}, false),
+                llvm::Function::ExternalLinkage, "first_array_length", module_.get());
+        lenVal = builder_->CreateCall(flen, {arrayVal, builder_->getInt64(0)}, "for.len");
     }
 
     llvm::AllocaInst* idxAlloca = builder_->CreateAlloca(i64, nullptr, "for.idx");
@@ -6322,14 +6422,19 @@ void IRGenerator::generateForInStmt(ast::ForInStmt* stmt) {
     builder_->CreateBr(condBB);
     builder_->SetInsertPoint(condBB);
     llvm::Value* idx = builder_->CreateLoad(i64, idxAlloca, "idx");
-    llvm::Value* cmp = builder_->CreateICmpSLT(idx, builder_->getInt64(len), "for.cmp");
+    llvm::Value* cmp = builder_->CreateICmpSLT(idx, lenVal, "for.cmp");
     builder_->CreateCondBr(cmp, bodyBB, exitBB);
 
     builder_->SetInsertPoint(bodyBB);
-    llvm::Type* elemTy = arrayMetadata_[baseAlloca].elementType;
-    llvm::Type* arrTy = baseAlloca->getAllocatedType();
-    llvm::Value* elemPtr = builder_->CreateGEP(arrTy, baseAlloca,
-        {builder_->getInt64(0), idx}, "elem.ptr");
+    llvm::Value* elemPtr;
+    if (meta->alloca) {
+        // Stack-backed array: GEP into the array struct
+        llvm::ArrayType* arrType = llvm::ArrayType::get(elemTy, static_cast<uint64_t>(meta->size));
+        elemPtr = builder_->CreateGEP(arrType, meta->alloca, {builder_->getInt64(0), idx}, "elem.ptr");
+    } else {
+        // Heap-backed array: arrayVal points directly to element data
+        elemPtr = builder_->CreateGEP(elemTy, arrayVal, idx, "elem.ptr");
+    }
     llvm::Value* elemVal = builder_->CreateLoad(elemTy, elemPtr, "elem");
     llvm::AllocaInst* elemAlloca = builder_->CreateAlloca(elemTy, nullptr, varName);
     builder_->CreateStore(elemVal, elemAlloca);
@@ -6350,48 +6455,88 @@ void IRGenerator::generateSelectStmt(ast::SelectStmt* stmt) {
     const auto& branches = stmt->getBranches();
     if (branches.empty()) return;
 
+    llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
+    llvm::Type* i32Ty = llvm::Type::getInt32Ty(context_);
+    llvm::Type* i64Ty = llvm::Type::getInt64Ty(context_);
+
     ast::SelectBranch* elseBranch = nullptr;
     for (const auto& b : branches)
         if (b->getKind() == ast::SelectBranch::Kind::Else) { elseBranch = b.get(); break; }
 
-    llvm::BasicBlock* doneBB   = llvm::BasicBlock::Create(context_, "select.done",   currentFunction_);
-    llvm::BasicBlock* headerBB = llvm::BasicBlock::Create(context_, "select.header", currentFunction_);
-    builder_->CreateBr(headerBB);
+    // Collect receive branches
+    std::vector<ast::SelectBranch*> recvBranches;
+    for (const auto& b : branches)
+        if (b->getKind() == ast::SelectBranch::Kind::Receive && b->getChannelExpr())
+            recvBranches.push_back(b.get());
 
-    // For each receive branch, build: try_recv -> if null goto nextBB else hitBB
-    // Chain the nextBBs; the last one either runs else or loops back to headerBB.
-    llvm::BasicBlock* checkBB = headerBB;
+    int n = static_cast<int>(recvBranches.size());
 
-    for (size_t i = 0; i < branches.size(); ++i) {
-        ast::SelectBranch* branch = branches[i].get();
-        if (branch->getKind() != ast::SelectBranch::Kind::Receive) continue;
-        if (!branch->getChannelExpr()) continue;
+    llvm::BasicBlock* doneBB = llvm::BasicBlock::Create(context_, "select.done", currentFunction_);
 
-        builder_->SetInsertPoint(checkBB);
-        llvm::Value* ch = evaluateExpr(branch->getChannelExpr());
-        if (!ch) continue;
+    // Hoist allocas for channel array and output slot into the entry block
+    llvm::BasicBlock& entryBlock = currentFunction_->getEntryBlock();
+    llvm::ArrayType* arrTy = llvm::ArrayType::get(ptrTy, n > 0 ? n : 1);
+    llvm::AllocaInst* chArr = new llvm::AllocaInst(arrTy, 0, nullptr, llvm::Align(8),
+                                                    "sel.chans", &*entryBlock.getFirstInsertionPt());
+    llvm::AllocaInst* outSlot = new llvm::AllocaInst(ptrTy, 0, nullptr, llvm::Align(8),
+                                                      "sel.out", &*entryBlock.getFirstInsertionPt());
 
-        llvm::Function* tryRecv = getOrCreateChannelTryRecv(module_.get(), context_);
-        llvm::Value* rawVal = builder_->CreateCall(tryRecv, {ch}, "sel.try");
-        llvm::Value* notNull = builder_->CreateICmpNE(
-            rawVal, llvm::ConstantPointerNull::get(llvm::PointerType::get(context_, 0)), "sel.got");
+    llvm::PointerType* ptrTyCast = llvm::cast<llvm::PointerType>(ptrTy);
+    // Store null into output slot and fill channel array
+    builder_->CreateStore(llvm::ConstantPointerNull::get(ptrTyCast), outSlot);
+    for (int i = 0; i < n; i++) {
+        llvm::Value* ch = evaluateExpr(recvBranches[i]->getChannelExpr());
+        if (!ch) ch = llvm::ConstantPointerNull::get(ptrTyCast);
+        llvm::Value* slot = builder_->CreateConstGEP2_32(arrTy, chArr, 0, i, "sel.ch.slot");
+        builder_->CreateStore(ch, slot);
+    }
 
-        llvm::BasicBlock* hitBB  = llvm::BasicBlock::Create(context_, "select.hit."  + std::to_string(i), currentFunction_);
-        llvm::BasicBlock* nextBB = llvm::BasicBlock::Create(context_, "select.next." + std::to_string(i), currentFunction_);
-        builder_->CreateCondBr(notNull, hitBB, nextBB);
+    // Cast chArr to ptr for the runtime call
+    llvm::Value* chArrPtr = builder_->CreateBitCast(chArr, ptrTy, "sel.chans.ptr");
+
+    int nonblocking = (elseBranch != nullptr) ? 1 : 0;
+    llvm::Function* selectFn = getOrCreateChannelSelect(module_.get(), context_);
+    llvm::Value* idx = builder_->CreateCall(
+        selectFn,
+        {chArrPtr, llvm::ConstantInt::get(i32Ty, n), outSlot, llvm::ConstantInt::get(i32Ty, nonblocking)},
+        "sel.idx");
+
+    // If nonblocking and idx == -1 → else branch
+    llvm::BasicBlock* dispatchBB = llvm::BasicBlock::Create(context_, "select.dispatch", currentFunction_);
+    if (elseBranch) {
+        llvm::BasicBlock* elseBB = llvm::BasicBlock::Create(context_, "select.else", currentFunction_);
+        llvm::Value* isNeg = builder_->CreateICmpEQ(idx, llvm::ConstantInt::get(i32Ty, -1), "sel.none");
+        builder_->CreateCondBr(isNeg, elseBB, dispatchBB);
+        builder_->SetInsertPoint(elseBB);
+        if (elseBranch->getStatement()) generateStatement(elseBranch->getStatement());
+        if (!builder_->GetInsertBlock()->getTerminator()) builder_->CreateBr(doneBB);
+    } else {
+        builder_->CreateBr(dispatchBB);
+    }
+
+    // Switch dispatch: idx → per-branch hit block
+    builder_->SetInsertPoint(dispatchBB);
+    llvm::BasicBlock* defaultBB = llvm::BasicBlock::Create(context_, "select.default", currentFunction_);
+    llvm::SwitchInst* sw = builder_->CreateSwitch(idx, defaultBB, n);
+
+    // defaultBB: unreachable (select blocked until a channel was ready)
+    builder_->SetInsertPoint(defaultBB);
+    builder_->CreateUnreachable();
+
+    for (int i = 0; i < n; i++) {
+        llvm::BasicBlock* hitBB = llvm::BasicBlock::Create(context_, "select.hit." + std::to_string(i), currentFunction_);
+        sw->addCase(llvm::cast<llvm::ConstantInt>(llvm::ConstantInt::get(i32Ty, i)), hitBB);
 
         builder_->SetInsertPoint(hitBB);
+        llvm::Value* rawVal = builder_->CreateAlignedLoad(ptrTy, outSlot, llvm::Align(8), "sel.raw");
+
+        ast::SelectBranch* branch = recvBranches[i];
         if (!branch->getVarName().empty()) {
-            // Bind received value to variable
             llvm::AllocaInst* existing = getVariable(branch->getVarName());
             if (!existing) {
-                // Hoist alloca to the function entry block
-                llvm::Type* elemTy = llvm::Type::getInt64Ty(context_);
-                llvm::BasicBlock& entryBlock = currentFunction_->getEntryBlock();
-                llvm::IRBuilder<> entryBuilder(&entryBlock, entryBlock.getFirstInsertionPt());
-                existing = new llvm::AllocaInst(elemTy, 0, nullptr, llvm::Align(8),
+                existing = new llvm::AllocaInst(i64Ty, 0, nullptr, llvm::Align(8),
                                                 branch->getVarName(), &*entryBlock.getFirstInsertionPt());
-                setVariable(branch->getVarName(), existing, elemTy);
+                setVariable(branch->getVarName(), existing, i64Ty);
             }
             llvm::Type* varTy = existing->getAllocatedType();
             llvm::Value* val = varTy->isPointerTy()
@@ -6400,20 +6545,7 @@ void IRGenerator::generateSelectStmt(ast::SelectStmt* stmt) {
             builder_->CreateAlignedStore(val, existing, llvm::Align(8));
         }
         if (branch->getStatement()) generateStatement(branch->getStatement());
-        if (!builder_->GetInsertBlock()->getTerminator())
-            builder_->CreateBr(doneBB);
-
-        checkBB = nextBB;
-    }
-
-    // After all receive branches: else or spin back to header
-    builder_->SetInsertPoint(checkBB);
-    if (elseBranch && elseBranch->getStatement()) {
-        generateStatement(elseBranch->getStatement());
-        if (!builder_->GetInsertBlock()->getTerminator())
-            builder_->CreateBr(doneBB);
-    } else {
-        builder_->CreateBr(headerBB); // spin: retry until a channel is ready
+        if (!builder_->GetInsertBlock()->getTerminator()) builder_->CreateBr(doneBB);
     }
 
     builder_->SetInsertPoint(doneBB);

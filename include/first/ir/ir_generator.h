@@ -169,6 +169,9 @@ private:
     // True when evaluating an expression whose value will be returned with no further computation
     // (return expr, or case body / then/else of if in return position). Enables TCO for calls.
     bool inTailContext_ = false;
+
+    // True when generating the top-level `main` interaction (C entry point must be `i32 main()`).
+    bool generatingMainEntry_ = false;
     
     // Helper methods
     void enterFunction(llvm::Function* func);
