@@ -1,6 +1,6 @@
 # Chapter 18: Advanced Tactics
 
-Chapter 17 covered the tactics you will use on most day-to-day proofs. This chapter covers the tactics needed for **structural reasoning** (induction, case analysis) and **classical logic** (proof by contradiction, contrapositive, negation pushing). These let you tackle the recursive and non-constructive proofs that are the heart of formal mathematics.
+Chapter 17 covered the tactics you will use on most day-to-day proofs. This chapter covers the tactics needed for **structural reasoning** (induction, case analysis), **classical logic** (proof by contradiction, contrapositive, negation pushing), and **tactic combinators** (`try`, `repeat`, `first`). These let you tackle recursive, non-constructive, and multi-branch proofs.
 
 ---
 
@@ -243,6 +243,69 @@ theorem congr_example(n: Int, h: Eq(n, 5)) -> Eq(n + 1, 5 + 1) by {
 
 ---
 
+## Tactic combinators
+
+Tactic combinators let you build composite tactics from simpler ones without writing new C++ or new `tactic` declarations.
+
+### `try { tac; }`
+
+Runs `tac` and **always succeeds** — if `tac` fails, the goal is left unchanged (no error).
+
+```first
+theorem try_example(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    try { refl; }   -- fails silently: a+b and b+a are not definitionally equal
+    ring;           -- ring closes it
+}
+```
+
+`try` is useful before a tactic that might not apply (e.g., `try { simp; }` to simplify if possible, then continue).
+
+### `repeat { tac; }`
+
+Runs `tac` **repeatedly** until it fails or the goal is closed.
+
+```first
+theorem repeat_simp(a: Int) -> Eq(((a + 0) + 0) + 0, a) by {
+    repeat { simp [add_zero]; }   -- applies add_zero as many times as needed
+}
+```
+
+`repeat` is most useful with `simp` variants or rewriting rules that make incremental progress. Avoid it with tactics that do not make the goal strictly smaller — it will loop.
+
+### `first { t1; } | { t2; } | { t3; }`
+
+Tries each branch in order and uses the **first one that succeeds**. If all branches fail, the whole tactic fails.
+
+```first
+theorem first_example(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    first { refl; } | { ring; }   -- refl fails, ring succeeds
+}
+
+-- Auto-arithmetic: try ring, then omega, then linarith
+theorem auto_arith(a: Int, b: Int) -> Eq(a * b, b * a) by {
+    first { ring; } | { omega; } | { linarith; }
+}
+```
+
+The `first` combinator is the core building block for user-defined automation tactics (see Chapter 20).
+
+### Combining combinators
+
+```first
+// Try simp; if it doesn't close the goal, fall back to ring or omega
+theorem combined(n: Int) -> Eq(n + 0, n) by {
+    first { simp; } | { ring; } | { omega; }
+}
+
+// Apply simp_lemma wherever it matches, then close with ring
+theorem repeat_and_ring(a: Int, b: Int) -> Eq((a + 0) * (b + 0), a * b) by {
+    repeat { try { simp [add_zero]; } }
+    ring;
+}
+```
+
+---
+
 ## Putting it together: a complete induction proof
 
 ```first
@@ -297,5 +360,8 @@ theorem reverse_involutive<A>(l: List<A>) -> Eq(reverse(reverse(l)), l) by {
 - `push_neg` — push negations inward
 - `contrapose` — switch to contrapositive
 - `symm`, `congr`, `injection`, `discriminate`, `specialize`, `exfalso` — utility tactics
+- `try { t; }` — run t, never fail
+- `repeat { t; }` — run t until it fails
+- `first { t1; } | { t2; }` — try branches in order, use first success
 
 Chapter 19 applies all of these to **proving properties of programs** — theorems about functions you write yourself.

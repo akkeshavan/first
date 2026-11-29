@@ -300,6 +300,175 @@ export axiom reverse_involutive<A>(xs: List<A>) ->
 
 ---
 
+## `Finset` — Finite sets of integers
+
+```first
+import "Finset";
+```
+
+**Type:**
+```first
+export type IntSet = ISEmpty | ISCons(Int, IntSet);
+```
+
+**Operations:**
+```first
+export function emptySet() -> IntSet
+export function singletonSet(elem: Int) -> IntSet
+export function memSet(elem: Int, set: IntSet) -> Bool
+export function insertSet(elem: Int, set: IntSet) -> IntSet
+export function cardSet(set: IntSet) -> Int
+export function unionSet(set: IntSet, other: IntSet) -> IntSet
+export function interSet(set: IntSet, other: IntSet) -> IntSet
+export function subsetSet(set: IntSet, other: IntSet) -> Bool
+```
+
+**Axioms:**
+```first
+export axiom mem_empty(elem: Int) -> Eq(memSet(elem, emptySet()), false)
+export axiom mem_singleton(elem: Int, y: Int) -> Eq(memSet(elem, singletonSet(y)), elem == y)
+export axiom mem_insert(elem: Int, y: Int, set: IntSet) ->
+    Eq(memSet(elem, insertSet(y, set)), (elem == y) || memSet(elem, set))
+export axiom mem_union(elem: Int, set: IntSet, other: IntSet) ->
+    Eq(memSet(elem, unionSet(set, other)), memSet(elem, set) || memSet(elem, other))
+export axiom mem_inter(elem: Int, set: IntSet, other: IntSet) ->
+    Eq(memSet(elem, interSet(set, other)), memSet(elem, set) && memSet(elem, other))
+export axiom card_empty() -> Eq(cardSet(emptySet()), 0)
+export axiom subset_refl(set: IntSet) -> Eq(subsetSet(set, set), true)
+```
+
+**Proved theorems:**
+```first
+export theorem empty_not_mem(elem: Int) -> Eq(memSet(elem, emptySet()), false)
+export theorem singleton_mem_self(elem: Int) -> Eq(memSet(elem, singletonSet(elem)), elem == elem)
+export theorem insert_mem_self(elem: Int, set: IntSet) ->
+    Eq(memSet(elem, insertSet(elem, set)), true)
+```
+
+---
+
+## `Algebra` — Algebraic class hierarchy
+
+```first
+import "Algebra";
+```
+
+Provides type classes for algebraic structures and instances for `Int` and `Float`. Classes are **flat** (no inheritance — each class declares all its methods independently).
+
+**Classes:**
+```first
+export class AddMonoid<T> { function zero() -> T; function add(T, T) -> T; }
+export class AddGroup<T>  { function zero() -> T; function add(T, T) -> T; function neg(T) -> T; }
+export class Ring<T>      { function zero() -> T; function one() -> T;
+                            function add(T, T) -> T; function neg(T) -> T; function mul(T, T) -> T; }
+export class Field<T>     { function zero() -> T; function one() -> T;
+                            function add(T, T) -> T; function neg(T) -> T;
+                            function mul(T, T) -> T; function inv(T) -> T; }
+export class Ord<T>       { function leq(T, T) -> Bool; }
+export class OrderedRing<T> { ... }  // Ring + Ord methods combined
+```
+
+**Instances provided:**
+
+| Instance | Type |
+|----------|------|
+| `AddMonoid<Int>`, `AddGroup<Int>`, `Ring<Int>`, `Ord<Int>`, `OrderedRing<Int>` | `Int` |
+| `AddMonoid<Float>`, `Ring<Float>`, `Field<Float>`, `Ord<Float>` | `Float` |
+
+**Key axioms:**
+```first
+export axiom ring_add_comm(a: Int, b: Int) -> Eq(add(a, b), add(b, a))
+export axiom ring_mul_comm(a: Int, b: Int) -> Eq(mul(a, b), mul(b, a))
+export axiom ring_add_assoc(a: Int, b: Int, c: Int) ->
+    Eq(add(add(a, b), c), add(a, add(b, c)))
+export axiom ring_mul_one(a: Int) -> Eq(mul(a, one()), a)
+export axiom ring_add_neg(a: Int) -> Eq(add(a, neg(a)), zero())
+export axiom ring_left_distrib(a: Int, b: Int, c: Int) ->
+    Eq(mul(a, add(b, c)), add(mul(a, b), mul(a, c)))
+export axiom field_mul_inv_float(a: Float) -> Eq(mul(a, inv(a)), one())
+export axiom ord_refl_int(a: Int) -> Eq(leq(a, a), true)
+```
+
+**Proved theorems:**
+```first
+export theorem int_add_comm(a: Int, b: Int) -> Eq(add(a, b), add(b, a))
+export theorem int_mul_comm(a: Int, b: Int) -> Eq(mul(a, b), mul(b, a))
+export theorem int_add_zero(a: Int) -> Eq(add(a, zero()), a)
+export theorem int_ord_refl(a: Int) -> Eq(leq(a, a), true)
+```
+
+**Example usage:**
+```first
+import "Algebra";
+
+function ringSum<T>[Ring<T>](a: T, b: T) -> T {
+    return add(a, b);
+}
+
+theorem ring_add_comm_theorem(a: Int, b: Int) -> Eq(add(a, b), add(b, a)) by {
+    exact int_add_comm(a, b);
+}
+```
+
+---
+
+## `NumberTheory` — Elementary number theory
+
+```first
+import "NumberTheory";
+```
+
+Provides GCD, LCM, divisibility, and primality over `Int`.
+
+**Functions:**
+```first
+export function gcd(a: Int, b: Int) -> Int   // Euclidean algorithm
+export function lcm(a: Int, b: Int) -> Int
+export function divides(d: Int, n: Int) -> Bool
+export function isPrime(n: Int) -> Bool       // trial division
+```
+
+**GCD axioms:**
+```first
+export axiom gcd_comm(a: Int, b: Int) -> Eq(gcd(a, b), gcd(b, a))
+export axiom gcd_zero(a: Int) -> Eq(gcd(a, 0), a)
+export axiom gcd_self(a: Int) -> Eq(gcd(a, a), a)
+export axiom gcd_divides_left(a: Int, b: Int) -> Eq(divides(gcd(a, b), a), true)
+export axiom gcd_divides_right(a: Int, b: Int) -> Eq(divides(gcd(a, b), b), true)
+export axiom gcd_greatest(a: Int, b: Int, d: Int) ->
+    Eq(divides(d, a) && divides(d, b), true) -> Eq(divides(d, gcd(a, b)), true)
+```
+
+**Divisibility axioms:**
+```first
+export axiom divides_refl(a: Int) -> Eq(divides(a, a), true)
+export axiom divides_trans(a: Int, b: Int, c: Int) ->
+    Eq(divides(a, b) && divides(b, c), true) -> Eq(divides(a, c), true)
+```
+
+**Primality axioms:**
+```first
+export axiom prime_two() -> Eq(isPrime(2), true)
+export axiom prime_three() -> Eq(isPrime(3), true)
+export axiom prime_gt_one(p: Int) -> Eq(isPrime(p), true) -> Eq(p > 1, true)
+export axiom prime_not_composite(p: Int, a: Int, b: Int) ->
+    Eq(isPrime(p), true) -> Eq(p, a * b) -> Eq(a == 1 || b == 1, true)
+export axiom gcd_prime_coprime(p: Int, n: Int) ->
+    Eq(isPrime(p), true) -> Eq(divides(p, n), false) -> Eq(gcd(p, n), 1)
+```
+
+**Proved theorems:**
+```first
+export theorem gcd_zero_right(a: Int) -> Eq(gcd(a, 0), a)
+export theorem gcd_self_eq(a: Int) -> Eq(gcd(a, a), a)
+export theorem two_is_prime() -> Eq(isPrime(2), true)
+export theorem three_is_prime() -> Eq(isPrime(3), true)
+export theorem gcd_divides(a: Int, b: Int) -> Eq(divides(gcd(a, b), a), true)
+export theorem divides_self(a: Int) -> Eq(divides(a, a), true)
+```
+
+---
+
 ## Module summary
 
 | Module | Type | Proof style |
@@ -312,6 +481,9 @@ export axiom reverse_involutive<A>(xs: List<A>) ->
 | `Bool` | built-in `Bool` | All proved via `decide` |
 | `Set<A>` | `MkSet(A -> Bool)` | All axioms |
 | `List<A>` | `Nil \| Cons(A, List<A>)` | All axioms |
+| `Finset` | `ISEmpty \| ISCons(Int, IntSet)` | 7 axioms + 3 proved theorems |
+| `Algebra` | type classes (Ring/Field/Ord/…) | 11 axioms + 4 proved theorems |
+| `NumberTheory` | GCD/LCM/primality over Int | 15 axioms + 6 proved theorems |
 
 ---
 

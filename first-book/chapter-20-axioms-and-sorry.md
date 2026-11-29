@@ -222,6 +222,78 @@ export theorem div_self(a: F, h: Eq(a != zero(), true)) ->
 
 ---
 
+---
+
+## User-defined tactics
+
+The `tactic` declaration lets you give a name to a reusable tactic sequence. This is how you extend the tactic language without modifying the compiler.
+
+### Declaring a tactic
+
+```first
+tactic auto_arith {
+    first { ring; } | { first { omega; } | { linarith; }; };
+}
+```
+
+Use it exactly like a built-in tactic:
+
+```first
+theorem example(a: Int, b: Int) -> Eq(a * b + a, a * (b + 1)) by {
+    auto_arith;
+}
+```
+
+### Exporting tactics
+
+Add `export` to make a tactic available to importers of the module:
+
+```first
+module MyTactics;
+
+export tactic norm_close {
+    first { norm_num; } | { first { ring; } | { omega; }; };
+}
+
+export tactic simp_ring {
+    simp;
+    ring;
+}
+```
+
+Importers use them like any other tactic:
+
+```first
+import "MyTactics";
+
+theorem sum_eq(a: Int) -> Eq(a + 1 - 1, a) by {
+    simp_ring;
+}
+```
+
+### lib/Tactics.first — standard tactic library
+
+The `lib/Tactics.first` module ships with the compiler and provides ready-made automation tactics:
+
+| Tactic | What it tries |
+|--------|---------------|
+| `auto_arith` | `ring` → `omega` → `linarith` |
+| `auto` | `ring` → `omega` → `simp` → `decide` → `refl` |
+| `norm_close` | `norm_num` → `ring` → `omega` |
+| `simp_ring` | `simp` then `ring` |
+| `prop_auto` | `decide` → `tauto` → `refl` |
+| `full_auto` | `ring` → `omega` → `simp` → `decide` → `positivity` → `refl` → `tauto` |
+
+```first
+import "Tactics";
+
+theorem example1(a: Int, b: Int) -> Eq(a + b, b + a) by { auto; }
+theorem example2(a: Int) -> Eq(a * a >= 0, true) by { full_auto; }
+theorem example3(P: Bool) -> Eq(P || !P, true) by { prop_auto; }
+```
+
+---
+
 ## Summary
 
 - `axiom` — trusted proposition without proof; emits a compiler warning; compiles to `i64 1`
@@ -229,5 +301,7 @@ export theorem div_self(a: F, h: Eq(a != zero(), true)) ->
 - `@[simp]` — registers a theorem/axiom as a simp lemma; `simp` applies it automatically
 - Good simp lemmas simplify left → right; never mark commutativity as `@[simp]`
 - `sorry` — placeholder proof; emits warning; use during development, not in finished proofs
+- `tactic Name { body; }` — define a reusable tactic sequence; `export` to share via modules
+- `lib/Tactics.first` — standard automation tactics (`auto`, `full_auto`, `simp_ring`, etc.)
 
 Chapter 21 tours the First standard mathematics library — the axioms and lemmas that ship with the compiler.

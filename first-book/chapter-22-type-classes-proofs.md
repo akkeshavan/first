@@ -1,6 +1,6 @@
 # Chapter 22: Type Classes in Proofs
 
-Type classes in First let you write **generic theorems** that hold for any type satisfying a given algebraic contract. This chapter covers how the `class`/`instance`/`[Constraint]` system works, how to use it in proofs, and the planned algebraic hierarchy for first-mathlib.
+Type classes in First let you write **generic theorems** that hold for any type satisfying a given algebraic contract. This chapter covers how the `class`/`instance`/`[Constraint]` system works and how to use `lib/Algebra.first` — the implemented algebraic hierarchy — in your own proofs.
 
 ---
 
@@ -64,14 +64,15 @@ function sum<A>[Addable<A>](a: A, b: A) -> A {
 
 ## Classes with theorem-shaped methods
 
-A class method can be **theorem-typed** — its signature returns a proposition (`Eq(...)` or similar). This is how the first-mathlib algebraic hierarchy works:
+A class method can be **theorem-typed** — its signature returns a proposition. This lets you encode algebraic laws into the class contract itself:
 
 ```first
 class AddCommMonoid<T> {
     function zero() -> T;
     function add(T, T) -> T;
-    function add_comm(T, T) -> Eq(add(zero(), zero()), zero());
-    function add_assoc(T, T, T) -> Eq(add(zero(), zero()), zero());
+    function add_comm(a: T, b: T) -> Eq(add(a, b), add(b, a));
+    function add_assoc(a: T, b: T, c: T) ->
+        Eq(add(add(a, b), c), add(a, add(b, c)));
 }
 ```
 
@@ -88,85 +89,158 @@ instance AddCommMonoid<Int> {
 
 ---
 
+## The Algebra.first hierarchy
+
+`lib/Algebra.first` provides a flat algebraic hierarchy. Classes are **independent** — there is no `extends` keyword in First. Each class declares all its methods explicitly, and each instance implements them from scratch. This design keeps the type checker simple while covering all standard algebraic structures.
+
+### Classes
+
+```first
+import "Algebra";
+
+// Additive structures
+class AddMonoid<T> {
+    function zero() -> T;
+    function add(T, T) -> T;
+}
+
+class AddGroup<T> {
+    function zero() -> T;
+    function add(T, T) -> T;
+    function neg(T) -> T;
+}
+
+// Ring and Field
+class Ring<T> {
+    function zero() -> T;
+    function one() -> T;
+    function add(T, T) -> T;
+    function neg(T) -> T;
+    function mul(T, T) -> T;
+}
+
+class Field<T> {
+    function zero() -> T;
+    function one() -> T;
+    function add(T, T) -> T;
+    function neg(T) -> T;
+    function mul(T, T) -> T;
+    function inv(T) -> T;
+}
+
+// Ordered structures
+class Ord<T> {
+    function leq(T, T) -> Bool;
+}
+
+class OrderedRing<T> {   // Ring methods + leq
+    function zero() -> T;
+    function one() -> T;
+    function add(T, T) -> T;
+    function neg(T) -> T;
+    function mul(T, T) -> T;
+    function leq(T, T) -> Bool;
+}
+```
+
+### Instances provided
+
+| Class | Int | Float |
+|-------|-----|-------|
+| `AddMonoid<T>` | ✅ | ✅ |
+| `AddGroup<T>` | ✅ | — |
+| `Ring<T>` | ✅ | ✅ |
+| `Field<T>` | — | ✅ |
+| `Ord<T>` | ✅ | ✅ |
+| `OrderedRing<T>` | ✅ | — |
+
+### Key axioms (Int)
+
+```first
+export axiom ring_add_comm(a: Int, b: Int) -> Eq(add(a, b), add(b, a))
+export axiom ring_mul_comm(a: Int, b: Int) -> Eq(mul(a, b), mul(b, a))
+export axiom ring_mul_one(a: Int) -> Eq(mul(a, one()), a)
+export axiom ring_add_neg(a: Int) -> Eq(add(a, neg(a)), zero())
+export axiom ring_left_distrib(a: Int, b: Int, c: Int) ->
+    Eq(mul(a, add(b, c)), add(mul(a, b), mul(a, c)))
+export axiom field_mul_inv_float(a: Float) -> Eq(mul(a, inv(a)), one())
+export axiom ord_refl_int(a: Int) -> Eq(leq(a, a), true)
+```
+
+---
+
 ## Writing generic theorems with constraints
 
-Once instances are registered, write theorems that abstract over any type satisfying the constraint:
-
 ```first
-// Works for Int, Real, Rat — any type with an Addable instance
-theorem sum_zero<T>[Addable<T>](a: T) -> Eq(add(a, zero()), a) by {
-    sorry;  // placeholder until full constraint resolution lands
+import "Algebra";
+
+// Generic function: works for Int and Float (both have Ring instances)
+function ringDouble<T>[Ring<T>](a: T) -> T {
+    return add(a, a);
+}
+
+// Generic theorem: add is commutative over any Ring<Int>
+theorem int_ring_comm(a: Int, b: Int) -> Eq(add(a, b), add(b, a)) by {
+    exact int_add_comm(a, b);
+}
+
+// Use the Field instance for Float
+function reciprocal(x: Float) -> Float {
+    return inv(x);
 }
 ```
 
-The constraint syntax `<T>[ClassName<T>]` is parsed and type-checked. Full automatic instance resolution inside `by { ... }` tactic blocks is the remaining piece being completed in the compiler.
-
 ---
 
-## The planned algebraic hierarchy
-
-first-mathlib will define a layered hierarchy in `lib/Algebra.first`:
-
-```first
-class Semigroup<T> {
-    function op(T, T) -> T;
-    function assoc(T, T, T) -> Eq(op(op(zero(), zero()), zero()), op(zero(), op(zero(), zero())));
-}
-
-class Monoid<T> extends Semigroup<T> {
-    function identity() -> T;
-    function left_id(T) -> Eq(op(identity(), identity()), identity());
-}
-
-class Group<T> extends Monoid<T> {
-    function inv(T) -> T;
-    function inv_left(T) -> Eq(op(inv(identity()), identity()), identity());
-}
-
-class Ring<T> extends Group<T> {
-    function mul(T, T) -> T;
-    function distrib(T, T, T) -> Eq(mul(identity(), op(identity(), identity())), op(mul(identity(), identity()), mul(identity(), identity())));
-}
-
-class Field<T> extends Ring<T> {
-    function div(T, T) -> T;
-    function mul_inv(T) -> Eq(mul(identity(), div(identity(), identity())), identity());
-}
-```
-
-Instances for `Int`, `Real`, `Rat`, and `Complex` will be added as the hierarchy solidifies.
-
----
-
-## What works now (220/220 tests)
+## What works now (234/234 tests)
 
 | Feature | Status |
 |---------|--------|
-| `class Name<T> { function sig; }` | Working |
-| `instance Name<ConcreteType> { function impl; }` | Working |
-| `[Constraint<T>]` on generic functions | Working |
-| Theorem-typed class methods with `by { ... }` bodies | Working |
-| Generic theorems with `<T>[Constraint<T>]` syntax | Parsed and type-checked |
-| Auto instance resolution inside tactic blocks | In progress |
+| `class Name<T> { function sig; }` | ✅ Working |
+| `instance Name<ConcreteType> { function impl; }` | ✅ Working |
+| `[Constraint<T>]` on generic functions | ✅ Working |
+| Theorem-typed class methods with `by { ... }` bodies | ✅ Working |
+| Generic theorems with `<T>[Constraint<T>]` syntax | ✅ Parsed and type-checked |
+| `lib/Algebra.first` class hierarchy + Int/Float instances | ✅ Working |
+| `lib/NumberTheory.first` GCD/primality | ✅ Working |
+| `lib/Finset.first` finite integer sets | ✅ Working |
+| User-defined tactics via `tactic Name { }` | ✅ Working |
+| `lib/Tactics.first` standard tactic library | ✅ Working |
 
 ---
 
-## Contributing the algebraic hierarchy
+## Extending the hierarchy
 
-If you want to contribute class definitions or instances, see Chapter 23. The planned home is `lib/Algebra.first` in the first-mathlib repository. Good first contributions:
+To add a new algebraic structure, declare a class and provide instances:
 
-- `instance AddCommMonoid<Nat>` wired to existing `lib/Nat.first` lemmas
-- `instance Ring<Int>` wired to `lib/Int.first`
-- `instance Field<Real>` wired to `lib/Real.first` axioms
+```first
+// A type with decidable equality
+class DecEq<T> {
+    function decEq(T, T) -> Bool;
+    function decEq_refl(a: T) -> Eq(decEq(a, a), true);
+}
+
+instance DecEq<Int> {
+    function decEq(a: Int, b: Int) -> Bool { return a == b; }
+    function decEq_refl(a: Int) -> Eq(a == a, true) by { decide; }
+}
+```
+
+Good contributions to the Algebra hierarchy:
+- `instance Ring<Rat>` wired to `lib/Rat.first` axioms
+- `instance Field<Rat>` wired to rational field laws
+- `instance Ring<Real>` wired to `lib/Real.first` axioms
+- `class DecEq<T>` with `Int`, `Bool`, `Float` instances
+- Generic `GFinset<A>` using `DecEq<A>` for decidable membership
 
 ---
 
 ## Summary
 
-- `class`/`instance`/`[Constraint<T>]` syntax is fully implemented and tested
+- `class`/`instance`/`[Constraint<T>]` syntax is fully implemented and tested (234/234)
+- Classes are **flat** — no `extends`; each class declares all its methods independently
 - Class methods can be theorem-typed; instances provide `by { ... }` proofs
-- Generic theorems abstract over any type satisfying a constraint
-- Full auto-resolution in tactic blocks is the final piece; use `sorry` as a placeholder
-- The algebraic hierarchy (`Monoid → Group → Ring → Field`) is designed and coming to first-mathlib
+- `lib/Algebra.first` ships Ring/Field/Ord/OrderedRing with Int and Float instances
+- Generic theorems constrain types with `<T>[ClassName<T>]` and use class method axioms
 
 Chapter 23 covers contributing lemmas and class instances to **first-mathlib**.
