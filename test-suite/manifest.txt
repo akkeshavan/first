@@ -241,3 +241,9 @@ pass typecheck tactic_rw_rev
 pass typecheck axiom_real
 pass typecheck axiom_int
 pass typecheck axiom_rat
+pass typecheck attr_simp_basic
+pass typecheck attr_simp_import
+pass typecheck lib_bool
+pass typecheck lib_complex
+pass typecheck lib_set
+pass typecheck lib_list

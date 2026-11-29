@@ -1,0 +1,8 @@
+// @[simp] attribute: mark theorems as simp lemmas
+@[simp]
+export theorem my_add_zero(a: Int) -> Eq(a + 0, a) by { ring; }
+
+// Using the simp lemma via exact
+theorem uses_my_add_zero(x: Int) -> Eq(x + 0, x) by {
+  exact my_add_zero(x);
+}

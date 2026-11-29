@@ -114,6 +114,11 @@ void TypeChecker::checkProgram(ast::Program* program) {
             ast::Program* mod = moduleResolver_->getModule(modName);
             if (!mod) continue;
             for (const auto& td : mod->getTypeDecls()) registerTypeDecl(td.get());
+            // Register @[simp] lemmas from imported modules
+            for (const auto& func : mod->getFunctions()) {
+                if (func && func->hasAttribute("simp"))
+                    simpLemmaNames_.push_back(func->getName());
+            }
         }
     }
     for (const auto& typeDecl : program->getTypeDecls()) registerTypeDecl(typeDecl.get());
@@ -284,6 +289,8 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
     if (func->isAxiom()) {
         errorReporter_.warning(func->getLocation(),
             "axiom '" + func->getName() + "' is accepted without proof");
+        if (func->hasAttribute("simp"))
+            simpLemmaNames_.push_back(func->getName());
         symbolTable_.exitScope();
         currentFunction_ = nullptr;
         return;
@@ -319,6 +326,10 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
     // Exit function scope
     symbolTable_.exitScope();
     currentFunction_ = nullptr;
+
+    // Register @[simp] lemmas for use by the simp tactic
+    if (func->hasAttribute("simp"))
+        simpLemmaNames_.push_back(func->getName());
 
     // Termination check for 'total function'
     if (func->isTotal()) {
@@ -6060,6 +6071,45 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         break;
     }
     case ast::TacticNode::Kind::Simp: {
+        // Try registered @[simp] lemmas first
+        for (const auto& lemmaName : simpLemmaNames_) {
+            Symbol* sym = symbolTable_.lookup(lemmaName);
+            if (!sym) {
+                // Also search imported modules
+                if (moduleResolver_) {
+                    for (const auto& mn : moduleResolver_->getLoadedModuleNames()) {
+                        ast::Program* mod = moduleResolver_->getModule(mn);
+                        if (!mod) continue;
+                        for (const auto& f : mod->getFunctions()) {
+                            if (f && f->getName() == lemmaName && f->getReturnType()) {
+                                if (isAssignable(f->getReturnType(), goal.target.get())) {
+                                    goals.erase(goals.begin());
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            auto* fs = dynamic_cast<FunctionSymbol*>(sym);
+            if (!fs || !fs->getFunction()) continue;
+            ast::FunctionDecl* lemmaDecl = fs->getFunction();
+            if (!lemmaDecl->getReturnType()) continue;
+            // For 0-param lemmas: direct type match
+            if (lemmaDecl->getParameters().empty()) {
+                if (isAssignable(lemmaDecl->getReturnType(), goal.target.get())) {
+                    goals.erase(goals.begin());
+                    return;
+                }
+            } else {
+                // For parametric lemmas: check structural return type match (approximation)
+                if (isAssignable(lemmaDecl->getReturnType(), goal.target.get())) {
+                    goals.erase(goals.begin());
+                    return;
+                }
+            }
+        }
         // Close Eq(a, a) or True goals; check hypotheses
         auto* eq = dynamic_cast<ast::EqType*>(goal.target.get());
         if (eq && exprsEqual(eq->getLhs(), eq->getRhs())) {

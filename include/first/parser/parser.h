@@ -62,6 +62,7 @@
      TokenStreamAdapter& tokens_;
      first::ErrorReporter& errorReporter_;
      std::string filename_;
+     std::vector<std::string> pendingAttrs_;  // @[attr, ...] buffered before next decl
 
      // Utility
      const Token& current() const { return tokens_.current(); }

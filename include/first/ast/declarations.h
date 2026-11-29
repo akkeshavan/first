@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <algorithm>
 
 namespace first {
 namespace ast {
@@ -94,6 +95,12 @@ public:
     bool isAxiom() const { return isAxiom_; }
     void setAxiom(bool v) { isAxiom_ = v; if (v) isTheorem_ = true; }
 
+    void addAttribute(const std::string& attr) { attributes_.push_back(attr); }
+    bool hasAttribute(const std::string& attr) const {
+        return std::find(attributes_.begin(), attributes_.end(), attr) != attributes_.end();
+    }
+    const std::vector<std::string>& getAttributes() const { return attributes_; }
+
     void accept(ASTVisitor& visitor) override {
         visitor.visitFunctionDecl(this);
     }
@@ -111,6 +118,7 @@ private:
     bool isTotal_ = false;
     bool isTheorem_ = false;
     bool isAxiom_ = false;
+    std::vector<std::string> attributes_;
 };
 
 // Interaction declaration  

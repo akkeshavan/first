@@ -73,6 +73,8 @@ private:
     std::unique_ptr<ast::Type> matchReturnType_;
     // Substituted return types for generic function calls (so inferred type is concrete, e.g. List<Int> not List<T>)
     std::vector<std::unique_ptr<ast::Type>> substitutedReturnTypes_;
+    // Names of @[simp]-marked lemmas (registered during checkFunction, used by simp tactic)
+    std::vector<std::string> simpLemmaNames_;
 
     // Eq, Ord, Iterator: check if a type has an implementation of the given interface
     bool typeImplementsInterface(ast::Type* type, const std::string& interfaceName);

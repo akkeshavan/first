@@ -1,0 +1,7 @@
+// @[simp] on axioms
+@[simp]
+export axiom int_refl(n: Int) -> Eq(n, n);
+
+theorem check_attr(n: Int) -> Eq(n, n) by {
+  exact int_refl(n);
+}

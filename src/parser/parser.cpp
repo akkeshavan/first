@@ -331,8 +331,10 @@
                    current().kind == TokenKind::KwInterface ||
                    current().kind == TokenKind::KwImplementation ||
                    current().kind == TokenKind::KwInteraction ||
+                   current().kind == TokenKind::At ||
                    current().kind == TokenKind::Identifier) {
             // Next top-level declaration; do not advance, loop will parse it.
+            // At covers @[simp] attribute prefixes.
             // Identifier covers: theorem, lemma, example, total, derive, extern, etc.
         } else {
             // Try to recover by skipping unexpected tokens until a semicolon or EOF.
@@ -343,6 +345,23 @@
  }
 
  void FirstParser::parseTopLevel(ast::Program& program) {
+     // @[attr1, attr2, ...] attribute prefix — buffer and re-enter
+     if (current().kind == TokenKind::At) {
+         advance(); // consume '@'
+         if (current().kind == TokenKind::LBracket) {
+             advance(); // consume '['
+             while (current().kind != TokenKind::RBracket &&
+                    current().kind != TokenKind::EndOfFile) {
+                 if (current().kind == TokenKind::Identifier)
+                     pendingAttrs_.push_back(current().lexeme);
+                 advance();
+                 if (current().kind == TokenKind::Comma) advance();
+             }
+             if (current().kind == TokenKind::RBracket) advance(); // consume ']'
+         }
+         return; // next loop iteration will parse the actual declaration
+     }
+
      switch (current().kind) {
      case TokenKind::KwModule:
          parseModuleDecl(program);
@@ -656,6 +675,21 @@
      // export total function ...
      expect(TokenKind::KwExport, "expected 'export'");
      bool exportIsTotal = false;
+     // Allow @[attr] after 'export': export @[simp] theorem ...
+     if (current().kind == TokenKind::At) {
+         advance(); // '@'
+         if (current().kind == TokenKind::LBracket) {
+             advance(); // '['
+             while (current().kind != TokenKind::RBracket &&
+                    current().kind != TokenKind::EndOfFile) {
+                 if (current().kind == TokenKind::Identifier)
+                     pendingAttrs_.push_back(current().lexeme);
+                 advance();
+                 if (current().kind == TokenKind::Comma) advance();
+             }
+             if (current().kind == TokenKind::RBracket) advance();
+         }
+     }
      if (current().kind == TokenKind::Identifier && current().lexeme == "total") {
          exportIsTotal = true;
          advance(); // consume "total"
@@ -927,6 +961,8 @@
         std::move(retType), std::move(body), exported);
     if (isTotal) funcDecl->setTotal(true);
     if (isTheorem || isExample) funcDecl->setTheorem(true);
+    for (const auto& attr : pendingAttrs_) funcDecl->addAttribute(attr);
+    pendingAttrs_.clear();
     program.addFunction(std::move(funcDecl));
  }
 
@@ -984,6 +1020,8 @@ void FirstParser::parseAxiomDecl(ast::Program& program, bool exported) {
         std::move(retType), std::vector<std::unique_ptr<ast::Stmt>>{}, exported);
     funcDecl->setTheorem(true);
     funcDecl->setAxiom(true);
+    for (const auto& attr : pendingAttrs_) funcDecl->addAttribute(attr);
+    pendingAttrs_.clear();
     program.addFunction(std::move(funcDecl));
 }
 
