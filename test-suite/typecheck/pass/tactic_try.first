@@ -1,0 +1,8 @@
+// tactic combinators: try { } always succeeds
+theorem try_ring(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    try { ring; };
+}
+
+theorem try_omega(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    try { omega; };
+}

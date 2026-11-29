@@ -584,7 +584,14 @@ struct TacticNode {
         ByContra,     // by_contra h — proof by contradiction: add ¬goal, change goal to False
         Contrapose,   // contrapose — transform P→Q goal to ¬Q→¬P
         PushNeg,      // push_neg — eliminate double negation ¬¬P → P
-        Specialize    // specialize h arg — instantiate universal hypothesis h with argument
+        Specialize,   // specialize h arg — instantiate universal hypothesis h with argument
+        // Tier 1 Lean4 gap-closing
+        Try,          // try { tac; } — always succeeds; runs body, ignores failures
+        Repeat,       // repeat { tac; } — repeats body until no goal consumed
+        FirstBranch,  // first { t1; } | { t2; } — tries first branch, falls back to second
+        NormCast,     // norm_cast — normalize type coercions (Nat→Int→Real)
+        FieldSimp,    // field_simp — clear denominators in field expressions
+        Tauto         // tauto — propositional tautology solver
     };
     Kind kind = Kind::Refl;
     SourceLocation loc;
@@ -595,6 +602,8 @@ struct TacticNode {
     std::vector<std::string> rwLemmas;      // rewrite/rw lemma list
     bool rwReverse = false;                 // true when rw ← (reverse direction)
     std::vector<CalcStep> calcSteps;        // steps in a calc block
+    std::vector<TacticNode> subTactics;     // try/repeat body; first left branch
+    std::vector<TacticNode> altTactics;     // first right branch
     TacticNode() = default;
     TacticNode(TacticNode&&) = default;
     TacticNode& operator=(TacticNode&&) = default;

@@ -103,6 +103,8 @@
     case FirstLexer::PROMISE: kind = TokenKind::Identifier; break;
     case FirstLexer::CHANNEL: kind = TokenKind::Identifier; break;
     case FirstLexer::TASK: kind = TokenKind::Identifier; break;
+    // Tactic combinator keywords — treated as identifiers so parseSingleTactic can dispatch on them
+    case FirstLexer::TRY: kind = TokenKind::Identifier; break;
 
     case FirstLexer::LE: kind = TokenKind::OpLe; break;
     case FirstLexer::GE: kind = TokenKind::OpGe; break;
@@ -3687,6 +3689,87 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
             t.names.push_back(current().lexeme);
             advance();
         }
+    } else if (name == "try") {
+        t.kind = ast::TacticNode::Kind::Try;
+        if (current().kind != TokenKind::LBrace) {
+            reportSyntaxError("expected '{' after 'try'");
+            return std::nullopt;
+        }
+        advance(); // consume '{'
+        while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+            auto inner = parseSingleTactic();
+            if (!inner) break;
+            t.subTactics.push_back(std::move(*inner));
+            if (current().kind == TokenKind::Semicolon) advance();
+        }
+        if (!expect(TokenKind::RBrace, "expected '}' to close 'try' block")) return std::nullopt;
+    } else if (name == "repeat") {
+        t.kind = ast::TacticNode::Kind::Repeat;
+        if (current().kind != TokenKind::LBrace) {
+            reportSyntaxError("expected '{' after 'repeat'");
+            return std::nullopt;
+        }
+        advance(); // consume '{'
+        while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+            auto inner = parseSingleTactic();
+            if (!inner) break;
+            t.subTactics.push_back(std::move(*inner));
+            if (current().kind == TokenKind::Semicolon) advance();
+        }
+        if (!expect(TokenKind::RBrace, "expected '}' to close 'repeat' block")) return std::nullopt;
+    } else if (name == "first") {
+        t.kind = ast::TacticNode::Kind::FirstBranch;
+        if (current().kind != TokenKind::LBrace) {
+            reportSyntaxError("expected '{' after 'first'");
+            return std::nullopt;
+        }
+        advance(); // consume '{'
+        while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+            auto inner = parseSingleTactic();
+            if (!inner) break;
+            t.subTactics.push_back(std::move(*inner));
+            if (current().kind == TokenKind::Semicolon) advance();
+        }
+        if (!expect(TokenKind::RBrace, "expected '}' for first branch")) return std::nullopt;
+        if (current().kind == TokenKind::OpPipe) {
+            advance(); // consume '|'
+            if (current().kind != TokenKind::LBrace) {
+                reportSyntaxError("expected '{' for second branch of 'first'");
+                return std::nullopt;
+            }
+            advance(); // consume '{'
+            while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+                auto inner = parseSingleTactic();
+                if (!inner) break;
+                t.altTactics.push_back(std::move(*inner));
+                if (current().kind == TokenKind::Semicolon) advance();
+            }
+            if (!expect(TokenKind::RBrace, "expected '}' for second branch of 'first'")) return std::nullopt;
+        }
+    } else if (name == "norm_cast") {
+        t.kind = ast::TacticNode::Kind::NormCast;
+        if (current().kind == TokenKind::LBracket) {
+            advance();
+            while (current().kind == TokenKind::Identifier) {
+                t.names.push_back(current().lexeme);
+                advance();
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            expect(TokenKind::RBracket, "expected ']' in norm_cast");
+        }
+    } else if (name == "field_simp") {
+        t.kind = ast::TacticNode::Kind::FieldSimp;
+        if (current().kind == TokenKind::LBracket) {
+            advance();
+            while (current().kind == TokenKind::Identifier) {
+                t.names.push_back(current().lexeme);
+                advance();
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            expect(TokenKind::RBracket, "expected ']' in field_simp");
+        }
+    } else if (name == "tauto") {
+        t.kind = ast::TacticNode::Kind::Tauto;
     } else if (name == "calc") {
         t.kind = ast::TacticNode::Kind::Calc;
         if (!expect(TokenKind::LBrace, "expected '{' in calc block")) return std::nullopt;

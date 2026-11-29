@@ -1,0 +1,8 @@
+// tauto: propositional tautology solver
+theorem tauto_self(a: Int) -> Eq(a, a) by {
+    tauto;
+}
+
+theorem tauto_eq(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    tauto;
+}

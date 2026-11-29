@@ -1,0 +1,83 @@
+// lib/Finset.first — finite sets of Int with decidable membership.
+// IntSet is a recursive list-of-Int type (deduplicated on insert).
+// Generic Finset<A> planned for lib/Algebra.first once Eq class lands.
+module Finset;
+
+// A finite set of integers is either empty or a cons of an Int and a smaller set.
+export type IntSet = ISEmpty | ISCons(Int, IntSet);
+
+export function emptySet() -> IntSet {
+  return ISEmpty;
+}
+
+export function singletonSet(elem: Int) -> IntSet {
+  return ISCons(elem, ISEmpty);
+}
+
+export function memSet(elem: Int, set: IntSet) -> Bool {
+  return match set {
+    ISEmpty      => false,
+    ISCons(hd, tl) => if (hd == elem) { true } else { memSet(elem, tl) }
+  };
+}
+
+function insertUniq(elem: Int, set: IntSet) -> IntSet {
+  if (memSet(elem, set)) { return set; } else { return ISCons(elem, set); }
+}
+
+export function insertSet(elem: Int, set: IntSet) -> IntSet {
+  return insertUniq(elem, set);
+}
+
+export function cardSet(set: IntSet) -> Int {
+  return match set {
+    ISEmpty        => 0,
+    ISCons(_, tl)  => 1 + cardSet(tl)
+  };
+}
+
+export function unionSet(set: IntSet, other: IntSet) -> IntSet {
+  return match set {
+    ISEmpty        => other,
+    ISCons(hd, tl) => insertUniq(hd, unionSet(tl, other))
+  };
+}
+
+export function interSet(set: IntSet, other: IntSet) -> IntSet {
+  return match set {
+    ISEmpty        => ISEmpty,
+    ISCons(hd, tl) => if (memSet(hd, other)) { ISCons(hd, interSet(tl, other)) } else { interSet(tl, other) }
+  };
+}
+
+export function subsetSet(set: IntSet, other: IntSet) -> Bool {
+  return match set {
+    ISEmpty        => true,
+    ISCons(hd, tl) => if (memSet(hd, other)) { subsetSet(tl, other) } else { false }
+  };
+}
+
+// ── Axioms ─────────────────────────────────────────────────────────────────────
+export axiom mem_empty(elem: Int) -> Eq(memSet(elem, emptySet()), false);
+export axiom mem_singleton(elem: Int, y: Int) -> Eq(memSet(elem, singletonSet(y)), elem == y);
+export axiom mem_insert(elem: Int, y: Int, set: IntSet) ->
+  Eq(memSet(elem, insertSet(y, set)), (elem == y) || memSet(elem, set));
+export axiom mem_union(elem: Int, set: IntSet, other: IntSet) ->
+  Eq(memSet(elem, unionSet(set, other)), memSet(elem, set) || memSet(elem, other));
+export axiom mem_inter(elem: Int, set: IntSet, other: IntSet) ->
+  Eq(memSet(elem, interSet(set, other)), memSet(elem, set) && memSet(elem, other));
+export axiom card_empty() -> Eq(cardSet(emptySet()), 0);
+export axiom subset_refl(set: IntSet) -> Eq(subsetSet(set, set), true);
+
+// ── Proved theorems ────────────────────────────────────────────────────────────
+export theorem empty_not_mem(elem: Int) -> Eq(memSet(elem, emptySet()), false) by {
+  exact mem_empty(elem);
+}
+
+export theorem singleton_mem_self(elem: Int) -> Eq(memSet(elem, singletonSet(elem)), elem == elem) by {
+  exact mem_singleton(elem, elem);
+}
+
+export theorem insert_mem_self(elem: Int, set: IntSet) -> Eq(memSet(elem, insertSet(elem, set)), true) by {
+  simp [mem_insert];
+}

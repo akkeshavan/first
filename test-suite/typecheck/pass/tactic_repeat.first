@@ -1,0 +1,4 @@
+// tactic combinators: repeat { } repeats until no progress
+theorem repeat_ring(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    repeat { ring; };
+}

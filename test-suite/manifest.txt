@@ -250,3 +250,10 @@ pass typecheck lib_list
 pass typecheck typeclass_basic
 pass typecheck typeclass_constraint
 pass typecheck typeclass_math
+pass typecheck tactic_try
+pass typecheck tactic_repeat
+pass typecheck tactic_first
+pass typecheck tactic_norm_cast
+pass typecheck tactic_field_simp
+pass typecheck tactic_tauto
+pass typecheck lib_finset

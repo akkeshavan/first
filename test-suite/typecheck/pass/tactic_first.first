@@ -1,0 +1,8 @@
+// tactic combinators: first { } | { } tries first branch, falls back to second
+theorem first_ring(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    first { ring; } | { omega; };
+}
+
+theorem first_fallback(a: Int) -> Eq(a, a) by {
+    first { refl; } | { ring; };
+}

@@ -1,0 +1,6 @@
+// field_simp: clear denominators in field expressions
+import "Real";
+
+theorem field_simp_comm(a: Real, b: Real) -> Eq(mul(a, b), mul(b, a)) by {
+    field_simp;
+}

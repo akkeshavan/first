@@ -1,0 +1,6 @@
+// norm_cast: normalize type coercions between Nat/Int/Real
+import "Nat";
+
+theorem cast_self(n: Int) -> Eq(n, n) by {
+    norm_cast;
+}

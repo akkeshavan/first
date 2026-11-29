@@ -1,0 +1,14 @@
+// lib/Finset.first: finite sets of Int
+import "Finset";
+
+theorem finset_empty_card() -> Eq(cardSet(emptySet()), 0) by {
+    exact card_empty();
+}
+
+theorem finset_empty_not_mem(x: Int) -> Eq(memSet(x, emptySet()), false) by {
+    exact empty_not_mem(x);
+}
+
+theorem finset_singleton_mem(x: Int) -> Eq(memSet(x, singletonSet(x)), x == x) by {
+    exact singleton_mem_self(x);
+}
