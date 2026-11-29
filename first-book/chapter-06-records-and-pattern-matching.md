@@ -368,8 +368,8 @@ Chapter 6 has **two** runnable examples: one for **sum types** (Expression/Opera
 
 ```bash
 cd examples/chapter-06-records-pattern-matching
-../../tools/fir build
-../../tools/fir run
+fir build
+fir run
 ```
 
 Expected output: `expr: 42`, `op: +`, `expr: 100`, `op: -`.
@@ -385,8 +385,8 @@ Expected output: `expr: 42`, `op: +`, `expr: 100`, `op: -`.
 
 ```bash
 cd examples/chapter-06-shapes-record-literals
-../../tools/fir build
-../../tools/fir run
+fir build
+fir run
 ```
 
 Expected output: `Circle with radius 5`, `Rectangle 10 x 20`.

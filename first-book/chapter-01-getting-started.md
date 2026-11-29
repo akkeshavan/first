@@ -92,7 +92,7 @@ After installing, create a new project anywhere on your machine.
 2. **Create a new First project named `hello`**
 
    ```bash
-   fir init hello
+   fir new hello
    ```
 
    This creates **examples/chapter-01-hello/** with:

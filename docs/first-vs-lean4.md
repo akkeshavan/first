@@ -1,0 +1,329 @@
+# First vs Lean 4 — A Comparison
+
+Both First and Lean 4 are functional languages with dependent types and built-in theorem provers. They share a common design philosophy but have very different priorities, audiences, and trade-offs.
+
+---
+
+## At a glance
+
+| Dimension | First | Lean 4 |
+|-----------|-------|--------|
+| Primary goal | Systems programming + embedded proofs | Mathematical formalization |
+| Compilation | LLVM → native binary | LLVM → native binary |
+| Proof irrelevance | Yes — all proofs erase to `i64 1` | No — proofs are first-class values |
+| Type universe | Simple (Type/Prop, no universe levels in user code) | Stratified `Sort u` / `Prop` / `Type u` hierarchy |
+| Effect system | `function` (pure) vs `interaction` (effects) | Monadic IO; `do`-notation |
+| Package manager | `fir` | `lake` |
+| Stdlib | `lib/` modules (Nat, Int, Real, …) | `Mathlib4` (100k+ theorems) |
+| Metaprogramming | None yet | Full macro/elaborator system in Lean 4 itself |
+| Syntax | C-like braces; `function`/`interaction`; `match` | ML-like; `def`/`theorem`; `match` |
+| Target audience | Software engineers adding formal proofs to code | Mathematicians, proof engineers |
+
+---
+
+## Syntax comparison
+
+### Functions
+
+```first
+// First
+function add(x: Int, y: Int) -> Int {
+    return x + y;
+}
+```
+
+```lean
+-- Lean 4
+def add (x y : Int) : Int :=
+  x + y
+```
+
+First uses C-style braces and explicit `return`. Lean uses indentation and `:=`.
+
+### Side-effecting code
+
+```first
+// First — interactions can do I/O
+interaction main() -> Unit {
+    println("Hello, world!");
+}
+```
+
+```lean
+-- Lean 4 — IO monad with do-notation
+def main : IO Unit := do
+  IO.println "Hello, world!"
+```
+
+First has a dedicated `interaction` keyword that makes the function/effect split syntactically explicit. Lean uses the standard `IO` monad and `do`-notation. First's approach is more visible for programmers new to functional programming; Lean's is more consistent with the pure functional model.
+
+### Pattern matching
+
+```first
+// First
+match opt {
+    Some(x) => x,
+    None    => 0
+}
+```
+
+```lean
+-- Lean 4
+match opt with
+| some x => x
+| none   => 0
+```
+
+Structurally identical. First uses `=>` and comma-separated cases; Lean uses `|` and newlines.
+
+### Theorems
+
+```first
+// First
+theorem add_comm(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    ring;
+}
+```
+
+```lean
+-- Lean 4
+theorem add_comm (a b : Int) : a + b = b + a := by
+  ring
+```
+
+Both use `ring` for the same goal. The main differences:
+- First writes `Eq(a, b)` for the proposition type; Lean writes `a = b` infix.
+- First uses `by { ring; }` with braces; Lean uses `by\n  ring` with indentation.
+- First's `ring` is a trusted oracle (always succeeds for ring identities); Lean 4's `ring` is a decision procedure with the same semantics.
+
+---
+
+## Type system
+
+### Dependent types
+
+Both languages have dependent types. In First the main forms are:
+
+```first
+// First — length-indexed vector
+let v: Vec<Int, 3> = [1, 2, 3];
+
+// First — bounded index
+let i: Fin<5> = mkFin(3);
+```
+
+```lean
+-- Lean 4 — same concepts
+def v : Vector Int 3 := ⟨[1, 2, 3], rfl⟩
+def i : Fin 5 := ⟨3, by decide⟩
+```
+
+First's syntax is closer to generic types a programmer already knows (`Vec<T,n>`). Lean's is closer to mathematical notation.
+
+### Refinement types
+
+First has built-in refinement types. Lean 4 does not have them natively — you use subtypes `{x : T // P x}`.
+
+```first
+// First — refinement type
+function safeDivide(a: Float, b: {x: Float | x != 0.0}) -> Float {
+    return a / b;
+}
+```
+
+```lean
+-- Lean 4 — subtype (less ergonomic; no call-site check)
+def safeDivide (a : Float) (b : {x : Float // x ≠ 0}) : Float :=
+  a / b
+```
+
+First checks the refinement at call sites; Lean requires the caller to prove the subtype condition explicitly.
+
+### Proof irrelevance
+
+This is a fundamental design difference:
+
+| | First | Lean 4 |
+|--|-------|--------|
+| Proof of `P` | Always `i64 1` at runtime | Actual proof term retained |
+| Proof equality | All proofs of `P` are equal by definition | Propositional extensionality is an axiom |
+| Proof-relevant code | Not possible | Possible (e.g., quotient types use the proof) |
+| Overhead | Zero | Zero for `Prop`; nonzero for `Type` |
+
+First's proof irrelevance is simpler and more radical: **you can never pattern-match on a proof** because there is nothing to match on. Lean 4 distinguishes `Prop` (proof-irrelevant) from `Type` (proof-relevant); you can write proof-relevant code in `Type`.
+
+Consequence: First cannot represent quotient types or setoids directly. Lean 4 can.
+
+### Type classes
+
+Both languages have type classes (called "type classes" in Lean, "classes" in First):
+
+```first
+// First
+class Show<A> {
+    function show(A) -> String;
+}
+
+instance Show<Int> {
+    function show(x: Int) -> String {
+        return intToString(x);
+    }
+}
+
+function display<A>[Show<A>](x: A) -> String {
+    return show(x);
+}
+```
+
+```lean
+-- Lean 4
+class Show (α : Type) where
+  show : α → String
+
+instance : Show Int where
+  show x := toString x
+
+def display [Show α] (x : α) : String :=
+  Show.show x
+```
+
+The semantics are identical: compile-time instance resolution, no runtime cost. First uses `[Constraint<T>]` syntax; Lean uses `[inst : Class]` implicit parameter syntax. First's syntax is more explicit; Lean's integrates with the elaborator and supports default instances, instance priorities, and deriving.
+
+### Universe polymorphism
+
+First has a simple `Univ` kind for universe-polymorphic code. Lean 4 has a full stratified `Sort u` / `Type u` / `Prop` universe system with universe variables and universe inference. First's approach handles most practical cases; Lean 4's is necessary for Mathlib-scale formalization.
+
+---
+
+## Proof tactics
+
+Both languages share many tactic names (a consequence of First borrowing from Lean 4's tactic language). Comparison:
+
+| Tactic | First | Lean 4 |
+|--------|-------|--------|
+| `refl` / `rfl` | ✅ | ✅ |
+| `ring` | ✅ | ✅ (via Mathlib) |
+| `omega` | ✅ | ✅ (built-in Lean 4.3+) |
+| `linarith` | ✅ | ✅ (via Mathlib) |
+| `norm_num` | ✅ | ✅ (via Mathlib) |
+| `simp` | ✅ | ✅ |
+| `decide` | ✅ | ✅ |
+| `exact` | ✅ | ✅ |
+| `assumption` | ✅ | ✅ |
+| `have` | ✅ | ✅ |
+| `rw` / `rw_rev` | ✅ | ✅ (`rw [← h]`) |
+| `induction` | ✅ | ✅ |
+| `cases` | ✅ | ✅ |
+| `calc` | ✅ | ✅ |
+| `by_contra` | ✅ | ✅ |
+| `push_neg` | ✅ | ✅ (via Mathlib) |
+| `contrapose` | ✅ | ✅ (via Mathlib) |
+| `specialize` | ✅ | ✅ |
+| `obtain` | ✅ | ✅ |
+| `use` | ✅ | ✅ |
+| `symm` | ✅ | ✅ |
+| `congr` | ✅ | ✅ |
+| `exfalso` | ✅ | ✅ |
+| `discriminate` | ✅ | ✅ |
+| `injection` | ✅ | ✅ |
+| `norm_cast` | 📋 Planned | ✅ (via Mathlib) |
+| `field_simp` | ❌ | ✅ (via Mathlib) |
+| `positivity` | ❌ | ✅ (via Mathlib) |
+| `aesop` | ❌ | ✅ (via Mathlib) |
+| `tauto` | ❌ | ✅ (via Mathlib) |
+| `polyrith` | ❌ | ✅ (via Mathlib) |
+| `fun_prop` | ❌ | ✅ (Lean 4.4+) |
+| `gcongr` | ❌ | ✅ (via Mathlib) |
+| Tactic combinators (`<;>`, `first`, `try`) | ❌ | ✅ |
+
+**Key difference:** First's tactic set is hand-rolled in the type checker (`processTactic()`), so each tactic is an ad-hoc oracle. Lean 4's tactics are implemented in Lean itself via the elaborator and macro system, making them extensible without modifying the compiler.
+
+---
+
+## Standard library
+
+| Area | First (`lib/`) | Lean 4 (Mathlib) |
+|------|----------------|------------------|
+| Natural numbers | `Nat.first` (Peano) | `Nat` built-in |
+| Integers | `Int.first` (axioms + ring lemmas) | `Int` with full Mathlib support |
+| Rationals | `Rat.first` (MkRat, axioms) | `Rat` / `ℚ` |
+| Reals | `Real.first` (opaque, field axioms) | `ℝ` via Cauchy/Dedekind |
+| Complex | `Complex.first` (axioms) | `ℂ` |
+| Vectors | `Vec.first` (length-indexed) | `Vector` / `Fin`-indexed |
+| Lists | `List.first` | `List` |
+| Sets | `Set.first` (Boolean-function sets) | `Set` / `Finset` |
+| Bool | `Bool.first` (35 lemmas) | `Bool` with full set |
+| Finite sets | 📋 Planned (`Finset`) | `Finset` ✅ |
+| Topology | ❌ | `Topology` ✅ |
+| Analysis | ❌ | `MeasureTheory`, `Analysis` ✅ |
+| Algebra hierarchy | 📋 Planned (`Algebra.first`) | `Mathlib.Algebra.*` ✅ |
+| Number theory | 📋 Planned | `Mathlib.NumberTheory.*` ✅ |
+| Category theory | ❌ | `Mathlib.CategoryTheory.*` ✅ |
+
+Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting point covering the most common mathematical objects.
+
+---
+
+## Tooling
+
+| Tool | First | Lean 4 |
+|------|-------|--------|
+| Package manager | `fir` (custom) | `lake` |
+| Manifest format | `fir.json` | `lakefile.lean` / `lakefile.toml` |
+| Dep registry | Git URLs only | Git URLs; Reservoir |
+| LSP server | 📋 Planned | `lean4-lsp` ✅ |
+| Formatter | 📋 Planned | `leanfmt` ✅ |
+| Interactive proof state | 📋 Planned | VS Code Lean4 extension ✅ |
+| Metaprogramming | ❌ | Full macro/elaborator ✅ |
+| Compiler | `firstc` (C++/LLVM) | `lean` (Lean 4 itself / LLVM) |
+
+**Most critical gap:** Lean 4 has an excellent VS Code extension that shows proof state interactively as you type. First has no LSP yet — you edit blind and compile to check. This makes proof development significantly harder in First for large proofs.
+
+---
+
+## What First borrows from Lean 4
+
+1. **Tactic names**: `ring`, `omega`, `simp`, `decide`, `exact`, `have`, `rw`, `induction`, `cases`, `calc`, `by_contra`, `push_neg`, `contrapose`, `specialize`, `obtain`, `use`, `symm`, `congr`, `exfalso`, `discriminate`, `injection`, `sorry`, `trivial`, `assumption`
+2. **`theorem`/`axiom` declarations**: same keyword and structure
+3. **`by { ... }` tactic blocks**: same syntax (braces instead of indentation)
+4. **`@[simp]` attributes**: same mechanism, same name
+5. **`Eq(a, b)` / `a = b` propositions**: same concept
+6. **`forall`/`exists` quantifiers**: same concept, First uses keyword form
+7. **Proof irrelevance for `Prop`**: same design decision
+8. **Type class dispatch**: similar mechanism
+
+---
+
+## What First does differently
+
+1. **Radical proof irrelevance**: there is no way to write proof-relevant code (no `Type`/`Prop` split in user code). Simpler but less powerful.
+2. **C-like syntax**: `function`, `interaction`, braces, semicolons — familiar to programmers from C/Java/Go/Rust.
+3. **Explicit effect split**: `function` vs `interaction` is a first-class syntactic distinction, not a monadic encoding.
+4. **Refinement types**: `{x: T | predicate}` with call-site checking — Lean uses subtypes `{x : T // P x}` which require explicit proofs.
+5. **`interaction` for effects**: instead of monadic `do`-notation, side-effecting code is a different declaration kind.
+6. **Simpler universe system**: no universe variables in user code; `Univ` is an internal kind.
+7. **`fir` package manager**: JSON-based manifest, no DSL.
+
+---
+
+## When to use First vs Lean 4
+
+**Use First when:**
+- You are a software engineer who wants to add formal proofs to systems code
+- You want a language that compiles to fast native binaries with zero proof overhead
+- You prefer C-like syntax over ML-like syntax
+- You want the function/effect split to be enforced syntactically
+- You are starting a new library and want refinement types for safety guarantees
+
+**Use Lean 4 when:**
+- You are formalizing mathematics at Mathlib scale
+- You need proof-relevant code (quotient types, HITs)
+- You need interactive proof state in an IDE
+- You need metaprogramming to extend the tactic language
+- You need the full Mathlib library (topology, analysis, category theory, number theory)
+
+---
+
+## Summary
+
+First is a **programmer's proof assistant**: it prioritizes familiar syntax, a strict function/interaction split, and zero-cost proofs in native binaries. Lean 4 is a **mathematician's proof assistant**: it prioritizes expressive type theory, proof-relevance, universe polymorphism, and the enormous Mathlib ecosystem. First borrows Lean 4's tactic language and proof discipline, then embeds them in a language designed to be approachable for software engineers building real systems.

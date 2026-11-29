@@ -94,7 +94,7 @@ A runnable version of this pattern is in **examples/chapter-02-functions-and-int
 ## Rules at a glance
 
 1. **Functions** are pure: no **print**/ **println**, no mutable **var**, no **while** inside them. They can only call other **function**s.
-2. **Interactions** can do I/O, use **var** and **while**, and call both **function**s and other **interaction**s.
+2. **Interactions** can do I/O, use **var** and **loop** (with `break`), and call both **function**s and other **interaction**s.
 3. The entry point of a program (e.g. **main**) must be an **interaction** so it can perform effects.
 4. Prefer **function** for most logic; use **interaction** when you need effects.
 
