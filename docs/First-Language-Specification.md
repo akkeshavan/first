@@ -1859,4 +1859,589 @@ interaction processUserWorkflow(userId: Int) -> Promise<Result<String, String>> 
 }
 ```
 
-This specification provides a comprehensive foundation for the First programming language, incorporating all the requested features including Haskell's monadic operators restricted to interaction functions, while maintaining consistency and clarity in design. 
+This specification provides a comprehensive foundation for the First programming language, incorporating all the requested features including Haskell's monadic operators restricted to interaction functions, while maintaining consistency and clarity in design.
+
+---
+
+## 16. Dependent Types
+
+First supports **dependent types** — types that depend on runtime values. This enables length-indexed vectors, bounded indices, and proofs that carry computational content.
+
+### 16.1 Vec\<T, n\> — Length-Indexed Vectors
+
+`Vec<T, n>` is an array whose length `n` is part of its type. The type checker ensures that operations requiring equal-length arguments are only applied to vectors of provably equal lengths.
+
+```first
+import * "Vec"
+
+let v: Vec<Int, 3> = [1, 2, 3];
+let w: Vec<Int, 3> = [4, 5, 6];
+
+let zipped = vzip(v, w);        // OK: both length 3
+
+let bad: Vec<Int, 2> = [1, 2];
+// let err = vzip(v, bad);      // ERROR: Vec<Int, 3> vs Vec<Int, 2>
+```
+
+Key `Vec` operations:
+
+| Function | Type | Description |
+|---|---|---|
+| `replicate(n, x)` | `(Int, T) -> Vec<T, n>` | Create a Vec of length n filled with x |
+| `vzip(a, b)` | `(Vec<T,n>, Vec<U,n>) -> Array<{first:T,second:U}>` | Zip two same-length Vecs |
+| `vecConcat(a, b)` | `(Vec<T,m>, Vec<T,n>) -> Vec<T, m+n>` | Concatenate |
+| `head(v)` | `Vec<T,n> -> T` | First element (type-safe, requires n ≥ 1) |
+| `singleton(x)` | `T -> Vec<T, 1>` | Wrap one element |
+
+### 16.2 Fin\<n\> — Bounded Natural Numbers
+
+`Fin<n>` represents a natural number strictly less than `n`. Use it for provably in-bounds array indices.
+
+```first
+import * "Fin"
+
+// mkFin checks the bound at runtime
+let idx: Option<Int> = mkFin(2, 5);   // Some(2): 2 < 5
+let oob: Option<Int> = mkFin(7, 5);   // None:    7 >= 5
+
+// safeIndex: when you have a Fin<n> and Vec<T,n>, no bounds check needed
+let v: Vec<Int, 5> = replicate(5, 0);
+let elem = safeIndex(v, 2);           // safe: 2 is a valid Fin<5>
+```
+
+### 16.3 Dependent Pattern Matching
+
+First supports pattern matching on length-indexed types with the `[]` (empty) and `[h|t]` (head/tail) patterns:
+
+```first
+import * "Vec"
+
+function safeHead<T>(v: Vec<T, n>) -> Option<T> {
+    return match v {
+        []    => none(),
+        [h|t] => some(h)
+    };
+}
+```
+
+The type checker ensures:
+- `[]` only matches `Vec<T, 0>`
+- `[h|t]` only matches `Vec<T, n>` where `n ≥ 1`
+
+### 16.4 DPair — Dependent Pairs (Sigma Types)
+
+A **DPair** (dependent pair / Sigma type) bundles a value with a proof that depends on that value:
+
+```first
+import * "DPair"
+
+// { len: Int, v: Vec<Int, len> } — the vector whose length is the first component
+function packVec(arr: Array<Int>) -> { len: Int, vec: Array<Int> } {
+    return vecWithLen(arr);
+}
+```
+
+### 16.5 Pi Types — Dependent Functions
+
+A **Pi type** is a function whose return type depends on the input value. `replicate` is the canonical example:
+
+```first
+// replicate(n, x) returns Vec<T, n> — the return type depends on the value n
+function replicate<T>(n: Int, x: T) -> Vec<T, n> { ... }
+```
+
+The value `n` flows from the function argument into the return type, giving the caller a precisely typed result.
+
+### 16.6 Totality Checking
+
+Functions over recursive types (like `Nat`, `List`, `Vec`) are checked for termination. A function that does not structurally decrease its argument will be rejected:
+
+```first
+// OK: n decreases at each recursive call
+function fib(n: Int) -> Int {
+    return if (n <= 1) { n } else { fib(n-1) + fib(n-2) };
+}
+```
+
+---
+
+## 17. Universe Polymorphism
+
+First has a **universe hierarchy** that classifies types at different levels, following the approach of Lean 4 and Coq.
+
+### 17.1 The Universe Hierarchy
+
+| Universe | Contains |
+|---|---|
+| `Prop` | Propositions (proof-irrelevant) |
+| `Type 0` | Ordinary types: `Int`, `Bool`, `String`, … |
+| `Type 1` | Types whose elements are `Type 0` values |
+| `Type u` | Types at universe level `u` |
+
+`Prop` is special: two proofs of the same proposition are definitionally equal. This is **proof irrelevance** — only the fact that a proof exists matters, not which proof.
+
+### 17.2 Universe Parameters
+
+Generic functions can be **universe-polymorphic** by adding a `u: Univ` parameter:
+
+```first
+function id<u: Univ, T: Type u>(x: T) -> T {
+    return x;
+}
+
+function konst<u: Univ, v: Univ, A: Type u, B: Type v>(a: A, b: B) -> A {
+    return a;
+}
+```
+
+### 17.3 Prop Sort
+
+Propositions live in `Prop`. All proofs of a `Prop` are equal at compile time (proof irrelevance):
+
+```first
+// IsEven is a Prop: either n is even, or it isn't — the proof doesn't matter at runtime
+type IsEven(n: Int) : Prop = EvenWitness(Int);
+
+function proofIrrel(p1: IsEven(4), p2: IsEven(4)) -> Eq(p1, p2) by {
+    trivial;    // any two proofs of the same Prop are equal
+}
+```
+
+---
+
+## 18. Refinement Types
+
+**Refinement types** attach a predicate to a base type. The type checker (optionally with Z3) verifies that every value constructed satisfies the predicate.
+
+### 18.1 Syntax
+
+```first
+{x: T | predicate(x)}
+```
+
+```first
+type Nat = {n: Int | n >= 0};
+type PosInt = {n: Int | n > 0};
+type BoundedFloat = {x: Float | x >= 0.0 && x <= 1.0};
+```
+
+### 18.2 Function Parameters and Return Types
+
+```first
+function sqrt(x: {n: Float | n >= 0.0}) -> {r: Float | r >= 0.0} {
+    return mathSqrt(x);
+}
+
+function divide(a: Int, b: {n: Int | n != 0}) -> Int {
+    return a / b;
+}
+```
+
+### 18.3 Call-Site Discharge
+
+When you call a function expecting a refinement type, the compiler checks the predicate:
+
+```first
+let x: {n: Int | n >= 0} = 42;     // OK: 42 >= 0 (checked statically)
+// let bad: {n: Int | n >= 0} = -1; // ERROR: -1 >= 0 is false
+```
+
+With Z3 enabled (`-DFIRST_HAS_Z3=ON`), the compiler can discharge non-trivial predicates statically. Without Z3, runtime assertions are inserted.
+
+### 18.4 Vec\<T, n\> as a Refinement
+
+The `Vec<T, n>` type can be understood as a refinement: `{arr: Array<T> | length(arr) == n}`. The type checker enforces the length constraint at every construction and use site.
+
+---
+
+## 19. The Proof System
+
+First has a **built-in theorem prover** modelled on Lean 4. You write mathematical proofs directly in source code alongside your functions. The compiler type-checks the proofs; at runtime, all proofs compile to a constant `1` (proof irrelevance).
+
+### 19.1 Proof Declarations
+
+```first
+// theorem: requires a proof body
+theorem add_comm(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    ring;
+}
+
+// lemma: identical to theorem, conventional for helper results
+lemma zero_add(n: Nat) -> Eq(add(Zero, n), n) by {
+    refl;
+}
+
+// example: anonymous proof (no name, used for quick checks)
+example -> Eq(1 + 1, 2) by {
+    norm_num;
+}
+
+// axiom: trusted without proof (emits a compiler warning)
+axiom classical_em<P>() -> Or(P, Not(P));
+```
+
+Theorems and lemmas can be exported:
+
+```first
+export theorem mul_comm(a: Real, b: Real) -> Eq(mul(a, b), mul(b, a)) by {
+    exact mul_comm_axiom(a, b);
+}
+```
+
+### 19.2 The Eq Type
+
+`Eq(a, b)` is the **propositional equality** type asserting that `a` and `b` are equal. It is the central type for expressing mathematical statements:
+
+```first
+Eq(1 + 1, 2)                   // "1 + 1 equals 2"
+Eq(a + b, b + a)               // "addition is commutative"
+Eq(length(append(xs, ys)),
+   length(xs) + length(ys))    // "length of concatenation"
+```
+
+The only way to construct an `Eq` value is by proof.
+
+### 19.3 Tactic Blocks
+
+A proof body is a **tactic block** — a semicolon-separated sequence of tactics enclosed in `by { ... }`:
+
+```first
+theorem foo(a: Int, b: Int, c: Int)
+    -> Eq((a + b) + c, a + (b + c)) by {
+    ring;              // tactic 1 — closes the goal
+}
+
+theorem bar(a: Int) -> Eq(a + 0, a) by {
+    have h : Eq(a + 0, a) by { ring; };
+    exact h;           // tactic 2 — close with the local hypothesis
+}
+```
+
+Each tactic either closes the current goal or transforms it into simpler subgoals.
+
+### 19.4 Tactic Reference
+
+#### Basic Tactics
+
+| Tactic | Closes when… |
+|---|---|
+| `refl` / `rfl` | Goal is `Eq(x, x)` |
+| `assumption` | Goal matches a hypothesis in scope |
+| `exact e` | Expression `e` has exactly the goal's type |
+| `trivial` | Goal is a tautology (`Eq(true, true)`, etc.) |
+| `sorry` | Always (placeholder; emits a warning) |
+
+#### Introduction and Elimination
+
+| Tactic | Effect |
+|---|---|
+| `intro x` | Move a universal / function argument into the context as hypothesis `x` |
+| `apply f` | Unify the goal with the return type of `f`; generate new goals for `f`'s parameters |
+| `constructor` | Split a conjunction (`And(P, Q)`) into goals `P` and `Q` |
+| `left` | Choose the left branch of a disjunction (`Or(P, Q)` → goal `P`) |
+| `right` | Choose the right branch (`Or(P, Q)` → goal `Q`) |
+| `split` | Equivalent to `constructor` for `And` goals |
+| `exfalso` | Replace any goal with `False` (ex falso quodlibet) |
+| `symm` | Swap the sides of an `Eq` goal |
+| `congr` | Reduce `Eq(f a, f b)` to `Eq(a, b)` |
+
+#### Rewriting
+
+| Tactic | Effect |
+|---|---|
+| `rewrite lemma` | Rewrite the goal using an equation `lemma : Eq(LHS, RHS)` (replace LHS with RHS) |
+| `rewrite ← lemma` or `rw ← lemma` | Rewrite in the reverse direction (replace RHS with LHS) |
+| `simp` | Simplify using all registered `@[simp]` lemmas |
+| `have h : T by { ... }` | Introduce a local hypothesis `h : T` using a sub-proof |
+| `show T` | Assert the goal has type `T` (useful for clarification) |
+
+#### Automation
+
+| Tactic | Proves |
+|---|---|
+| `ring` | Ring equalities: any identity following from ring axioms (commutativity, associativity, distributivity) |
+| `linarith` | Linear arithmetic inequalities over ordered rings |
+| `omega` | Linear arithmetic over `Int` and `Nat` (integer arithmetic) |
+| `norm_num` | Numerical normalization (`2 + 2 = 4`, `3 * 7 = 21`, etc.) |
+| `decide` | Decidable propositions (evaluates at compile time) |
+
+#### Case Analysis
+
+| Tactic | Effect |
+|---|---|
+| `cases x` | Case-split on an ADT value `x` |
+| `induction x` | Structural induction; generates base and step subgoals |
+| `injection h` | From `h : Eq(C a, C b)` where `C` is a constructor, derive `Eq(a, b)` |
+| `discriminate` | Close a goal that follows from an impossible equality between distinct constructors |
+| `absurd h1 h2` | From `h1 : P` and `h2 : Not(P)`, derive any goal |
+
+#### Advanced Tactics
+
+| Tactic | Effect |
+|---|---|
+| `use e` | Provide the witness `e` for an existential goal |
+| `obtain x, h from hyp` | Destructure an existential hypothesis into its witness and proof |
+| `by_contra h` | Introduce `h : Not(goal)` and prove `False` |
+| `contrapose` | Transform `P → Q` into `Not(Q) → Not(P)` |
+| `push_neg` | Push negation inward: `¬(∀x, P x)` → `∃x, ¬P x` |
+| `specialize f a b` | Instantiate `f` at concrete values `a`, `b`, replacing `f` in the context |
+| `calc` | Chain a sequence of equalities or inequalities |
+
+#### The `calc` Tactic
+
+```first
+theorem add_rearrange(a b c: Int) -> Eq(a + b + c, c + b + a) by {
+    calc
+        Eq(a + b + c, c + a + b) by { ring; }
+        Eq(c + a + b, c + b + a) by { ring; };
+}
+```
+
+### 19.5 Axiom Declarations
+
+An **axiom** is a proposition accepted without proof. Axioms are the foundation of axiomatic libraries like `lib/Real.first`:
+
+```first
+// In lib/Real.first:
+export axiom add_comm(a: Real, b: Real) -> Eq(add(a, b), add(b, a));
+export axiom mul_pos(a: Real, b: Real,
+    ha: Eq(lt(zero(), a), true),
+    hb: Eq(lt(zero(), b), true)) -> Eq(lt(zero(), mul(a, b)), true);
+```
+
+**Rules for axioms:**
+- The compiler emits a warning for each axiom: `axiom 'add_comm' accepted without proof`
+- Axioms must be logically consistent — introducing contradictory axioms makes all theorems trivially provable
+- Axioms emit `i64 1` at runtime (proof-irrelevant)
+- Use axioms when a property is true but requires mathematical machinery beyond the current tactic set
+
+**Using axioms in proofs:**
+
+```first
+theorem myAddComm(a: Real, b: Real) -> Eq(add(a, b), add(b, a)) by {
+    exact add_comm(a, b);   // discharge via the axiom
+}
+```
+
+### 19.6 The @[simp] Attribute
+
+Mark a theorem or axiom with `@[simp]` to register it as a **simp lemma**. The `simp` tactic will then try it automatically:
+
+```first
+@[simp]
+theorem add_zero(a: Int) -> Eq(a + 0, a) by { ring; }
+
+@[simp]
+theorem mul_one(a: Int) -> Eq(a * 1, a) by { ring; }
+
+// Now 'simp' closes this goal automatically:
+theorem simplifiable(a: Int) -> Eq(a * 1 + 0, a) by {
+    simp;    // applies mul_one then add_zero
+}
+```
+
+Multiple attributes can be stacked:
+
+```first
+@[simp, norm_num]
+theorem two_plus_two() -> Eq(2 + 2, 4) by { norm_num; }
+```
+
+`@[simp]` is inherited from imported modules: if you `import "Int"` and `Int.first` has `@[simp]` theorems, they become available to `simp` in your file.
+
+### 19.7 Type-Checking a Proof File
+
+Use `firstc --check` to type-check a theorem file without compiling to native code:
+
+```bash
+firstc --check my_proofs.first
+```
+
+Output on success: `OK`. On failure, the compiler reports the failing goal and tactic.
+
+---
+
+## 20. Type Classes *(forthcoming)*
+
+Type classes using the `class` and `instance` keywords are actively being implemented. They will allow generic theorems and functions that are parameterized over any type implementing a given interface:
+
+```first
+class Ring<A> {
+    function radd(a: A, b: A) -> A;
+    function rmul(a: A, b: A) -> A;
+    function rzero() -> A;
+}
+
+instance Ring<Int> {
+    function radd(a: Int, b: Int) -> Int { return a + b; }
+    function rmul(a: Int, b: Int) -> Int { return a * b; }
+    function rzero() -> Int { return 0; }
+}
+
+// [Ring<A>] = implicit class constraint
+theorem ring_add_comm<A>[Ring<A>](a: A, b: A) -> Eq(radd(a, b), radd(b, a)) by {
+    sorry;
+}
+```
+
+See Chapter 22 of the first-book for a preview. This section will be completed in a future revision.
+
+---
+
+## 21. Standard Library Overview
+
+All standard library modules live in `lib/`. They are found automatically when `firstc` is invoked with the `--lib-path` flag or when installed at the standard prefix.
+
+### 21.1 Module Table
+
+| Module | Import | Description |
+|---|---|---|
+| **Prelude** | auto-imported | `Option`, `Result`, `some`, `none`, basic ops |
+| **Nat** | `import "Nat"` | Peano naturals: `Zero`, `Succ`, arithmetic, lemmas |
+| **Int** | `import "Int"` | Machine integers (i64): ring/order axioms, proved lemmas |
+| **Real** | `import "Real"` | Axiomatic reals: field + order + sqrt axioms |
+| **Rat** | `import "Rat"` | Rational numbers: `MkRat(Int, Int)`, arithmetic, field axioms |
+| **Complex** | `import "Complex"` | Complex numbers: `MkComplex(Float, Float)`, i²=−1 |
+| **Bool** | `import "Bool"` | Boolean algebra: 35 theorems proved by `decide` |
+| **Set** | `import "Set"` | Sets as predicates `Set<A>`; De Morgan, distributivity |
+| **List** | `import "List"` | Polymorphic `List<A>`; length, append, map, filter, lemmas |
+| **Vec** | `import * "Vec"` | Length-indexed vectors `Vec<T,n>`; vzip, replicate |
+| **Fin** | `import * "Fin"` | Bounded naturals; `mkFin`, `safeIndex` |
+| **DPair** | `import * "DPair"` | Dependent pairs (Sigma types) |
+| **Eq** | `import * "Eq"` | Equality type and combinators |
+| **Prop** | `import * "Prop"` | Propositional connectives: `And`, `Or`, `Not`, `Iff` |
+| **Void** | `import * "Void"` | Empty type; `absurdV` elimination |
+| **Array** | `import * "Array"` | Mutable arrays, concat, insertAt, drop |
+| **Strings** | `import * "Strings"` | String operations |
+| **Math** | `import * "Math"` | `mathSqrt`, `mathPow`, trig, etc. |
+| **IO** | `import * "IO"` | I/O primitives |
+| **Http** | `import * "Http"` | HTTP client |
+| **HttpServer** | `import * "HttpServer"` | HTTP server |
+| **Net** | `import * "Net"` | TCP networking |
+| **Json** | `import * "Json"` | JSON parsing and serialization |
+| **HashMap** | `import * "HashMap"` | Hash map |
+| **Date** | `import * "Date"` | Date/time |
+| **OS** | `import * "OS"` | OS interface |
+| **Stdio** | `import * "Stdio"` | Standard I/O |
+
+### 21.2 Proof-Oriented Modules
+
+The following modules are designed primarily for theorem proving. They follow a common pattern: an **opaque type** (or ADT) + **arithmetic functions** + **axioms** + **proved lemmas**:
+
+```first
+import "Real"
+
+theorem sqrt_nonneg_example(x: Real) -> Eq(le(zero(), sqrt(x)), true) by {
+    exact sqrt_nonneg(x);    // from lib/Real.first axioms
+}
+```
+
+---
+
+## 22. The fir Package Manager
+
+`fir` is First's built-in package manager. It is installed alongside `firstc`.
+
+### 22.1 Project Structure
+
+A First project managed by `fir` has this layout:
+
+```
+my-project/
+  fir.json        — project manifest
+  first.lock      — pinned dependency versions (commit hashes)
+  main.first      — entry point (configurable)
+  .fir/           — local package cache (git-ignored)
+```
+
+### 22.2 Commands
+
+| Command | Description |
+|---|---|
+| `fir new <name>` | Scaffold a new project: creates directory, `fir.json`, `main.first`, `.gitignore`, `git init` |
+| `fir build [-o out]` | Compile `main.first` with all dep `--lib-path` flags; output binary named after the project |
+| `fir run` | Build then execute the output binary |
+| `fir install` | Install all dependencies listed in `fir.json` |
+| `fir install <dep>` | Add a dependency to `fir.json` and install it |
+| `fir add <dep>` | Add a dependency to `fir.json` without installing |
+
+### 22.3 The fir.json Manifest
+
+```json
+{
+  "name": "my-project",
+  "version": "0.1.0",
+  "author": "Your Name",
+  "dependencies": {
+    "first-mathlib": {
+      "git": "https://github.com/you/first-mathlib",
+      "tag": "v0.2.0"
+    },
+    "my-local-lib": {
+      "path": "../my-local-lib"
+    }
+  }
+}
+```
+
+**Dependency formats:**
+
+| Format | Example |
+|---|---|
+| Git + latest | `{ "git": "https://github.com/you/lib" }` |
+| Git + tag | `{ "git": "https://github.com/you/lib", "tag": "v1.0.0" }` |
+| Git + commit | `{ "git": "https://github.com/you/lib", "commit": "abc123f" }` |
+| Git + branch | `{ "git": "https://github.com/you/lib", "branch": "dev" }` |
+| Local path | `{ "path": "../my-local-lib" }` |
+
+CLI dep syntax:
+
+```bash
+fir install https://github.com/you/lib            # git, default branch
+fir install https://github.com/you/lib@v1.0.0     # git + tag
+fir install https://github.com/you/lib#abc123f    # git + commit
+fir install ../my-local-lib                        # local path
+```
+
+### 22.4 The first.lock File
+
+`first.lock` pins every git dependency to its resolved commit hash, ensuring reproducible builds across machines and time:
+
+```json
+{
+  "first-mathlib": {
+    "git": "https://github.com/you/first-mathlib",
+    "tag": "v0.2.0",
+    "commit": "a3f9c12e4d..."
+  }
+}
+```
+
+Commit `first.lock` to version control. Do not commit `.fir/`.
+
+### 22.5 How Imports Work with fir
+
+After `fir install`, dependencies are cloned into `~/.fir/cache/<host>/<user>/<repo>/`. When `fir build` runs, it passes each installed package as a `--lib-path` flag to `firstc`:
+
+```bash
+firstc main.first \
+  --lib-path ~/.fir/cache/github.com/you/first-mathlib \
+  -o my-project
+```
+
+Your source file can then import any module from any installed package:
+
+```first
+import "Mathlib.Nat.Basic"    // from first-mathlib package
+import "Real"                 // from First stdlib
+```
+
+### 22.6 The --lib-path Flag
+
+`firstc` accepts multiple `--lib-path` flags (repeatable) to extend the module search path:
+
+```bash
+firstc main.first --lib-path ./extra-libs --lib-path /opt/first/libs
+```
+
+The search order is: current directory → `lib/` → install prefix → `--lib-path` entries → `$FIRST_LIB_PATH`. 

@@ -42,8 +42,21 @@ Use First's built-in proof system to state and verify mathematical theorems, pro
 | [19](chapter-19-proving-programs.md) | **Proving Your Programs** | Theorems about functions you write; correctness proofs |
 | [20](chapter-20-axioms-and-sorry.md) | **Axioms and @[simp]** | `axiom` declarations, `@[simp]` attributes, trusted foundations |
 | [21](chapter-21-math-stdlib.md) | **The Math Standard Library** | `Nat`, `Int`, `Real`, `Rat`, `Complex`, `Bool`, `Set`, `List` |
-| [22](chapter-22-type-classes-proofs.md) | **Type Classes in Proofs** | Generic theorems with `class`/`instance` constraints *(coming soon)* |
+| [22](chapter-22-type-classes-proofs.md) | **Type Classes in Proofs** | Generic theorems with `class`/`instance`/`[Constraint]` |
 | [23](chapter-23-contributing-to-mathlib.md) | **Contributing to first-mathlib** | Write lemmas, use `axiom` stubs, submit PRs |
+
+---
+
+## Appendices
+
+| Appendix | Title | Description |
+|----------|-------|-------------|
+| [A](appendix-A-math-functions.md) | **Math Functions** | Built-in `Math` library reference |
+| [B](appendix-B-arraybuf.md) | **ArrayBuf** | Mutable array buffers and low-level memory |
+| [C](appendix-C-monadic-operators.md) | **Monadic Operators in Interactions** | `>>=`, `>>`, `return` in interaction context |
+| [D](appendix-D-type-reference.md) | **Type Reference** | Complete built-in type quick-reference |
+| [E](appendix-E-concurrency-and-async.md) | **Concurrency and Async** | Channels, goroutine-style concurrency |
+| [F](appendix-F-json-parser.md) | **Case Study: JSON Parser** | Building a real parser end-to-end |
 
 ---
 
@@ -65,9 +78,9 @@ Each chapter has a matching project in the **examples** directory:
 | 10 | `examples/chapter-10-Array-functions` |
 | 11 | `examples/chapter-11-Date-functions` |
 | 14 | `examples/chapter-14-HKT` |
-| 15 | `examples/chapter-15-monadic-operators` |
-| 17 (old) | `examples/chapter-17-concurrency-async` |
-| 18 (old) | `examples/chapter-18-A-JSON-parser` |
+| Appendix C | `examples/chapter-15-monadic-operators` |
+| Appendix E | `examples/chapter-17-concurrency-async` |
+| Appendix F | `examples/chapter-18-A-JSON-parser` |
 
 From the repo root: `cd examples/chapter-N-... && fir run`
 
