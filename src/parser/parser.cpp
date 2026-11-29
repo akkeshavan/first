@@ -577,6 +577,18 @@
                 parseAxiomDecl(program, false);
                 break;
             }
+            // class — type class declaration
+            if (kw == "class") {
+                advance(); // consume 'class'
+                parseClassDecl(program, false);
+                break;
+            }
+            // instance — type class instance
+            if (kw == "instance") {
+                advance(); // consume 'instance'
+                parseInstanceDecl(program, false);
+                break;
+            }
         }
         // Skip unknown top-level
         advance();
@@ -745,8 +757,14 @@
          program.addInteraction(std::make_unique<ast::InteractionDecl>(
              loc, name, std::move(genericParams), std::move(params),
              std::move(retType), std::move(body), /*exported=*/true));
+     } else if (current().kind == TokenKind::Identifier && current().lexeme == "class") {
+         advance(); // consume 'class'
+         parseClassDecl(program, true);
+     } else if (current().kind == TokenKind::Identifier && current().lexeme == "instance") {
+         advance(); // consume 'instance'
+         parseInstanceDecl(program, true);
      } else {
-         reportSyntaxError("expected 'function' or 'interaction' after 'export'");
+         reportSyntaxError("expected 'function', 'interaction', 'class', or 'instance' after 'export'");
      }
  }
 
@@ -893,6 +911,51 @@
         }
     }
 
+    // Optional class constraints: [Show<A>, Eq<B>] or [Show<Int>]
+    std::vector<ast::FunctionDecl::ClassConstraint> pendingConstraints;
+    if (current().kind == TokenKind::LBracket) {
+        advance(); // consume '['
+        while (current().kind != TokenKind::RBracket && current().kind != TokenKind::EndOfFile) {
+            if (current().kind == TokenKind::Identifier) {
+                ast::FunctionDecl::ClassConstraint c;
+                c.className = current().lexeme;
+                advance();
+                if (current().kind == TokenKind::OpLt) {
+                    advance();
+                    while (current().kind != TokenKind::OpGt && current().kind != TokenKind::EndOfFile) {
+                        // Accept both identifiers (type vars) and primitive type keywords
+                        std::string targ;
+                        if (current().kind == TokenKind::Identifier) {
+                            targ = current().lexeme; advance();
+                        } else if (current().kind == TokenKind::KwInt) {
+                            targ = "Int"; advance();
+                        } else if (current().kind == TokenKind::KwFloat) {
+                            targ = "Float"; advance();
+                        } else if (current().kind == TokenKind::KwBool) {
+                            targ = "Bool"; advance();
+                        } else if (current().kind == TokenKind::KwString) {
+                            targ = "String"; advance();
+                        } else if (current().kind == TokenKind::KwChar) {
+                            targ = "Char"; advance();
+                        } else {
+                            advance(); // skip unrecognized token
+                        }
+                        if (!targ.empty()) c.typeArgs.push_back(targ);
+                        if (current().kind == TokenKind::Comma) advance();
+                        else break;
+                    }
+                    match(TokenKind::OpGt);
+                }
+                pendingConstraints.push_back(std::move(c));
+            } else {
+                advance();
+            }
+            if (current().kind == TokenKind::Comma) advance();
+            else break;
+        }
+        match(TokenKind::RBracket);
+    }
+
      expect(TokenKind::LParen, "expected '(' after function name");
 
      std::vector<std::unique_ptr<ast::Parameter>> params;
@@ -963,6 +1026,7 @@
     if (isTheorem || isExample) funcDecl->setTheorem(true);
     for (const auto& attr : pendingAttrs_) funcDecl->addAttribute(attr);
     pendingAttrs_.clear();
+    for (auto& c : pendingConstraints) funcDecl->addConstraint(std::move(c));
     program.addFunction(std::move(funcDecl));
  }
 
@@ -1023,6 +1087,194 @@ void FirstParser::parseAxiomDecl(ast::Program& program, bool exported) {
     for (const auto& attr : pendingAttrs_) funcDecl->addAttribute(attr);
     pendingAttrs_.clear();
     program.addFunction(std::move(funcDecl));
+}
+
+void FirstParser::parseClassDecl(ast::Program& program, bool exported) {
+    SourceLocation loc = locCurrent();
+    if (current().kind != TokenKind::Identifier) {
+        reportSyntaxError("expected class name");
+        return;
+    }
+    std::string name = current().lexeme;
+    advance();
+
+    // Optional type parameters: <A, B, ...>
+    std::vector<std::string> typeParams;
+    if (current().kind == TokenKind::OpLt) {
+        advance();
+        while (current().kind != TokenKind::OpGt && current().kind != TokenKind::EndOfFile) {
+            if (current().kind == TokenKind::Identifier) {
+                typeParams.push_back(current().lexeme);
+                advance();
+            }
+            if (current().kind == TokenKind::Comma) advance();
+            else break;
+        }
+        expect(TokenKind::OpGt, "expected '>' after class type parameters");
+    }
+
+    expect(TokenKind::LBrace, "expected '{' after class declaration");
+
+    std::vector<std::unique_ptr<ast::FunctionDecl>> methods;
+    while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+        if (current().kind == TokenKind::KwFunction) {
+            SourceLocation mLoc = locCurrent();
+            advance(); // consume 'function'
+            if (current().kind != TokenKind::Identifier) {
+                reportSyntaxError("expected method name in class");
+                break;
+            }
+            std::string mName = current().lexeme;
+            advance();
+            // Optional generic params
+            std::vector<ast::GenericParam> mGP;
+            if (current().kind == TokenKind::OpLt) {
+                advance();
+                while (current().kind != TokenKind::OpGt && current().kind != TokenKind::EndOfFile) {
+                    if (current().kind == TokenKind::Identifier) {
+                        mGP.push_back({current().lexeme, {}});
+                        advance();
+                    }
+                    if (current().kind == TokenKind::Comma) advance(); else break;
+                }
+                match(TokenKind::OpGt);
+            }
+            // Parameters
+            expect(TokenKind::LParen, "expected '(' after method name");
+            std::vector<std::unique_ptr<ast::Parameter>> mParams;
+            while (current().kind != TokenKind::RParen && current().kind != TokenKind::EndOfFile) {
+                SourceLocation pLoc = locCurrent();
+                std::string pName = "_";
+                if (current().kind == TokenKind::Identifier) {
+                    // Could be "name: Type" or just "Type" (unnamed param)
+                    // Peek: if next is ':', treat as named param; else unnamed
+                    if (tokens_.lookahead(1).kind == TokenKind::Colon) {
+                        pName = current().lexeme; advance();
+                        advance(); // ':'
+                    }
+                }
+                auto pTy = parseType();
+                if (!pTy) pTy = std::make_unique<ast::PrimitiveType>(pLoc, ast::PrimitiveType::Kind::Unit);
+                mParams.push_back(std::make_unique<ast::Parameter>(pLoc, pName, std::move(pTy)));
+                if (current().kind == TokenKind::Comma) advance(); else break;
+            }
+            expect(TokenKind::RParen, "expected ')' after method parameters");
+            // Return type
+            std::unique_ptr<ast::Type> mRet;
+            if (match(TokenKind::OpArrow)) mRet = parseType();
+            if (!mRet) mRet = std::make_unique<ast::PrimitiveType>(mLoc, ast::PrimitiveType::Kind::Unit);
+            // Signature only (no body)
+            if (current().kind == TokenKind::Semicolon) advance();
+            methods.push_back(std::make_unique<ast::FunctionDecl>(
+                mLoc, mName, std::move(mGP), std::move(mParams),
+                std::move(mRet), std::vector<std::unique_ptr<ast::Stmt>>{}, false));
+        } else if (current().kind == TokenKind::Semicolon) {
+            advance();
+        } else {
+            advance(); // skip unexpected tokens
+        }
+    }
+    expect(TokenKind::RBrace, "expected '}' after class body");
+
+    program.addClass(std::make_unique<ast::ClassDecl>(
+        loc, name, std::move(typeParams), std::move(methods), exported));
+}
+
+void FirstParser::parseInstanceDecl(ast::Program& program, bool exported) {
+    SourceLocation loc = locCurrent();
+    if (current().kind != TokenKind::Identifier) {
+        reportSyntaxError("expected class name after 'instance'");
+        return;
+    }
+    std::string className = current().lexeme;
+    advance();
+
+    // Type arguments: <Int, ...>
+    std::vector<std::unique_ptr<ast::Type>> typeArgs;
+    if (current().kind == TokenKind::OpLt) {
+        advance();
+        while (current().kind != TokenKind::OpGt && current().kind != TokenKind::EndOfFile) {
+            auto ty = parseType();
+            if (ty) typeArgs.push_back(std::move(ty));
+            if (current().kind == TokenKind::Comma) advance(); else break;
+        }
+        expect(TokenKind::OpGt, "expected '>' after instance type arguments");
+    }
+
+    expect(TokenKind::LBrace, "expected '{' after instance declaration");
+
+    std::vector<std::unique_ptr<ast::FunctionDecl>> methods;
+    while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+        if (current().kind == TokenKind::KwFunction) {
+            SourceLocation mLoc = locCurrent();
+            advance(); // consume 'function'
+            if (current().kind != TokenKind::Identifier) {
+                reportSyntaxError("expected method name in instance");
+                break;
+            }
+            std::string mName = current().lexeme;
+            advance();
+            // Optional generic params
+            std::vector<ast::GenericParam> mGP;
+            if (current().kind == TokenKind::OpLt) {
+                advance();
+                while (current().kind != TokenKind::OpGt && current().kind != TokenKind::EndOfFile) {
+                    if (current().kind == TokenKind::Identifier) {
+                        mGP.push_back({current().lexeme, {}});
+                        advance();
+                    }
+                    if (current().kind == TokenKind::Comma) advance(); else break;
+                }
+                match(TokenKind::OpGt);
+            }
+            // Parameters
+            expect(TokenKind::LParen, "expected '('");
+            std::vector<std::unique_ptr<ast::Parameter>> mParams;
+            while (current().kind != TokenKind::RParen && current().kind != TokenKind::EndOfFile) {
+                SourceLocation pLoc = locCurrent();
+                if (current().kind != TokenKind::Identifier) break;
+                std::string pName = current().lexeme;
+                advance();
+                std::unique_ptr<ast::Type> pTy;
+                if (match(TokenKind::Colon)) pTy = parseType();
+                if (!pTy) pTy = std::make_unique<ast::PrimitiveType>(pLoc, ast::PrimitiveType::Kind::Unit);
+                mParams.push_back(std::make_unique<ast::Parameter>(pLoc, pName, std::move(pTy)));
+                if (current().kind == TokenKind::Comma) advance(); else break;
+            }
+            expect(TokenKind::RParen, "expected ')'");
+            // Return type
+            std::unique_ptr<ast::Type> mRet;
+            if (match(TokenKind::OpArrow)) mRet = parseType();
+            if (!mRet) mRet = std::make_unique<ast::PrimitiveType>(mLoc, ast::PrimitiveType::Kind::Unit);
+            // Body
+            std::vector<std::unique_ptr<ast::Stmt>> mBody;
+            if (match(TokenKind::LBrace)) {
+                while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+                    auto stmt = parseStatement();
+                    if (stmt) {
+                        mBody.push_back(std::move(stmt));
+                        if (current().kind == TokenKind::Semicolon) advance();
+                    } else {
+                        advance();
+                    }
+                }
+                expect(TokenKind::RBrace, "expected '}'");
+            } else if (current().kind == TokenKind::Semicolon) {
+                advance();
+            }
+            methods.push_back(std::make_unique<ast::FunctionDecl>(
+                mLoc, mName, std::move(mGP), std::move(mParams),
+                std::move(mRet), std::move(mBody), false));
+        } else if (current().kind == TokenKind::Semicolon) {
+            advance();
+        } else {
+            advance();
+        }
+    }
+    expect(TokenKind::RBrace, "expected '}' after instance body");
+
+    program.addInstance(std::make_unique<ast::InstanceDecl>(
+        loc, className, std::move(typeArgs), std::move(methods), exported));
 }
 
 void FirstParser::parseInterfaceDecl(ast::Program& program) {

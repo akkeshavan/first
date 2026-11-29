@@ -1,0 +1,32 @@
+// Type class for arithmetic operations
+
+class Addable<A> {
+    function zero() -> A;
+    function add(A, A) -> A;
+}
+
+instance Addable<Int> {
+    function zero() -> Int {
+        return 0;
+    }
+    function add(x: Int, y: Int) -> Int {
+        return x + y;
+    }
+}
+
+instance Addable<Float> {
+    function zero() -> Float {
+        return 0.0;
+    }
+    function add(x: Float, y: Float) -> Float {
+        return x + y;
+    }
+}
+
+function sum_ints(a: Int, b: Int) -> Int {
+    return add(a, b);
+}
+
+function zero_int() -> Int {
+    return zero();
+}

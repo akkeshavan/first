@@ -152,10 +152,15 @@ public:
     bool isDesugaredMonadicOp() const { return isDesugaredMonadicOp_; }
     void setDesugaredMonadicOp(bool b) { isDesugaredMonadicOp_ = b; }
 
+    /** Resolved instance method function name (mangled). Set by type checker for class method dispatch. */
+    const std::string& getResolvedFunctionName() const { return resolvedFunctionName_; }
+    void setResolvedFunctionName(std::string name) { resolvedFunctionName_ = std::move(name); }
+    bool hasResolvedFunctionName() const { return !resolvedFunctionName_.empty(); }
+
     void accept(ASTVisitor& visitor) override {
         visitor.visitFunctionCallExpr(this);
     }
-    
+
     std::string getNodeType() const override { return "FunctionCallExpr"; }
 
 private:
@@ -163,6 +168,7 @@ private:
     std::vector<std::unique_ptr<Expr>> args_;
     std::vector<std::unique_ptr<Type>> inferredTypeArgs_;
     bool isDesugaredMonadicOp_ = false;
+    std::string resolvedFunctionName_;
 };
 
 // Constructor call expression (for ADT constructors)

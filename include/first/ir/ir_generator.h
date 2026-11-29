@@ -280,6 +280,8 @@ private:
     // For generic types (e.g. List<T>): type name -> type parameter names
     std::map<std::string, std::vector<std::string>> typeDeclParamsMap_;
     size_t spawnThunkCounter_ = 0;
+    // When set, visitFunctionDecl uses this as the LLVM function name instead of node->getName()
+    std::string nextFuncNameOverride_;
 };
 
 } // namespace ir

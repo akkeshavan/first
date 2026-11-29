@@ -247,3 +247,6 @@ pass typecheck lib_bool
 pass typecheck lib_complex
 pass typecheck lib_set
 pass typecheck lib_list
+pass typecheck typeclass_basic
+pass typecheck typeclass_constraint
+pass typecheck typeclass_math

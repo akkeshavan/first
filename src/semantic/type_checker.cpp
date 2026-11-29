@@ -122,6 +122,12 @@ void TypeChecker::checkProgram(ast::Program* program) {
         }
     }
     for (const auto& typeDecl : program->getTypeDecls()) registerTypeDecl(typeDecl.get());
+    // Register type classes and instances before function symbol registration
+    classRegistry_.clear();
+    instanceRegistry_.clear();
+    instanceMangledNames_.clear();
+    for (const auto& cls : program->getClasses()) checkClassDecl(cls.get());
+    for (const auto& inst : program->getInstances()) checkInstanceDecl(inst.get());
     // First pass: collect all top-level declarations into symbol table
     for (const auto& func : program->getFunctions()) {
         std::vector<Symbol*> existing = symbolTable_.lookupAll(func->getName());
@@ -217,6 +223,57 @@ void TypeChecker::checkImplementation(ast::ImplementationDecl* impl) {
                 expectedSubst.get()
             );
         }
+    }
+}
+
+void TypeChecker::checkClassDecl(ast::ClassDecl* cls) {
+    if (!cls) return;
+    classRegistry_[cls->getName()] = cls;
+}
+
+void TypeChecker::checkInstanceDecl(ast::InstanceDecl* inst) {
+    if (!inst) return;
+
+    // Find the class
+    auto cit = classRegistry_.find(inst->getClassName());
+    if (cit == classRegistry_.end()) {
+        errorReporter_.error(inst->getLocation(),
+            "Unknown type class: " + inst->getClassName());
+        return;
+    }
+    ast::ClassDecl* cls = cit->second;
+
+    // Build type arg key string for the first type arg (e.g. "Int", "Float", "Bool")
+    std::string typeKey;
+    if (!inst->getTypeArgs().empty() && inst->getTypeArgs()[0]) {
+        typeKey = typeToString(inst->getTypeArgs()[0].get());
+    }
+    std::string instKey = inst->getClassName() + "_" + typeKey;
+    instanceRegistry_[instKey] = inst;
+
+    // Check required class methods are all provided
+    for (const auto& cmeth : cls->getMethods()) {
+        if (!cmeth) continue;
+        if (!inst->getMethod(cmeth->getName())) {
+            errorReporter_.error(inst->getLocation(),
+                "Instance of " + inst->getClassName() + "<" + typeKey + ">"
+                " is missing method: " + cmeth->getName());
+        }
+    }
+
+    // Register instance methods: add to symbol table under plain name + record mangled name
+    for (const auto& method : inst->getMethods()) {
+        if (!method) continue;
+        std::string mangled = "__inst_" + inst->getClassName() + "_" + typeKey + "_" + method->getName();
+        instanceMangledNames_[method.get()] = mangled;
+        // Register under plain name for call resolution
+        auto sym = std::make_unique<FunctionSymbol>(method->getName(), method->getLocation(), method.get());
+        symbolTable_.insert(std::move(sym));
+    }
+
+    // Type-check each method body
+    for (const auto& method : inst->getMethods()) {
+        if (method) checkFunction(method.get());
     }
 }
 
@@ -3367,6 +3424,14 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         return nullptr;
     }
     
+    // If this is an instance method, set resolved mangled name on the call expression for IR dispatch
+    {
+        auto it = instanceMangledNames_.find(matchedFunc);
+        if (it != instanceMangledNames_.end()) {
+            expr->setResolvedFunctionName(it->second);
+        }
+    }
+
     // Check interface constraints at call site: for each generic param with constraint, type arg must implement it
     const auto& params = matchedFunc->getParameters();
     std::map<std::string, ast::Type*> subst;
@@ -3414,7 +3479,26 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
             return nullptr;
         }
     }
-    
+    // Check class constraints [ClassName<TypeParam>]
+    for (const auto& cc : matchedFunc->getConstraints()) {
+        for (const auto& targ : cc.typeArgs) {
+            auto it = subst.find(targ);
+            if (it == subst.end()) {
+                // Type variable not bound - check if the class has any instance at all for this call context
+                // If instanceRegistry_ is empty for this class, no dispatch is possible
+                // For unbound type vars in constraints, we can't check - skip
+                continue;
+            }
+            std::string tKey = typeToString(it->second);
+            std::string instKey = cc.className + "_" + tKey;
+            if (instanceRegistry_.find(instKey) == instanceRegistry_.end()) {
+                errorReporter_.error(expr->getLocation(),
+                    "No instance of " + cc.className + " for " + tKey);
+                return nullptr;
+            }
+        }
+    }
+
     // Store inferred type arguments on the call for IR generation (monomorphization at call sites).
     // Only set when we have concrete types from subst; recursive calls inside generic functions
     // get type args from the current monomorphized body's substitution in the IR generator.

@@ -216,6 +216,36 @@ void IRGenerator::visitProgram(ast::Program* node) {
         interaction->accept(*this);
     }
 
+    // Generate IR for instance methods (mangled names to avoid collisions)
+    for (const auto& inst : node->getInstances()) {
+        if (!inst) continue;
+        std::string typeKey;
+        if (!inst->getTypeArgs().empty() && inst->getTypeArgs()[0]) {
+            // Simple type name extraction
+            ast::Type* t = inst->getTypeArgs()[0].get();
+            if (auto* pt = dynamic_cast<ast::PrimitiveType*>(t)) {
+                switch (pt->getKind()) {
+                    case ast::PrimitiveType::Kind::Int:    typeKey = "Int"; break;
+                    case ast::PrimitiveType::Kind::Float:  typeKey = "Float"; break;
+                    case ast::PrimitiveType::Kind::Bool:   typeKey = "Bool"; break;
+                    case ast::PrimitiveType::Kind::String: typeKey = "String"; break;
+                    case ast::PrimitiveType::Kind::Char:   typeKey = "Char"; break;
+                    default: typeKey = "Unit"; break;
+                }
+            } else if (auto* gt = dynamic_cast<ast::GenericType*>(t)) {
+                typeKey = gt->getName();
+            } else if (auto* pt2 = dynamic_cast<ast::ParameterizedType*>(t)) {
+                typeKey = pt2->getBaseName();
+            }
+        }
+        for (const auto& method : inst->getMethods()) {
+            if (!method) continue;
+            std::string mangled = "__inst_" + inst->getClassName() + "_" + typeKey + "_" + method->getName();
+            nextFuncNameOverride_ = mangled;
+            method->accept(*this);
+        }
+    }
+
     // Generate IR for type declarations (if needed)
     // Type declarations typically don't generate IR directly,
     // but they may affect how other types are generated
@@ -225,8 +255,9 @@ void IRGenerator::visitProgram(ast::Program* node) {
 }
 
 void IRGenerator::visitFunctionDecl(ast::FunctionDecl* node) {
-    // Get function name
-    std::string funcName = node->getName();
+    // Get function name (instance methods may have an override for mangling)
+    std::string funcName = nextFuncNameOverride_.empty() ? node->getName() : nextFuncNameOverride_;
+    nextFuncNameOverride_.clear();
     currentFunctionDecl_ = node;
 
     // Convert parameter types (generic params -> erased pointer when converting)
@@ -2740,7 +2771,7 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
 }
 
 llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool tailCall) {
-    std::string funcName = expr->getName();
+    std::string funcName = expr->hasResolvedFunctionName() ? expr->getResolvedFunctionName() : expr->getName();
 
     // Evaluate arguments first (so we can synthesize an extern declaration if needed).
     std::vector<llvm::Value*> args;

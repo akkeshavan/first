@@ -1,0 +1,26 @@
+// Type class with [Constraint<T>] syntax on generic functions
+
+class Describable<A> {
+    function describe(A) -> String;
+}
+
+instance Describable<Int> {
+    function describe(x: Int) -> String {
+        return intToString(x);
+    }
+}
+
+instance Describable<Float> {
+    function describe(x: Float) -> String {
+        return floatToString(x);
+    }
+}
+
+// Constrained function - just declares the constraint, body calls concrete instances
+function format_int[Describable<Int>](x: Int) -> String {
+    return describe(x);
+}
+
+function use_constraint() -> String {
+    return format_int(42);
+}

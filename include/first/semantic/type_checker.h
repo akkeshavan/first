@@ -13,6 +13,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 
 namespace first {
 namespace semantic {
@@ -75,6 +76,11 @@ private:
     std::vector<std::unique_ptr<ast::Type>> substitutedReturnTypes_;
     // Names of @[simp]-marked lemmas (registered during checkFunction, used by simp tactic)
     std::vector<std::string> simpLemmaNames_;
+    // Type class registries
+    std::unordered_map<std::string, ast::ClassDecl*> classRegistry_;
+    std::unordered_map<std::string, ast::InstanceDecl*> instanceRegistry_; // key: "ClassName_TypeArgStr"
+    // Maps FunctionDecl* (instance method) -> mangled IR name
+    std::map<ast::FunctionDecl*, std::string> instanceMangledNames_;
 
     // Eq, Ord, Iterator: check if a type has an implementation of the given interface
     bool typeImplementsInterface(ast::Type* type, const std::string& interfaceName);
@@ -92,6 +98,8 @@ private:
     void checkFunction(ast::FunctionDecl* func);
     void checkInteraction(ast::InteractionDecl* interaction);
     void checkImplementation(ast::ImplementationDecl* impl);
+    void checkClassDecl(ast::ClassDecl* cls);
+    void checkInstanceDecl(ast::InstanceDecl* inst);
     void checkStatement(ast::Stmt* stmt);
     ast::Type* inferExpression(ast::Expr* expr);
     ast::Type* inferLiteral(ast::LiteralExpr* expr);

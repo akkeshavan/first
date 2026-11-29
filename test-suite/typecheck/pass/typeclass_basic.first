@@ -1,0 +1,25 @@
+// Basic type class: Show<A> with instances for Int and Bool
+
+class Show<A> {
+    function show(A) -> String;
+}
+
+instance Show<Int> {
+    function show(x: Int) -> String {
+        return intToString(x);
+    }
+}
+
+instance Show<Bool> {
+    function show(x: Bool) -> String {
+        return if (x) { "true" } else { "false" };
+    }
+}
+
+function show_int(n: Int) -> String {
+    return show(n);
+}
+
+function show_bool(b: Bool) -> String {
+    return show(b);
+}

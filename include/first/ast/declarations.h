@@ -101,6 +101,14 @@ public:
     }
     const std::vector<std::string>& getAttributes() const { return attributes_; }
 
+    // Class constraints: [Show<A>] on a generic function parameter
+    struct ClassConstraint {
+        std::string className;
+        std::vector<std::string> typeArgs;
+    };
+    void addConstraint(ClassConstraint c) { constraints_.push_back(std::move(c)); }
+    const std::vector<ClassConstraint>& getConstraints() const { return constraints_; }
+
     void accept(ASTVisitor& visitor) override {
         visitor.visitFunctionDecl(this);
     }
@@ -119,6 +127,7 @@ private:
     bool isTheorem_ = false;
     bool isAxiom_ = false;
     std::vector<std::string> attributes_;
+    std::vector<ClassConstraint> constraints_;
 };
 
 // Interaction declaration  
@@ -338,6 +347,68 @@ private:
     ImportKind kind_;
     std::string moduleName_;
     std::vector<std::string> symbols_; // For Specific imports
+};
+
+// Type class declaration: class Name<A> { function methods; }
+class ClassDecl : public ASTNode {
+public:
+    ClassDecl(const SourceLocation& location,
+              const std::string& name,
+              std::vector<std::string> typeParams,
+              std::vector<std::unique_ptr<FunctionDecl>> methods,
+              bool isExported = false)
+        : ASTNode(location), name_(name), typeParams_(std::move(typeParams)),
+          methods_(std::move(methods)), isExported_(isExported) {}
+
+    const std::string& getName() const { return name_; }
+    const std::vector<std::string>& getTypeParams() const { return typeParams_; }
+    const std::vector<std::unique_ptr<FunctionDecl>>& getMethods() const { return methods_; }
+    bool isExported() const { return isExported_; }
+
+    FunctionDecl* getMethod(const std::string& n) const {
+        for (const auto& m : methods_) if (m && m->getName() == n) return m.get();
+        return nullptr;
+    }
+
+    void accept(ASTVisitor& visitor) override { (void)visitor; }
+    std::string getNodeType() const override { return "ClassDecl"; }
+
+private:
+    std::string name_;
+    std::vector<std::string> typeParams_;
+    std::vector<std::unique_ptr<FunctionDecl>> methods_;
+    bool isExported_;
+};
+
+// Type class instance: instance ClassName<ConcreteType> { function methods { body; } }
+class InstanceDecl : public ASTNode {
+public:
+    InstanceDecl(const SourceLocation& location,
+                 const std::string& className,
+                 std::vector<std::unique_ptr<Type>> typeArgs,
+                 std::vector<std::unique_ptr<FunctionDecl>> methods,
+                 bool isExported = false)
+        : ASTNode(location), className_(className), typeArgs_(std::move(typeArgs)),
+          methods_(std::move(methods)), isExported_(isExported) {}
+
+    const std::string& getClassName() const { return className_; }
+    const std::vector<std::unique_ptr<Type>>& getTypeArgs() const { return typeArgs_; }
+    const std::vector<std::unique_ptr<FunctionDecl>>& getMethods() const { return methods_; }
+    bool isExported() const { return isExported_; }
+
+    FunctionDecl* getMethod(const std::string& n) const {
+        for (const auto& m : methods_) if (m && m->getName() == n) return m.get();
+        return nullptr;
+    }
+
+    void accept(ASTVisitor& visitor) override { (void)visitor; }
+    std::string getNodeType() const override { return "InstanceDecl"; }
+
+private:
+    std::string className_;
+    std::vector<std::unique_ptr<Type>> typeArgs_;
+    std::vector<std::unique_ptr<FunctionDecl>> methods_;
+    bool isExported_;
 };
 
 } // namespace ast

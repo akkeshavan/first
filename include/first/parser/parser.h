@@ -82,6 +82,8 @@
                             bool isTheorem = false, bool isExample = false);
      void parseAxiomDecl(ast::Program& program, bool exported);
      void parseExternDecl(ast::Program& program);
+     void parseClassDecl(ast::Program& program, bool exported);
+     void parseInstanceDecl(ast::Program& program, bool exported);
     void parseInterfaceDecl(ast::Program& program);
     void parseImplementationDecl(ast::Program& program);
     void parseTypeDecl(ast::Program& program, const std::vector<std::string>& derivedInterfaces = {});
