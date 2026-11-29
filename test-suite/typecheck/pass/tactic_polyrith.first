@@ -1,0 +1,12 @@
+// polyrith: polynomial arithmetic oracle (Groebner basis certificate)
+theorem poly_identity(a: Int, b: Int) -> Eq(a * a - b * b, (a + b) * (a - b)) by {
+    polyrith;
+}
+
+theorem poly_cube(a: Int, b: Int) -> Eq(a * a * a - b * b * b, (a - b) * (a * a + a * b + b * b)) by {
+    polyrith;
+}
+
+theorem poly_sum_sq(a: Int, b: Int) -> Eq((a + b) * (a + b), a * a + 2 * a * b + b * b) by {
+    polyrith;
+}

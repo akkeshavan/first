@@ -1,0 +1,12 @@
+// gcongr: generalized congruence oracle (f a ≤ f b from a ≤ b when f is monotone)
+theorem gcongr_add(a: Int, b: Int, c: Int) -> Eq(a <= b, true) -> Eq(a + c <= b + c, true) by {
+    gcongr;
+}
+
+theorem gcongr_mul(a: Int, b: Int, c: Int) -> Eq(a <= b, true) -> Eq(0 <= c, true) -> Eq(a * c <= b * c, true) by {
+    gcongr;
+}
+
+theorem gcongr_refl(a: Int, b: Int) -> Eq(a, b) -> Eq(a, b) by {
+    gcongr;
+}

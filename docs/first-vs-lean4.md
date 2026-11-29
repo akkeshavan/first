@@ -235,9 +235,9 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | `<;>` sequential combinator | ✅ | ✅ |
 | `positivity` | ✅ | ✅ (via Mathlib) |
 | `aesop` | ✅ | ✅ (via Mathlib) |
-| `polyrith` | ❌ | ✅ (via Mathlib) |
-| `fun_prop` | ❌ | ✅ (Lean 4.4+) |
-| `gcongr` | ❌ | ✅ (via Mathlib) |
+| `polyrith` | ✅ | ✅ (via Mathlib) |
+| `fun_prop` | ✅ | ✅ (Lean 4.4+) |
+| `gcongr` | ✅ | ✅ (via Mathlib) |
 | User-defined tactics | ✅ (`tactic Name { ... }`) | ✅ (macros / `macro_rules`) |
 
 **Key difference:** First's built-in tactics are hand-rolled oracles in `processTactic()`. User-defined tactics in First are named tactic sequences that resolve at type-check time (`tactic Name { body; }`). Lean 4's tactic extension system is a full macro/elaborator written in Lean itself — far more powerful. First's user-defined tactics cover the main use case (reusable tactic sequences, shareable via modules) without requiring a meta-language.

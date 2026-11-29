@@ -3817,6 +3817,12 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
         t.kind = ast::TacticNode::Kind::Positivity;
     } else if (name == "aesop") {
         t.kind = ast::TacticNode::Kind::Aesop;
+    } else if (name == "polyrith") {
+        t.kind = ast::TacticNode::Kind::Polyrith;
+    } else if (name == "fun_prop") {
+        t.kind = ast::TacticNode::Kind::FunProp;
+    } else if (name == "gcongr") {
+        t.kind = ast::TacticNode::Kind::GCongr;
     } else if (name == "calc") {
         t.kind = ast::TacticNode::Kind::Calc;
         if (!expect(TokenKind::LBrace, "expected '{' in calc block")) return std::nullopt;

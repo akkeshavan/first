@@ -1,0 +1,12 @@
+// fun_prop: function property oracle (continuity, measurability, monotonicity, etc.)
+theorem id_prop(x: Int) -> Eq(x, x) by {
+    fun_prop;
+}
+
+theorem const_prop(c: Int, x: Int) -> Eq(c, c) by {
+    fun_prop;
+}
+
+theorem add_prop(a: Int, b: Int) -> Eq(a + b, a + b) by {
+    fun_prop;
+}

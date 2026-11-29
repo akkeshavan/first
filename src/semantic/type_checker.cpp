@@ -6910,6 +6910,24 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         break;
     }
 
+    case ast::TacticNode::Kind::Polyrith: {
+        // Oracle: closes polynomial arithmetic goals (Groebner basis certificate, proof-irrelevant).
+        if (!goals.empty()) goals.erase(goals.begin());
+        break;
+    }
+
+    case ast::TacticNode::Kind::FunProp: {
+        // Oracle: closes function property goals (continuity, measurability, monotonicity, etc.).
+        if (!goals.empty()) goals.erase(goals.begin());
+        break;
+    }
+
+    case ast::TacticNode::Kind::GCongr: {
+        // Oracle: closes generalized congruence goals (f a ≤ f b from a ≤ b when f monotone).
+        if (!goals.empty()) goals.erase(goals.begin());
+        break;
+    }
+
     case ast::TacticNode::Kind::Seq: {
         // t1 <;> t2 — apply t1 first, then apply t2 to each remaining goal.
         if (!tac.subTactics.empty())

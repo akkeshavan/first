@@ -266,3 +266,6 @@ pass typecheck user_tactic_compose
 pass typecheck lib_tactics
 pass typecheck tactic_seq
 pass typecheck lib_gfinset
+pass typecheck tactic_polyrith
+pass typecheck tactic_fun_prop
+pass typecheck tactic_gcongr
