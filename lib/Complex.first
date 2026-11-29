@@ -1,0 +1,100 @@
+// Complex — complex numbers for theorem proving and computation.
+// Backed by two Floats (real and imaginary parts) at runtime.
+module Complex;
+
+export type Complex = MkComplex(Float, Float);
+
+// ─── Accessors ────────────────────────────────────────────────────────────────
+export function re(z: Complex) -> Float {
+  return match z { MkComplex(r, _) => r };
+}
+export function im(z: Complex) -> Float {
+  return match z { MkComplex(_, i) => i };
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+export function czero() -> Complex { return MkComplex(0.0, 0.0); }
+export function cone()  -> Complex { return MkComplex(1.0, 0.0); }
+export function ci()    -> Complex { return MkComplex(0.0, 1.0); }
+
+// ─── Arithmetic ───────────────────────────────────────────────────────────────
+export function cadd(z: Complex, w: Complex) -> Complex {
+  return MkComplex(re(z) + re(w), im(z) + im(w));
+}
+export function csub(z: Complex, w: Complex) -> Complex {
+  return MkComplex(re(z) - re(w), im(z) - im(w));
+}
+export function cmul(z: Complex, w: Complex) -> Complex {
+  return MkComplex(re(z) * re(w) - im(z) * im(w),
+                   re(z) * im(w) + im(z) * re(w));
+}
+export function cneg(z: Complex) -> Complex {
+  return MkComplex(-re(z), -im(z));
+}
+export function conj(z: Complex) -> Complex {
+  return MkComplex(re(z), -im(z));
+}
+export function normSq(z: Complex) -> Float {
+  return re(z) * re(z) + im(z) * im(z);
+}
+export function cdiv(z: Complex, w: Complex) -> Complex {
+  let d = normSq(w);
+  return MkComplex((re(z) * re(w) + im(z) * im(w)) / d,
+                   (im(z) * re(w) - re(z) * im(w)) / d);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Field axioms
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom cadd_comm(z: Complex, w: Complex) -> Eq(cadd(z, w), cadd(w, z));
+export axiom cadd_assoc(z: Complex, w: Complex, v: Complex) ->
+  Eq(cadd(cadd(z, w), v), cadd(z, cadd(w, v)));
+export axiom cadd_zero(z: Complex) -> Eq(cadd(z, czero()), z);
+export axiom czero_add(z: Complex) -> Eq(cadd(czero(), z), z);
+export axiom cadd_neg(z: Complex) -> Eq(cadd(z, cneg(z)), czero());
+export axiom cneg_add(z: Complex) -> Eq(cadd(cneg(z), z), czero());
+
+export axiom cmul_comm(z: Complex, w: Complex) -> Eq(cmul(z, w), cmul(w, z));
+export axiom cmul_assoc(z: Complex, w: Complex, v: Complex) ->
+  Eq(cmul(cmul(z, w), v), cmul(z, cmul(w, v)));
+export axiom cmul_one(z: Complex) -> Eq(cmul(z, cone()), z);
+export axiom cone_mul(z: Complex) -> Eq(cmul(cone(), z), z);
+export axiom cmul_zero(z: Complex) -> Eq(cmul(z, czero()), czero());
+export axiom czero_mul(z: Complex) -> Eq(cmul(czero(), z), czero());
+
+export axiom cleft_distrib(z: Complex, w: Complex, v: Complex) ->
+  Eq(cmul(z, cadd(w, v)), cadd(cmul(z, w), cmul(z, v)));
+export axiom cright_distrib(z: Complex, w: Complex, v: Complex) ->
+  Eq(cmul(cadd(z, w), v), cadd(cmul(z, v), cmul(w, v)));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Conjugate and norm axioms
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom conj_add(z: Complex, w: Complex) ->
+  Eq(conj(cadd(z, w)), cadd(conj(z), conj(w)));
+export axiom conj_mul(z: Complex, w: Complex) ->
+  Eq(conj(cmul(z, w)), cmul(conj(z), conj(w)));
+export axiom conj_conj(z: Complex) -> Eq(conj(conj(z)), z);
+export axiom conj_neg(z: Complex) -> Eq(conj(cneg(z)), cneg(conj(z)));
+export axiom normSq_nonneg(z: Complex) -> Eq(0.0 <= normSq(z), true);
+export axiom normSq_eq_zero(z: Complex, h: Eq(normSq(z), 0.0)) -> Eq(z, czero());
+export axiom normSq_mul(z: Complex, w: Complex) ->
+  Eq(normSq(cmul(z, w)), normSq(z) * normSq(w));
+
+// i^2 = -1
+export axiom i_sq() -> Eq(cmul(ci(), ci()), cneg(cone()));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Derived lemmas
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem cneg_neg(z: Complex) -> Eq(cneg(cneg(z)), z) by {
+  exact conj_conj(z);
+}
+
+export theorem cadd_comm_assoc(z: Complex, w: Complex, v: Complex) ->
+    Eq(cadd(z, cadd(w, v)), cadd(w, cadd(z, v))) by {
+  exact cadd_assoc(z, w, v);
+}

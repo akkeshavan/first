@@ -1,0 +1,105 @@
+// List — polymorphic singly-linked lists with theorems.
+// Provides List<A> with length, append, map, reverse, filter.
+module List;
+
+export type List<A> = Nil | Cons(A, List<A>);
+
+// ─── Basic operations ─────────────────────────────────────────────────────────
+export function length<A>(l: List<A>) -> Int {
+  return match l { Nil => 0, Cons(_, t) => 1 + length(t) };
+}
+
+export function append<A>(l: List<A>, m: List<A>) -> List<A> {
+  return match l { Nil => m, Cons(h, t) => Cons(h, append(t, m)) };
+}
+
+export function reverse<A>(l: List<A>) -> List<A> {
+  return match l {
+    Nil        => Nil,
+    Cons(h, t) => append(reverse(t), Cons(h, Nil))
+  };
+}
+
+export function map<A, B>(f: A -> B, l: List<A>) -> List<B> {
+  return match l { Nil => Nil, Cons(h, t) => Cons(f(h), map(f, t)) };
+}
+
+export function filter<A>(p: A -> Bool, l: List<A>) -> List<A> {
+  return match l {
+    Nil        => Nil,
+    Cons(h, t) => if (p(h)) { Cons(h, filter(p, t)) } else { filter(p, t) }
+  };
+}
+
+export function head<A>(l: List<A>, default: A) -> A {
+  return match l { Nil => default, Cons(h, _) => h };
+}
+
+export function tail<A>(l: List<A>) -> List<A> {
+  return match l { Nil => Nil, Cons(_, t) => t };
+}
+
+export function isEmpty<A>(l: List<A>) -> Bool {
+  return match l { Nil => true, Cons(_, _) => false };
+}
+
+export function singleton<A>(x: A) -> List<A> {
+  return Cons(x, Nil);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Proved lemmas
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem length_nil<A>() -> Eq(length(Nil), 0) by { refl; }
+
+export theorem length_singleton<A>(x: A) -> Eq(length(Cons(x, Nil)), 1) by { refl; }
+
+export theorem length_cons<A>(x: A, l: List<A>) ->
+    Eq(length(Cons(x, l)), 1 + length(l)) by {
+  refl;
+}
+
+export theorem nil_append<A>(l: List<A>) -> Eq(append(Nil, l), l) by {
+  refl;
+}
+
+export theorem append_nil<A>(l: List<A>) -> Eq(append(l, Nil), l) by {
+  induction l;
+  refl;
+  refl;
+}
+
+export theorem length_append<A>(l: List<A>, m: List<A>) ->
+    Eq(length(append(l, m)), length(l) + length(m)) by {
+  induction l;
+  omega;
+  omega;
+}
+
+export theorem reverse_nil<A>() -> Eq(reverse(Nil), Nil) by { refl; }
+
+export theorem isEmpty_nil<A>() -> Eq(isEmpty(Nil), true) by { refl; }
+export theorem isEmpty_cons<A>(x: A, l: List<A>) ->
+    Eq(isEmpty(Cons(x, l)), false) by { refl; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Axioms (require induction hypotheses or rewrite chains beyond current tactics)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom append_assoc<A>(l: List<A>, m: List<A>, n: List<A>) ->
+  Eq(append(append(l, m), n), append(l, append(m, n)));
+export axiom reverse_cons<A>(x: A, l: List<A>) ->
+  Eq(reverse(Cons(x, l)), append(reverse(l), Cons(x, Nil)));
+export axiom reverse_append<A>(l: List<A>, m: List<A>) ->
+  Eq(reverse(append(l, m)), append(reverse(m), reverse(l)));
+export axiom reverse_reverse<A>(l: List<A>) ->
+  Eq(reverse(reverse(l)), l);
+export axiom length_reverse<A>(l: List<A>) ->
+  Eq(length(reverse(l)), length(l));
+export axiom length_map<A, B>(f: A -> B, l: List<A>) ->
+  Eq(length(map(f, l)), length(l));
+export axiom map_append<A, B>(f: A -> B, l: List<A>, m: List<A>) ->
+  Eq(map(f, append(l, m)), append(map(f, l), map(f, m)));
+export axiom filter_length<A>(p: A -> Bool, l: List<A>) ->
+  Eq(length(filter(p, l)) <= length(l), true);

@@ -1,0 +1,119 @@
+// Set — sets as membership predicates (A -> Bool).
+// Operations are axiomatized; function bodies serve as runnable stubs.
+module Set;
+
+export type Set<A> = MkSet(A -> Bool);
+
+// ─── Core operations ──────────────────────────────────────────────────────────
+export function member<A>(x: A, s: Set<A>) -> Bool {
+  return match s { MkSet(f) => f(x) };
+}
+
+export function empty<A>() -> Set<A> {
+  return MkSet(fun(_: A) -> Bool { return false; });
+}
+
+export function univ<A>() -> Set<A> {
+  return MkSet(fun(_: A) -> Bool { return true; });
+}
+
+export function union<A>(s: Set<A>, t: Set<A>) -> Set<A> {
+  return MkSet(fun(x: A) -> Bool { return member(x, s) || member(x, t); });
+}
+
+export function inter<A>(s: Set<A>, t: Set<A>) -> Set<A> {
+  return MkSet(fun(x: A) -> Bool { return member(x, s) && member(x, t); });
+}
+
+export function compl<A>(s: Set<A>) -> Set<A> {
+  return MkSet(fun(x: A) -> Bool { return !member(x, s); });
+}
+
+export function insert<A>(x: A, s: Set<A>) -> Set<A> {
+  return MkSet(fun(y: A) -> Bool { return member(x, s) || member(y, s); });
+}
+
+export function sdiff<A>(s: Set<A>, t: Set<A>) -> Set<A> {
+  return inter(s, compl(t));
+}
+
+// subset is undecidable in general — defined axiomatically
+export function subset<A>(s: Set<A>, t: Set<A>) -> Bool {
+  return false;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Membership axioms
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom mem_empty<A>(x: A) -> Eq(member(x, empty()), false);
+export axiom mem_univ<A>(x: A) -> Eq(member(x, univ()), true);
+export axiom mem_union<A>(x: A, s: Set<A>, t: Set<A>) ->
+  Eq(member(x, union(s, t)), member(x, s) || member(x, t));
+export axiom mem_inter<A>(x: A, s: Set<A>, t: Set<A>) ->
+  Eq(member(x, inter(s, t)), member(x, s) && member(x, t));
+export axiom mem_compl<A>(x: A, s: Set<A>) ->
+  Eq(member(x, compl(s)), !member(x, s));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Union axioms
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom union_comm<A>(s: Set<A>, t: Set<A>) -> Eq(union(s, t), union(t, s));
+export axiom union_assoc<A>(s: Set<A>, t: Set<A>, u: Set<A>) ->
+  Eq(union(union(s, t), u), union(s, union(t, u)));
+export axiom union_empty<A>(s: Set<A>) -> Eq(union(s, empty()), s);
+export axiom empty_union<A>(s: Set<A>) -> Eq(union(empty(), s), s);
+export axiom union_self<A>(s: Set<A>) -> Eq(union(s, s), s);
+export axiom union_univ<A>(s: Set<A>) -> Eq(union(s, univ()), univ());
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Intersection axioms
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom inter_comm<A>(s: Set<A>, t: Set<A>) -> Eq(inter(s, t), inter(t, s));
+export axiom inter_assoc<A>(s: Set<A>, t: Set<A>, u: Set<A>) ->
+  Eq(inter(inter(s, t), u), inter(s, inter(t, u)));
+export axiom inter_empty<A>(s: Set<A>) -> Eq(inter(s, empty()), empty());
+export axiom inter_univ<A>(s: Set<A>) -> Eq(inter(s, univ()), s);
+export axiom inter_self<A>(s: Set<A>) -> Eq(inter(s, s), s);
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Complement axioms
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom compl_compl<A>(s: Set<A>) -> Eq(compl(compl(s)), s);
+export axiom union_compl<A>(s: Set<A>) -> Eq(union(s, compl(s)), univ());
+export axiom inter_compl<A>(s: Set<A>) -> Eq(inter(s, compl(s)), empty());
+export axiom compl_empty<A>() -> Eq(compl(empty()), univ());
+export axiom compl_univ<A>() -> Eq(compl(univ()), empty());
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// De Morgan laws
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom demorgan_union<A>(s: Set<A>, t: Set<A>) ->
+  Eq(compl(union(s, t)), inter(compl(s), compl(t)));
+export axiom demorgan_inter<A>(s: Set<A>, t: Set<A>) ->
+  Eq(compl(inter(s, t)), union(compl(s), compl(t)));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Distributivity
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom union_inter_distrib<A>(s: Set<A>, t: Set<A>, u: Set<A>) ->
+  Eq(union(s, inter(t, u)), inter(union(s, t), union(s, u)));
+export axiom inter_union_distrib<A>(s: Set<A>, t: Set<A>, u: Set<A>) ->
+  Eq(inter(s, union(t, u)), union(inter(s, t), inter(s, u)));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Subset axioms
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom subset_refl<A>(s: Set<A>) -> Eq(subset(s, s), true);
+export axiom subset_antisymm<A>(s: Set<A>, t: Set<A>,
+  h1: Eq(subset(s, t), true), h2: Eq(subset(t, s), true)) -> Eq(s, t);
+export axiom subset_trans<A>(s: Set<A>, t: Set<A>, u: Set<A>,
+  h1: Eq(subset(s, t), true), h2: Eq(subset(t, u), true)) -> Eq(subset(s, u), true);
+export axiom empty_subset<A>(s: Set<A>) -> Eq(subset(empty(), s), true);
+export axiom subset_univ<A>(s: Set<A>) -> Eq(subset(s, univ()), true);

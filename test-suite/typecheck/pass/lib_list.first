@@ -1,0 +1,14 @@
+import "List";
+
+theorem listAppendNil<A>(l: List<A>) -> Eq(append(l, Nil), l) by {
+  exact append_nil(l);
+}
+
+theorem listLengthAppend<A>(l: List<A>, m: List<A>) ->
+    Eq(length(append(l, m)), length(l) + length(m)) by {
+  exact length_append(l, m);
+}
+
+theorem listReverseReverse<A>(l: List<A>) -> Eq(reverse(reverse(l)), l) by {
+  exact reverse_reverse(l);
+}

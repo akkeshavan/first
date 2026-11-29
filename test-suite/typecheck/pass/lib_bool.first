@@ -1,0 +1,17 @@
+import "Bool";
+
+theorem boolAndComm(a: Bool, b: Bool) -> Eq(a && b, b && a) by {
+  exact and_comm(a, b);
+}
+
+theorem boolNotNot(a: Bool) -> Eq(!(!a), a) by {
+  exact not_not(a);
+}
+
+theorem boolDeMorgan(a: Bool, b: Bool) -> Eq(!(a && b), !a || !b) by {
+  exact not_and(a, b);
+}
+
+theorem boolOrCompl(a: Bool) -> Eq(a || !a, true) by {
+  exact or_compl(a);
+}

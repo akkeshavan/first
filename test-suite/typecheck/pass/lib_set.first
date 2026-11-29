@@ -1,0 +1,14 @@
+import "Set";
+
+theorem setUnionComm<A>(s: Set<A>, t: Set<A>) -> Eq(union(s, t), union(t, s)) by {
+  exact union_comm(s, t);
+}
+
+theorem setDeMorganUnion<A>(s: Set<A>, t: Set<A>) ->
+    Eq(compl(union(s, t)), inter(compl(s), compl(t))) by {
+  exact demorgan_union(s, t);
+}
+
+theorem setComplCompl<A>(s: Set<A>) -> Eq(compl(compl(s)), s) by {
+  exact compl_compl(s);
+}

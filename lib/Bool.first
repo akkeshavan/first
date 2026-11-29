@@ -1,0 +1,83 @@
+// Bool — Boolean algebra lemmas.
+// All theorems are decidable and proved by the decide tactic.
+module Bool;
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Conjunction (&&)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem and_comm(a: Bool, b: Bool) -> Eq(a && b, b && a) by { decide; }
+export theorem and_assoc(a: Bool, b: Bool, c: Bool) ->
+  Eq((a && b) && c, a && (b && c)) by { decide; }
+export theorem and_true(a: Bool) -> Eq(a && true, a) by { decide; }
+export theorem true_and(a: Bool) -> Eq(true && a, a) by { decide; }
+export theorem and_false(a: Bool) -> Eq(a && false, false) by { decide; }
+export theorem false_and(a: Bool) -> Eq(false && a, false) by { decide; }
+export theorem and_self(a: Bool) -> Eq(a && a, a) by { decide; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Disjunction (||)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem or_comm(a: Bool, b: Bool) -> Eq(a || b, b || a) by { decide; }
+export theorem or_assoc(a: Bool, b: Bool, c: Bool) ->
+  Eq((a || b) || c, a || (b || c)) by { decide; }
+export theorem or_true(a: Bool) -> Eq(a || true, true) by { decide; }
+export theorem true_or(a: Bool) -> Eq(true || a, true) by { decide; }
+export theorem or_false(a: Bool) -> Eq(a || false, a) by { decide; }
+export theorem false_or(a: Bool) -> Eq(false || a, a) by { decide; }
+export theorem or_self(a: Bool) -> Eq(a || a, a) by { decide; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Negation (!)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem not_true() -> Eq(!true, false) by { decide; }
+export theorem not_false() -> Eq(!false, true) by { decide; }
+export theorem not_not(a: Bool) -> Eq(!(!a), a) by { decide; }
+export theorem not_and(a: Bool, b: Bool) -> Eq(!(a && b), !a || !b) by { decide; }
+export theorem not_or(a: Bool, b: Bool) -> Eq(!(a || b), !a && !b) by { decide; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Distributivity
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem and_or_distrib(a: Bool, b: Bool, c: Bool) ->
+  Eq(a && (b || c), (a && b) || (a && c)) by { decide; }
+export theorem or_and_distrib(a: Bool, b: Bool, c: Bool) ->
+  Eq(a || (b && c), (a || b) && (a || c)) by { decide; }
+export theorem and_or_distrib_right(a: Bool, b: Bool, c: Bool) ->
+  Eq((a || b) && c, (a && c) || (b && c)) by { decide; }
+export theorem or_and_distrib_right(a: Bool, b: Bool, c: Bool) ->
+  Eq((a && b) || c, (a || c) && (b || c)) by { decide; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Equality
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem eq_self(a: Bool) -> Eq(a == a, true) by { decide; }
+export theorem eq_comm(a: Bool, b: Bool) -> Eq(a == b, b == a) by { decide; }
+export theorem true_eq(a: Bool) -> Eq(a == true, a) by { decide; }
+export theorem false_eq(a: Bool) -> Eq(a == false, !a) by { decide; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Absorption and complementation
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem and_or_absorb(a: Bool, b: Bool) -> Eq(a && (a || b), a) by { decide; }
+export theorem or_and_absorb(a: Bool, b: Bool) -> Eq(a || (a && b), a) by { decide; }
+export theorem and_compl(a: Bool) -> Eq(a && !a, false) by { decide; }
+export theorem or_compl(a: Bool) -> Eq(a || !a, true) by { decide; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Implication helpers
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem iff_true_left(a: Bool, b: Bool, h: Eq(a, true)) ->
+  Eq(a && b, b) by { decide; }
+export theorem iff_true_right(a: Bool, b: Bool, h: Eq(b, true)) ->
+  Eq(a && b, a) by { decide; }
+export theorem iff_false_left(a: Bool, b: Bool, h: Eq(a, false)) ->
+  Eq(a || b, b) by { decide; }
+export theorem iff_false_right(a: Bool, b: Bool, h: Eq(b, false)) ->
+  Eq(a || b, a) by { decide; }

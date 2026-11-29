@@ -1,0 +1,13 @@
+import "Complex";
+
+theorem complexAddComm(z: Complex, w: Complex) -> Eq(cadd(z, w), cadd(w, z)) by {
+  exact cadd_comm(z, w);
+}
+
+theorem complexISq() -> Eq(cmul(ci(), ci()), cneg(cone())) by {
+  exact i_sq();
+}
+
+theorem complexMulOne(z: Complex) -> Eq(cmul(z, cone()), z) by {
+  exact cmul_one(z);
+}
