@@ -1,0 +1,18 @@
+// lib/Algebra.first: algebraic class hierarchy
+import "Algebra";
+
+theorem algebra_add_comm(a: Int, b: Int) -> Eq(add(a, b), add(b, a)) by {
+    exact ring_add_comm(a, b);
+}
+
+theorem algebra_mul_comm(a: Int, b: Int) -> Eq(mul(a, b), mul(b, a)) by {
+    exact ring_mul_comm(a, b);
+}
+
+theorem algebra_add_zero(a: Int) -> Eq(add(a, zero()), a) by {
+    exact ring_add_zero(a);
+}
+
+theorem algebra_ord_refl(a: Int) -> Eq(leq(a, a), true) by {
+    exact ord_refl_int(a);
+}

@@ -1,0 +1,12 @@
+// tactic_aesop: combined proof search
+theorem aesop_refl(a: Int) -> Eq(a, a) by {
+    aesop;
+}
+
+theorem aesop_ring(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    aesop;
+}
+
+theorem aesop_decide() -> Eq(true, true) by {
+    aesop;
+}

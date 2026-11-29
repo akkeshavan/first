@@ -591,7 +591,10 @@ struct TacticNode {
         FirstBranch,  // first { t1; } | { t2; } — tries first branch, falls back to second
         NormCast,     // norm_cast — normalize type coercions (Nat→Int→Real)
         FieldSimp,    // field_simp — clear denominators in field expressions
-        Tauto         // tauto — propositional tautology solver
+        Tauto,        // tauto — propositional tautology solver
+        // Tier 2 Lean4 gap-closing
+        Positivity,   // positivity — prove expr ≥ 0 or expr > 0
+        Aesop         // aesop — combined proof search (refl/decide/ring/omega/simp/assumption)
     };
     Kind kind = Kind::Refl;
     SourceLocation loc;

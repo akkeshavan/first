@@ -257,3 +257,7 @@ pass typecheck tactic_norm_cast
 pass typecheck tactic_field_simp
 pass typecheck tactic_tauto
 pass typecheck lib_finset
+pass typecheck tactic_positivity
+pass typecheck tactic_aesop
+pass typecheck lib_numtheory
+pass typecheck lib_algebra

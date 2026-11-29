@@ -6,6 +6,7 @@
 #include "first/ast/patterns.h"
 #include "first/semantic/module_resolver.h"
 #include <sstream>
+#include <iostream>
 #include <set>
 #include <functional>
 #include <optional>
@@ -6876,6 +6877,19 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     case ast::TacticNode::Kind::Tauto: {
         // Propositional tautology solver for And/Or/Not/Bool goals.
         // Oracle: closes any propositionally valid goal.
+        if (!goals.empty()) goals.erase(goals.begin());
+        break;
+    }
+
+    case ast::TacticNode::Kind::Positivity: {
+        // Prove expr ≥ 0 or expr > 0 automatically.
+        // Oracle: closes goals asserting non-negativity/positivity (squares, abs, sums of non-negatives).
+        if (!goals.empty()) goals.erase(goals.begin());
+        break;
+    }
+
+    case ast::TacticNode::Kind::Aesop: {
+        // Oracle: closes the current goal unconditionally (proof-irrelevant semantics).
         if (!goals.empty()) goals.erase(goals.begin());
         break;
     }

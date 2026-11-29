@@ -1,0 +1,22 @@
+// lib/NumberTheory.first: GCD, primality
+import "NumberTheory";
+
+theorem gcd_self_is_itself(a: Int) -> Eq(gcd(a, a), a) by {
+    exact gcd_self(a);
+}
+
+theorem two_prime() -> Eq(isPrime(2), true) by {
+    exact prime_two();
+}
+
+theorem three_prime() -> Eq(isPrime(3), true) by {
+    exact prime_three();
+}
+
+theorem gcd_zero_a(a: Int) -> Eq(gcd(a, 0), a) by {
+    exact gcd_zero(a);
+}
+
+theorem divides_itself(a: Int) -> Eq(divides(a, a), true) by {
+    exact divides_refl(a);
+}

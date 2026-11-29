@@ -326,10 +326,10 @@ ast::Program* ModuleResolver::loadModule(const std::string& moduleName, const st
     
     // Store the compiler instance to keep the AST alive.
     loadedCompilers_.push_back(std::move(moduleCompiler));
-    
+
     // Mark this module as loaded (has a compiler instance)
     loadedModules_.insert(moduleName);
-    
+
     return moduleAST;
 }
 

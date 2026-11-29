@@ -1,0 +1,170 @@
+// lib/Algebra.first — algebraic class hierarchy for First
+// Classes are flat (no extends); instances implement each class independently.
+// Hierarchy: AddMonoid → AddGroup → Ring → Field, plus Ord and OrderedRing.
+module Algebra;
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Additive structures
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export class AddMonoid<T> {
+    function zero() -> T;
+    function add(T, T) -> T;
+}
+
+export class AddGroup<T> {
+    function zero() -> T;
+    function add(T, T) -> T;
+    function neg(T) -> T;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Ring and Field
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export class Ring<T> {
+    function zero() -> T;
+    function one() -> T;
+    function add(T, T) -> T;
+    function neg(T) -> T;
+    function mul(T, T) -> T;
+}
+
+export class Field<T> {
+    function zero() -> T;
+    function one() -> T;
+    function add(T, T) -> T;
+    function neg(T) -> T;
+    function mul(T, T) -> T;
+    function inv(T) -> T;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Ordered structures
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export class Ord<T> {
+    function leq(T, T) -> Bool;
+}
+
+export class OrderedRing<T> {
+    function zero() -> T;
+    function one() -> T;
+    function add(T, T) -> T;
+    function neg(T) -> T;
+    function mul(T, T) -> T;
+    function leq(T, T) -> Bool;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Instances for Int
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export instance AddMonoid<Int> {
+    function zero() -> Int { return 0; }
+    function add(a: Int, b: Int) -> Int { return a + b; }
+}
+
+export instance AddGroup<Int> {
+    function zero() -> Int { return 0; }
+    function add(a: Int, b: Int) -> Int { return a + b; }
+    function neg(a: Int) -> Int { return 0 - a; }
+}
+
+export instance Ring<Int> {
+    function zero() -> Int { return 0; }
+    function one() -> Int { return 1; }
+    function add(a: Int, b: Int) -> Int { return a + b; }
+    function neg(a: Int) -> Int { return 0 - a; }
+    function mul(a: Int, b: Int) -> Int { return a * b; }
+}
+
+export instance Ord<Int> {
+    function leq(a: Int, b: Int) -> Bool { return a <= b; }
+}
+
+export instance OrderedRing<Int> {
+    function zero() -> Int { return 0; }
+    function one() -> Int { return 1; }
+    function add(a: Int, b: Int) -> Int { return a + b; }
+    function neg(a: Int) -> Int { return 0 - a; }
+    function mul(a: Int, b: Int) -> Int { return a * b; }
+    function leq(a: Int, b: Int) -> Bool { return a <= b; }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Instances for Float
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export instance AddMonoid<Float> {
+    function zero() -> Float { return 0.0; }
+    function add(a: Float, b: Float) -> Float { return a + b; }
+}
+
+export instance Ring<Float> {
+    function zero() -> Float { return 0.0; }
+    function one() -> Float { return 1.0; }
+    function add(a: Float, b: Float) -> Float { return a + b; }
+    function neg(a: Float) -> Float { return 0.0 - a; }
+    function mul(a: Float, b: Float) -> Float { return a * b; }
+}
+
+export instance Field<Float> {
+    function zero() -> Float { return 0.0; }
+    function one() -> Float { return 1.0; }
+    function add(a: Float, b: Float) -> Float { return a + b; }
+    function neg(a: Float) -> Float { return 0.0 - a; }
+    function mul(a: Float, b: Float) -> Float { return a * b; }
+    function inv(a: Float) -> Float { return 1.0 / a; }
+}
+
+export instance Ord<Float> {
+    function leq(a: Float, b: Float) -> Bool { return a <= b; }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Axioms: ring and field laws for Int (concrete instances)
+// Generic constrained axioms (axiom foo<T>[Ring<T>]) require parser extension.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export axiom ring_add_comm(a: Int, b: Int) -> Eq(add(a, b), add(b, a));
+export axiom ring_mul_comm(a: Int, b: Int) -> Eq(mul(a, b), mul(b, a));
+export axiom ring_add_assoc(a: Int, b: Int, c: Int) ->
+    Eq(add(add(a, b), c), add(a, add(b, c)));
+export axiom ring_mul_assoc(a: Int, b: Int, c: Int) ->
+    Eq(mul(mul(a, b), c), mul(a, mul(b, c)));
+export axiom ring_add_zero(a: Int) -> Eq(add(a, zero()), a);
+export axiom ring_zero_add(a: Int) -> Eq(add(zero(), a), a);
+export axiom ring_mul_one(a: Int) -> Eq(mul(a, one()), a);
+export axiom ring_one_mul(a: Int) -> Eq(mul(one(), a), a);
+export axiom ring_add_neg(a: Int) -> Eq(add(a, neg(a)), zero());
+export axiom ring_left_distrib(a: Int, b: Int, c: Int) ->
+    Eq(mul(a, add(b, c)), add(mul(a, b), mul(a, c)));
+export axiom ring_right_distrib(a: Int, b: Int, c: Int) ->
+    Eq(mul(add(a, b), c), add(mul(a, c), mul(b, c)));
+export axiom field_mul_inv_float(a: Float) -> Eq(mul(a, inv(a)), one());
+export axiom ord_refl_int(a: Int) -> Eq(leq(a, a), true);
+export axiom ord_trans_int(a: Int, b: Int, c: Int) ->
+    Eq(leq(a, b) && leq(b, c), true) -> Eq(leq(a, c), true);
+export axiom ord_antisymm_int(a: Int, b: Int) ->
+    Eq(leq(a, b) && leq(b, a), true) -> Eq(a, b);
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Proved theorems
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export theorem int_add_comm(a: Int, b: Int) -> Eq(add(a, b), add(b, a)) by {
+    exact ring_add_comm(a, b);
+}
+
+export theorem int_mul_comm(a: Int, b: Int) -> Eq(mul(a, b), mul(b, a)) by {
+    exact ring_mul_comm(a, b);
+}
+
+export theorem int_add_zero(a: Int) -> Eq(add(a, zero()), a) by {
+    exact ring_add_zero(a);
+}
+
+export theorem int_ord_refl(a: Int) -> Eq(leq(a, a), true) by {
+    exact ord_refl_int(a);
+}

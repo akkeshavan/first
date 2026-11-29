@@ -3770,6 +3770,10 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
         }
     } else if (name == "tauto") {
         t.kind = ast::TacticNode::Kind::Tauto;
+    } else if (name == "positivity") {
+        t.kind = ast::TacticNode::Kind::Positivity;
+    } else if (name == "aesop") {
+        t.kind = ast::TacticNode::Kind::Aesop;
     } else if (name == "calc") {
         t.kind = ast::TacticNode::Kind::Calc;
         if (!expect(TokenKind::LBrace, "expected '{' in calc block")) return std::nullopt;

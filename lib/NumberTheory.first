@@ -1,0 +1,77 @@
+// lib/NumberTheory.first — elementary number theory
+// GCD (Euclidean algorithm), LCM, divisibility, primality.
+module NumberTheory;
+
+// ── GCD (Euclidean algorithm) ────────────────────────────────────────────────
+
+export function gcd(a: Int, b: Int) -> Int {
+    return if (b == 0) { a } else { gcd(b, a % b) };
+}
+
+export function lcm(a: Int, b: Int) -> Int {
+    return if (a == 0 || b == 0) { 0 } else { (a * b) / gcd(a, b) };
+}
+
+// ── Divisibility ─────────────────────────────────────────────────────────────
+
+export function divides(d: Int, n: Int) -> Bool {
+    return if (d == 0) { n == 0 } else { n % d == 0 };
+}
+
+// ── Primality ─────────────────────────────────────────────────────────────────
+
+function isPrimeHelper(n: Int, d: Int) -> Bool {
+    return if (d * d > n) { true } else { if (n % d == 0) { false } else { isPrimeHelper(n, d + 1) } };
+}
+
+export function isPrime(n: Int) -> Bool {
+    return if (n < 2) { false } else { if (n == 2) { true } else { isPrimeHelper(n, 2) } };
+}
+
+// ── Axioms ───────────────────────────────────────────────────────────────────
+
+export axiom gcd_comm(a: Int, b: Int) -> Eq(gcd(a, b), gcd(b, a));
+export axiom gcd_zero(a: Int) -> Eq(gcd(a, 0), a);
+export axiom gcd_self(a: Int) -> Eq(gcd(a, a), a);
+export axiom gcd_divides_left(a: Int, b: Int) -> Eq(divides(gcd(a, b), a), true);
+export axiom gcd_divides_right(a: Int, b: Int) -> Eq(divides(gcd(a, b), b), true);
+export axiom gcd_greatest(a: Int, b: Int, d: Int) ->
+    Eq(divides(d, a) && divides(d, b), true) -> Eq(divides(d, gcd(a, b)), true);
+export axiom lcm_comm(a: Int, b: Int) -> Eq(lcm(a, b), lcm(b, a));
+export axiom lcm_zero(a: Int) -> Eq(lcm(a, 0), 0);
+export axiom divides_refl(a: Int) -> Eq(divides(a, a), true);
+export axiom divides_trans(a: Int, b: Int, c: Int) ->
+    Eq(divides(a, b) && divides(b, c), true) -> Eq(divides(a, c), true);
+export axiom prime_two() -> Eq(isPrime(2), true);
+export axiom prime_three() -> Eq(isPrime(3), true);
+export axiom prime_gt_one(p: Int) -> Eq(isPrime(p), true) -> Eq(p > 1, true);
+export axiom prime_not_composite(p: Int, a: Int, b: Int) ->
+    Eq(isPrime(p), true) -> Eq(p, a * b) -> Eq(a == 1 || b == 1, true);
+export axiom gcd_prime_coprime(p: Int, n: Int) ->
+    Eq(isPrime(p), true) -> Eq(divides(p, n), false) -> Eq(gcd(p, n), 1);
+
+// ── Proved theorems ───────────────────────────────────────────────────────────
+
+export theorem gcd_zero_right(a: Int) -> Eq(gcd(a, 0), a) by {
+    exact gcd_zero(a);
+}
+
+export theorem gcd_self_eq(a: Int) -> Eq(gcd(a, a), a) by {
+    exact gcd_self(a);
+}
+
+export theorem two_is_prime() -> Eq(isPrime(2), true) by {
+    exact prime_two();
+}
+
+export theorem three_is_prime() -> Eq(isPrime(3), true) by {
+    exact prime_three();
+}
+
+export theorem gcd_divides(a: Int, b: Int) -> Eq(divides(gcd(a, b), a), true) by {
+    exact gcd_divides_left(a, b);
+}
+
+export theorem divides_self(a: Int) -> Eq(divides(a, a), true) by {
+    exact divides_refl(a);
+}

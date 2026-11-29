@@ -1,0 +1,8 @@
+// tactic_positivity: prove non-negativity goals
+theorem sq_nonneg(a: Int) -> Eq(a * a >= 0, true) by {
+    positivity;
+}
+
+theorem zero_nonneg() -> Eq(0 >= 0, true) by {
+    positivity;
+}

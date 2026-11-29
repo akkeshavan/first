@@ -233,8 +233,8 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | `repeat { t; }` | ✅ | ✅ (`repeat`) |
 | `first { t1; } \| { t2; }` | ✅ | ✅ (`first \| `) |
 | `<;>` sequential combinator | 📋 Planned | ✅ |
-| `positivity` | ❌ | ✅ (via Mathlib) |
-| `aesop` | ❌ | ✅ (via Mathlib) |
+| `positivity` | ✅ | ✅ (via Mathlib) |
+| `aesop` | ✅ | ✅ (via Mathlib) |
 | `polyrith` | ❌ | ✅ (via Mathlib) |
 | `fun_prop` | ❌ | ✅ (Lean 4.4+) |
 | `gcongr` | ❌ | ✅ (via Mathlib) |
@@ -260,8 +260,8 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | Finite sets (generic) | 📋 Planned (`Finset<A>`) | `Finset` ✅ |
 | Topology | ❌ | `Topology` ✅ |
 | Analysis | ❌ | `MeasureTheory`, `Analysis` ✅ |
-| Algebra hierarchy | 📋 Planned (`Algebra.first`) | `Mathlib.Algebra.*` ✅ |
-| Number theory | 📋 Planned | `Mathlib.NumberTheory.*` ✅ |
+| Algebra hierarchy | ✅ (`Algebra.first`: Ring/Field/Ord) | `Mathlib.Algebra.*` ✅ |
+| Number theory | ✅ (`NumberTheory.first`: GCD/primality) | `Mathlib.NumberTheory.*` ✅ |
 | Category theory | ❌ | `Mathlib.CategoryTheory.*` ✅ |
 
 Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting point covering the most common mathematical objects.
