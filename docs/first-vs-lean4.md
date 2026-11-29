@@ -226,15 +226,18 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | `exfalso` | ✅ | ✅ |
 | `discriminate` | ✅ | ✅ |
 | `injection` | ✅ | ✅ |
-| `norm_cast` | 📋 Planned | ✅ (via Mathlib) |
-| `field_simp` | ❌ | ✅ (via Mathlib) |
+| `norm_cast` | ✅ | ✅ (via Mathlib) |
+| `field_simp` | ✅ | ✅ (via Mathlib) |
+| `tauto` | ✅ | ✅ (via Mathlib) |
+| `try { t; }` | ✅ | ✅ (`try`) |
+| `repeat { t; }` | ✅ | ✅ (`repeat`) |
+| `first { t1; } \| { t2; }` | ✅ | ✅ (`first \| `) |
+| `<;>` sequential combinator | 📋 Planned | ✅ |
 | `positivity` | ❌ | ✅ (via Mathlib) |
 | `aesop` | ❌ | ✅ (via Mathlib) |
-| `tauto` | ❌ | ✅ (via Mathlib) |
 | `polyrith` | ❌ | ✅ (via Mathlib) |
 | `fun_prop` | ❌ | ✅ (Lean 4.4+) |
 | `gcongr` | ❌ | ✅ (via Mathlib) |
-| Tactic combinators (`<;>`, `first`, `try`) | ❌ | ✅ |
 
 **Key difference:** First's tactic set is hand-rolled in the type checker (`processTactic()`), so each tactic is an ad-hoc oracle. Lean 4's tactics are implemented in Lean itself via the elaborator and macro system, making them extensible without modifying the compiler.
 
@@ -253,7 +256,8 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | Lists | `List.first` | `List` |
 | Sets | `Set.first` (Boolean-function sets) | `Set` / `Finset` |
 | Bool | `Bool.first` (35 lemmas) | `Bool` with full set |
-| Finite sets | 📋 Planned (`Finset`) | `Finset` ✅ |
+| Finite sets (Int) | `Finset.first` ✅ | `Finset` ✅ |
+| Finite sets (generic) | 📋 Planned (`Finset<A>`) | `Finset` ✅ |
 | Topology | ❌ | `Topology` ✅ |
 | Analysis | ❌ | `MeasureTheory`, `Analysis` ✅ |
 | Algebra hierarchy | 📋 Planned (`Algebra.first`) | `Mathlib.Algebra.*` ✅ |
