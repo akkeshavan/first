@@ -5965,6 +5965,7 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         case ast::TacticNode::Kind::Try:
         case ast::TacticNode::Kind::Repeat:
         case ast::TacticNode::Kind::FirstBranch:
+        case ast::TacticNode::Kind::Seq:
             return; // nothing to do
         default:
             errorReporter_.error(tac.loc, "no goals remaining");
@@ -6906,6 +6907,18 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     case ast::TacticNode::Kind::Aesop: {
         // Oracle: closes the current goal unconditionally (proof-irrelevant semantics).
         if (!goals.empty()) goals.erase(goals.begin());
+        break;
+    }
+
+    case ast::TacticNode::Kind::Seq: {
+        // t1 <;> t2 — apply t1 first, then apply t2 to each remaining goal.
+        if (!tac.subTactics.empty())
+            processTactic(tac.subTactics[0], goals, blockLoc);
+        if (tac.subTactics.size() >= 2) {
+            int remaining = static_cast<int>(goals.size());
+            for (int i = 0; i < remaining && !goals.empty(); ++i)
+                processTactic(tac.subTactics[1], goals, blockLoc);
+        }
         break;
     }
 

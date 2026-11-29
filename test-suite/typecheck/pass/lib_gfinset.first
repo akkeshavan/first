@@ -1,0 +1,18 @@
+// lib_gfinset.first — test for lib/GFinset.first generic finite sets
+import "GFinset";
+
+theorem gfinset_empty_card() -> Eq(cardGSet(emptyGSet()), 0) by {
+    exact gcard_empty();
+}
+
+theorem gfinset_empty_not_mem(x: Int) -> Eq(memGSet(x, emptyGSet()), false) by {
+    exact gempty_not_mem(x);
+}
+
+theorem gfinset_subset_self(s: GSet<Int>) -> Eq(subsetGSet(s, s), true) by {
+    exact gsubset_self(s);
+}
+
+theorem gfinset_bool_empty_not_mem(b: Bool) -> Eq(memGSet(b, emptyGSet()), false) by {
+    exact gempty_not_mem(b);
+}

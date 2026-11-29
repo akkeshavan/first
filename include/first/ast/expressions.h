@@ -595,6 +595,8 @@ struct TacticNode {
         // Tier 2 Lean4 gap-closing
         Positivity,   // positivity — prove expr ≥ 0 or expr > 0
         Aesop,        // aesop — combined proof search (refl/decide/ring/omega/simp/assumption)
+        // Immediate wins
+        Seq,          // t1 <;> t2 — apply t1, then apply t2 to all remaining goals
         UserDefined   // user-defined tactic: names[0] = tactic name, resolved at type-check time
     };
     Kind kind = Kind::Refl;

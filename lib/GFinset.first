@@ -1,0 +1,83 @@
+// lib/GFinset.first — generic finite sets parametrized over any type with an Equal instance.
+// GSet<A> is a recursive cons-list; membership uses equal() from Equal<A>.
+module GFinset;
+
+import "Algebra";
+
+// A generic finite set is either empty or a cons of an element and a smaller set.
+export type GSet<A> = GSEmpty | GSCons(A, GSet<A>);
+
+export function emptyGSet<A>() -> GSet<A> {
+    return GSEmpty;
+}
+
+export function memGSet<A>[Equal<A>](elem: A, set: GSet<A>) -> Bool {
+    return match set {
+        GSEmpty         => false,
+        GSCons(hd, tl)  => if (equal(hd, elem)) { true } else { memGSet(elem, tl) }
+    };
+}
+
+function insertUniqG<A>[Equal<A>](elem: A, set: GSet<A>) -> GSet<A> {
+    return if (memGSet(elem, set)) { set } else { GSCons(elem, set) };
+}
+
+export function insertGSet<A>[Equal<A>](elem: A, set: GSet<A>) -> GSet<A> {
+    return insertUniqG(elem, set);
+}
+
+export function singletonGSet<A>(elem: A) -> GSet<A> {
+    return GSCons(elem, GSEmpty);
+}
+
+export function cardGSet<A>(set: GSet<A>) -> Int {
+    return match set {
+        GSEmpty        => 0,
+        GSCons(_, tl)  => 1 + cardGSet(tl)
+    };
+}
+
+export function unionGSet<A>[Equal<A>](set: GSet<A>, other: GSet<A>) -> GSet<A> {
+    return match set {
+        GSEmpty        => other,
+        GSCons(hd, tl) => insertUniqG(hd, unionGSet(tl, other))
+    };
+}
+
+export function interGSet<A>[Equal<A>](set: GSet<A>, other: GSet<A>) -> GSet<A> {
+    return match set {
+        GSEmpty        => GSEmpty,
+        GSCons(hd, tl) => if (memGSet(hd, other)) { GSCons(hd, interGSet(tl, other)) } else { interGSet(tl, other) }
+    };
+}
+
+export function subsetGSet<A>[Equal<A>](set: GSet<A>, other: GSet<A>) -> Bool {
+    return match set {
+        GSEmpty        => true,
+        GSCons(hd, tl) => if (memGSet(hd, other)) { subsetGSet(tl, other) } else { false }
+    };
+}
+
+// ── Axioms ─────────────────────────────────────────────────────────────────────
+export axiom gmem_empty<A>(elem: A) -> Eq(memGSet(elem, emptyGSet()), false);
+export axiom gmem_insert<A>[Equal<A>](elem: A, y: A, set: GSet<A>) ->
+    Eq(memGSet(elem, insertGSet(y, set)), equal(elem, y) || memGSet(elem, set));
+export axiom gmem_union<A>[Equal<A>](elem: A, set: GSet<A>, other: GSet<A>) ->
+    Eq(memGSet(elem, unionGSet(set, other)), memGSet(elem, set) || memGSet(elem, other));
+export axiom gmem_inter<A>[Equal<A>](elem: A, set: GSet<A>, other: GSet<A>) ->
+    Eq(memGSet(elem, interGSet(set, other)), memGSet(elem, set) && memGSet(elem, other));
+export axiom gcard_empty<A>() -> Eq(cardGSet(emptyGSet()), 0);
+export axiom gsubset_refl<A>[Equal<A>](set: GSet<A>) -> Eq(subsetGSet(set, set), true);
+
+// ── Proved theorems ────────────────────────────────────────────────────────────
+export theorem gempty_not_mem<A>(elem: A) -> Eq(memGSet(elem, emptyGSet()), false) by {
+    exact gmem_empty(elem);
+}
+
+export theorem gcard_empty_zero<A>() -> Eq(cardGSet(emptyGSet()), 0) by {
+    exact gcard_empty();
+}
+
+export theorem gsubset_self<A>[Equal<A>](set: GSet<A>) -> Eq(subsetGSet(set, set), true) by {
+    exact gsubset_refl(set);
+}

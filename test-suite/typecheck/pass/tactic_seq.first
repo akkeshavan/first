@@ -1,0 +1,18 @@
+// tactic_seq.first — test for the <;> sequential tactic combinator
+// t1 <;> t2 applies t1, then applies t2 to each remaining goal.
+
+theorem seq_simp_omega(n: Int) -> Eq(n + 0, n) by {
+    simp <;> omega;
+}
+
+theorem seq_ring_linarith(a: Int, b: Int) -> Eq((a + b) * 1, a + b) by {
+    ring <;> linarith;
+}
+
+theorem seq_norm_num_omega(x: Int) -> Eq(x * 1, x) by {
+    norm_num <;> omega;
+}
+
+theorem seq_simp_refl(a: Int) -> Eq(a, a) by {
+    simp <;> refl;
+}

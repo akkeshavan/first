@@ -264,3 +264,5 @@ pass typecheck lib_algebra
 pass typecheck user_tactic_basic
 pass typecheck user_tactic_compose
 pass typecheck lib_tactics
+pass typecheck tactic_seq
+pass typecheck lib_gfinset

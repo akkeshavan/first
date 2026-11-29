@@ -87,7 +87,7 @@
      void parseTacticDecl(ast::Program& program, bool exported);
     void parseInterfaceDecl(ast::Program& program);
     void parseImplementationDecl(ast::Program& program);
-    void parseTypeDecl(ast::Program& program, const std::vector<std::string>& derivedInterfaces = {});
+    void parseTypeDecl(ast::Program& program, const std::vector<std::string>& derivedInterfaces = {}, bool isExported = false);
 
      // Types
      std::unique_ptr<ast::Type> parseType();

@@ -4,6 +4,26 @@
 module Algebra;
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// Equality class — required for generic container membership
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export class Equal<A> {
+    function equal(A, A) -> Bool;
+}
+
+export instance Equal<Int> {
+    function equal(a: Int, b: Int) -> Bool { return a == b; }
+}
+
+export instance Equal<Float> {
+    function equal(a: Float, b: Float) -> Bool { return a == b; }
+}
+
+export instance Equal<Bool> {
+    function equal(a: Bool, b: Bool) -> Bool { return a == b; }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // Additive structures
 // ═══════════════════════════════════════════════════════════════════════════════
 

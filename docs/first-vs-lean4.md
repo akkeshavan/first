@@ -232,7 +232,7 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | `try { t; }` | ✅ | ✅ (`try`) |
 | `repeat { t; }` | ✅ | ✅ (`repeat`) |
 | `first { t1; } \| { t2; }` | ✅ | ✅ (`first \| `) |
-| `<;>` sequential combinator | 📋 Planned | ✅ |
+| `<;>` sequential combinator | ✅ | ✅ |
 | `positivity` | ✅ | ✅ (via Mathlib) |
 | `aesop` | ✅ | ✅ (via Mathlib) |
 | `polyrith` | ❌ | ✅ (via Mathlib) |
@@ -258,7 +258,7 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | Sets | `Set.first` (Boolean-function sets) | `Set` / `Finset` |
 | Bool | `Bool.first` (35 lemmas) | `Bool` with full set |
 | Finite sets (Int) | `Finset.first` ✅ | `Finset` ✅ |
-| Finite sets (generic) | 📋 Planned (`Finset<A>`) | `Finset` ✅ |
+| Finite sets (generic) | ✅ (`GFinset.first`: `GSet<A>[Equal<A>]`) | `Finset` ✅ |
 | Topology | ❌ | `Topology` ✅ |
 | Analysis | ❌ | `MeasureTheory`, `Analysis` ✅ |
 | Algebra hierarchy | ✅ (`Algebra.first`: Ring/Field/Ord) | `Mathlib.Algebra.*` ✅ |

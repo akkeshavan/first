@@ -774,8 +774,10 @@
      } else if (current().kind == TokenKind::Identifier && current().lexeme == "tactic") {
          advance(); // consume 'tactic'
          parseTacticDecl(program, true);
+     } else if (current().kind == TokenKind::KwType) {
+         parseTypeDecl(program, {}, /*isExported=*/true);
      } else {
-         reportSyntaxError("expected 'function', 'interaction', 'class', 'instance', or 'tactic' after 'export'");
+         reportSyntaxError("expected 'function', 'interaction', 'class', 'instance', 'tactic', or 'type' after 'export'");
      }
  }
 
@@ -1065,6 +1067,17 @@ void FirstParser::parseAxiomDecl(ast::Program& program, bool exported) {
             else break;
         }
         expect(TokenKind::OpGt, "expected '>' after generic params");
+    }
+
+    // Optional constraint list [Class<A>, ...]
+    if (current().kind == TokenKind::LBracket) {
+        advance();
+        int depth = 1;
+        while (depth > 0 && current().kind != TokenKind::EndOfFile) {
+            if (current().kind == TokenKind::LBracket) ++depth;
+            else if (current().kind == TokenKind::RBracket) --depth;
+            advance();
+        }
     }
 
     // Parameter list
@@ -1488,7 +1501,7 @@ void FirstParser::parseImplementationDecl(ast::Program& program) {
         loc, interfaceName, std::move(typeArgs), std::move(members)));
 }
 
-void FirstParser::parseTypeDecl(ast::Program& program, const std::vector<std::string>& derivedInterfaces) {
+void FirstParser::parseTypeDecl(ast::Program& program, const std::vector<std::string>& derivedInterfaces, bool isExported) {
     SourceLocation loc = current().loc;
     if (!expect(TokenKind::KwType, "expected 'type'")) return;
     if (current().kind != TokenKind::Identifier) {
@@ -1529,14 +1542,14 @@ void FirstParser::parseTypeDecl(ast::Program& program, const std::vector<std::st
         constructors.push_back(std::make_unique<ast::Constructor>(cLoc, typeName, std::move(argTypes)));
         auto type = std::make_unique<ast::ADTType>(cLoc, typeName, std::move(constructors));
         if (current().kind == TokenKind::Semicolon) advance();
-        program.addTypeDecl(std::make_unique<ast::TypeDecl>(loc, typeName, std::move(type), false, std::move(typeParams), derivedInterfaces));
+        program.addTypeDecl(std::make_unique<ast::TypeDecl>(loc, typeName, std::move(type), isExported, std::move(typeParams), derivedInterfaces));
         return;
     }
     if (!expect(TokenKind::OpAssign, "expected '=' in type declaration")) return;
     auto type = parseTypeRhs(typeName);
     if (!type) return;
     if (current().kind == TokenKind::Semicolon) advance();
-    program.addTypeDecl(std::make_unique<ast::TypeDecl>(loc, typeName, std::move(type), false, std::move(typeParams), derivedInterfaces));
+    program.addTypeDecl(std::make_unique<ast::TypeDecl>(loc, typeName, std::move(type), isExported, std::move(typeParams), derivedInterfaces));
 }
 
 std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName) {
@@ -3515,7 +3528,28 @@ std::unique_ptr<ast::TacticBlockExpr> FirstParser::parseTacticBlock(SourceLocati
                    current().kind != TokenKind::EndOfFile)
                 advance();
         } else {
-            tactics.push_back(std::move(*tactic));
+            // Check for <;> sequential combinator: t1 <;> t2
+            if (current().kind == TokenKind::OpLt &&
+                tokens_.lookahead(1).kind == TokenKind::Semicolon &&
+                tokens_.lookahead(2).kind == TokenKind::OpGt) {
+                advance(); // consume <
+                advance(); // consume ;
+                advance(); // consume >
+                auto rhs = parseSingleTactic();
+                if (rhs) {
+                    ast::TacticNode seq;
+                    seq.kind = ast::TacticNode::Kind::Seq;
+                    seq.loc = tactic->loc;
+                    seq.subTactics.push_back(std::move(*tactic));
+                    seq.subTactics.push_back(std::move(*rhs));
+                    tactics.push_back(std::move(seq));
+                } else {
+                    reportSyntaxError("expected tactic after '<;>'");
+                    tactics.push_back(std::move(*tactic));
+                }
+            } else {
+                tactics.push_back(std::move(*tactic));
+            }
         }
         if (current().kind == TokenKind::Semicolon) advance();
     }
