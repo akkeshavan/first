@@ -411,5 +411,20 @@ private:
     bool isExported_;
 };
 
+// TacticDecl: a user-defined tactic macro.
+// tactic Name { tac1; tac2; ... }
+class TacticDecl {
+public:
+    TacticDecl(std::string name, std::vector<TacticNode> body, bool exported = false)
+        : name_(std::move(name)), body_(std::move(body)), exported_(exported) {}
+    const std::string& getName() const { return name_; }
+    const std::vector<TacticNode>& getBody() const { return body_; }
+    bool isExported() const { return exported_; }
+private:
+    std::string name_;
+    std::vector<TacticNode> body_;
+    bool exported_;
+};
+
 } // namespace ast
 } // namespace first

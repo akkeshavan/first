@@ -79,6 +79,8 @@ private:
     // Type class registries
     std::unordered_map<std::string, ast::ClassDecl*> classRegistry_;
     std::unordered_map<std::string, ast::InstanceDecl*> instanceRegistry_; // key: "ClassName_TypeArgStr"
+    // User-defined tactic registry: tactic name -> decl (pointer stable for program lifetime)
+    std::unordered_map<std::string, const ast::TacticDecl*> tacticRegistry_;
     // Maps FunctionDecl* (instance method) -> mangled IR name
     std::map<ast::FunctionDecl*, std::string> instanceMangledNames_;
 

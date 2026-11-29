@@ -261,3 +261,6 @@ pass typecheck tactic_positivity
 pass typecheck tactic_aesop
 pass typecheck lib_numtheory
 pass typecheck lib_algebra
+pass typecheck user_tactic_basic
+pass typecheck user_tactic_compose
+pass typecheck lib_tactics

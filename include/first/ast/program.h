@@ -42,6 +42,7 @@ public:
 
     void addClass(std::unique_ptr<ClassDecl> c) { classes_.push_back(std::move(c)); }
     void addInstance(std::unique_ptr<InstanceDecl> i) { instances_.push_back(std::move(i)); }
+    void addTacticDecl(std::unique_ptr<TacticDecl> t) { tacticDecls_.push_back(std::move(t)); }
     
     void setModuleName(const std::string& name) { moduleName_ = name; }
     const std::string& getModuleName() const { return moduleName_; }
@@ -54,6 +55,7 @@ public:
     const std::vector<std::unique_ptr<ImportDecl>>& getImports() const { return imports_; }
     const std::vector<std::unique_ptr<ClassDecl>>& getClasses() const { return classes_; }
     const std::vector<std::unique_ptr<InstanceDecl>>& getInstances() const { return instances_; }
+    const std::vector<std::unique_ptr<TacticDecl>>& getTacticDecls() const { return tacticDecls_; }
     
     void accept(ASTVisitor& visitor) override {
         visitor.visitProgram(this);
@@ -71,6 +73,7 @@ private:
     std::vector<std::unique_ptr<ImportDecl>> imports_;
     std::vector<std::unique_ptr<ClassDecl>> classes_;
     std::vector<std::unique_ptr<InstanceDecl>> instances_;
+    std::vector<std::unique_ptr<TacticDecl>> tacticDecls_;
 };
 
 } // namespace ast

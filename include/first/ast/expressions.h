@@ -594,7 +594,8 @@ struct TacticNode {
         Tauto,        // tauto — propositional tautology solver
         // Tier 2 Lean4 gap-closing
         Positivity,   // positivity — prove expr ≥ 0 or expr > 0
-        Aesop         // aesop — combined proof search (refl/decide/ring/omega/simp/assumption)
+        Aesop,        // aesop — combined proof search (refl/decide/ring/omega/simp/assumption)
+        UserDefined   // user-defined tactic: names[0] = tactic name, resolved at type-check time
     };
     Kind kind = Kind::Refl;
     SourceLocation loc;

@@ -238,8 +238,9 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | `polyrith` | ❌ | ✅ (via Mathlib) |
 | `fun_prop` | ❌ | ✅ (Lean 4.4+) |
 | `gcongr` | ❌ | ✅ (via Mathlib) |
+| User-defined tactics | ✅ (`tactic Name { ... }`) | ✅ (macros / `macro_rules`) |
 
-**Key difference:** First's tactic set is hand-rolled in the type checker (`processTactic()`), so each tactic is an ad-hoc oracle. Lean 4's tactics are implemented in Lean itself via the elaborator and macro system, making them extensible without modifying the compiler.
+**Key difference:** First's built-in tactics are hand-rolled oracles in `processTactic()`. User-defined tactics in First are named tactic sequences that resolve at type-check time (`tactic Name { body; }`). Lean 4's tactic extension system is a full macro/elaborator written in Lean itself — far more powerful. First's user-defined tactics cover the main use case (reusable tactic sequences, shareable via modules) without requiring a meta-language.
 
 ---
 
@@ -262,6 +263,7 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | Analysis | ❌ | `MeasureTheory`, `Analysis` ✅ |
 | Algebra hierarchy | ✅ (`Algebra.first`: Ring/Field/Ord) | `Mathlib.Algebra.*` ✅ |
 | Number theory | ✅ (`NumberTheory.first`: GCD/primality) | `Mathlib.NumberTheory.*` ✅ |
+| Standard tactics | ✅ (`Tactics.first`: auto, auto_arith, simp_ring, etc.) | Mathlib.Tactic ✅ |
 | Category theory | ❌ | `Mathlib.CategoryTheory.*` ✅ |
 
 Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting point covering the most common mathematical objects.
@@ -307,6 +309,7 @@ Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting
 5. **`interaction` for effects**: instead of monadic `do`-notation, side-effecting code is a different declaration kind.
 6. **Simpler universe system**: no universe variables in user code; `Univ` is an internal kind.
 7. **`fir` package manager**: JSON-based manifest, no DSL.
+8. **User-defined tactics as tactic sequences**: `tactic Name { body; }` declarations that are exported/imported via the module system. Simpler than Lean 4's macro system but covers the main use case of reusable, community-extensible tactics.
 
 ---
 

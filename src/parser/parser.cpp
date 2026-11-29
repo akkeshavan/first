@@ -591,6 +591,12 @@
                 parseInstanceDecl(program, false);
                 break;
             }
+            // tactic — user-defined tactic declaration
+            if (kw == "tactic") {
+                advance(); // consume 'tactic'
+                parseTacticDecl(program, false);
+                break;
+            }
         }
         // Skip unknown top-level
         advance();
@@ -765,8 +771,11 @@
      } else if (current().kind == TokenKind::Identifier && current().lexeme == "instance") {
          advance(); // consume 'instance'
          parseInstanceDecl(program, true);
+     } else if (current().kind == TokenKind::Identifier && current().lexeme == "tactic") {
+         advance(); // consume 'tactic'
+         parseTacticDecl(program, true);
      } else {
-         reportSyntaxError("expected 'function', 'interaction', 'class', or 'instance' after 'export'");
+         reportSyntaxError("expected 'function', 'interaction', 'class', 'instance', or 'tactic' after 'export'");
      }
  }
 
@@ -3790,10 +3799,41 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
         }
         if (!expect(TokenKind::RBrace, "expected '}' to close calc block")) return std::nullopt;
     } else {
-        reportSyntaxError("unknown tactic '" + name + "'");
-        return std::nullopt;
+        // Unknown name — treat as user-defined tactic; type checker will resolve
+        advance(); // consume the name
+        if (current().kind == TokenKind::Semicolon) advance();
+        ast::TacticNode ud;
+        ud.kind = ast::TacticNode::Kind::UserDefined;
+        ud.names.push_back(name);
+        return ud;
     }
     return t;
+}
+
+void FirstParser::parseTacticDecl(ast::Program& program, bool exported) {
+    // tactic Name { tac1; tac2; ... }
+    SourceLocation loc = current().loc;
+    if (current().kind != TokenKind::Identifier) {
+        reportSyntaxError("expected tactic name");
+        return;
+    }
+    std::string name = current().lexeme;
+    advance(); // consume name
+
+    if (!expect(TokenKind::LBrace, "expected '{' after tactic name")) return;
+
+    std::vector<ast::TacticNode> body;
+    while (current().kind != TokenKind::RBrace &&
+           current().kind != TokenKind::EndOfFile) {
+        auto tac = parseSingleTactic();
+        if (!tac) { advance(); continue; }
+        body.push_back(std::move(*tac));
+        if (current().kind == TokenKind::Semicolon) advance();
+    }
+    expect(TokenKind::RBrace, "expected '}' to close tactic body");
+
+    program.addTacticDecl(
+        std::make_unique<ast::TacticDecl>(std::move(name), std::move(body), exported));
 }
 
 } // namespace parser

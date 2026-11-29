@@ -129,6 +129,21 @@ void TypeChecker::checkProgram(ast::Program* program) {
     instanceMangledNames_.clear();
     for (const auto& cls : program->getClasses()) checkClassDecl(cls.get());
     for (const auto& inst : program->getInstances()) checkInstanceDecl(inst.get());
+    // Register user-defined tactics from imported modules, then current program
+    tacticRegistry_.clear();
+    if (moduleResolver_) {
+        for (const std::string& modName : moduleResolver_->getLoadedModuleNames()) {
+            ast::Program* mod = moduleResolver_->getModule(modName);
+            if (!mod) continue;
+            for (const auto& td : mod->getTacticDecls()) {
+                if (td && td->isExported())
+                    tacticRegistry_[td->getName()] = td.get();
+            }
+        }
+    }
+    for (const auto& td : program->getTacticDecls()) {
+        if (td) tacticRegistry_[td->getName()] = td.get();
+    }
     // First pass: collect all top-level declarations into symbol table
     for (const auto& func : program->getFunctions()) {
         std::vector<Symbol*> existing = symbolTable_.lookupAll(func->getName());
@@ -6891,6 +6906,21 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     case ast::TacticNode::Kind::Aesop: {
         // Oracle: closes the current goal unconditionally (proof-irrelevant semantics).
         if (!goals.empty()) goals.erase(goals.begin());
+        break;
+    }
+
+    case ast::TacticNode::Kind::UserDefined: {
+        // Resolve tactic name and replay its body.
+        const std::string& tacName = tac.names.empty() ? "" : tac.names[0];
+        auto it = tacticRegistry_.find(tacName);
+        if (it == tacticRegistry_.end()) {
+            errorReporter_.error(tac.loc, "unknown tactic '" + tacName + "'");
+            return;
+        }
+        for (const auto& sub : it->second->getBody()) {
+            if (goals.empty()) break;
+            processTactic(sub, goals, blockLoc);
+        }
         break;
     }
 

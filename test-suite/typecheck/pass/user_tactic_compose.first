@@ -1,0 +1,13 @@
+// User-defined tactic composition: a tactic that calls other user-defined tactics
+
+tactic try_ring { ring; }
+tactic try_omega { omega; }
+tactic arith_auto { first { try_ring; } | { try_omega; }; }
+
+theorem mul_comm_test(a: Int, b: Int) -> Eq(a * b, b * a) by {
+    arith_auto;
+}
+
+theorem linear_test(a: Int) -> Eq(a + 0, a) by {
+    arith_auto;
+}

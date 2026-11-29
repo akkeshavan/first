@@ -1,0 +1,12 @@
+// Basic user-defined tactic: inline tactic declaration and use
+
+tactic close_arith { ring; }
+tactic close_eq { refl; }
+
+theorem add_comm_basic(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    close_arith;
+}
+
+theorem zero_eq(n: Int) -> Eq(n, n) by {
+    close_eq;
+}

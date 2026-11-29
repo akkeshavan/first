@@ -1,0 +1,19 @@
+module Tactics;
+
+// Tries ring, then falls back to omega, then linarith.
+export tactic auto_arith { first { ring; } | { first { omega; } | { linarith; }; }; }
+
+// General-purpose: arithmetic → omega → simp → decide → refl.
+export tactic auto { first { ring; } | { first { omega; } | { first { simp; } | { first { decide; } | { refl; }; }; }; }; }
+
+// Numeric normalisation: norm_num, ring, or omega.
+export tactic norm_close { first { norm_num; } | { first { ring; } | { omega; }; }; }
+
+// Simplify then close with ring.
+export tactic simp_ring { simp; ring; }
+
+// Propositional closure: decide, tauto, or refl.
+export tactic prop_auto { first { decide; } | { first { tauto; } | { refl; }; }; }
+
+// Full-power auto: tries all major tactics in order.
+export tactic full_auto { first { ring; } | { first { omega; } | { first { simp; } | { first { decide; } | { first { positivity; } | { first { refl; } | { tauto; }; }; }; }; }; }; }

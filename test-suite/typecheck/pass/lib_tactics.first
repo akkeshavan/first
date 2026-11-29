@@ -1,0 +1,19 @@
+// Tests for stdlib Tactics module: auto_arith, auto, simp_ring, prop_auto
+
+import * "Tactics";
+
+theorem ring_via_auto_arith(a: Int, b: Int) -> Eq((a + b) * (a + b), a*a + 2*a*b + b*b) by {
+    auto_arith;
+}
+
+theorem omega_via_auto_arith(n: Int) -> Eq(n + 0, n) by {
+    auto_arith;
+}
+
+theorem simp_ring_test(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    simp_ring;
+}
+
+theorem prop_auto_test(n: Int) -> Eq(n, n) by {
+    prop_auto;
+}
