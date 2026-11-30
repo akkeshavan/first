@@ -106,6 +106,43 @@ sudo cmake --install . --component first
 ./scripts/test-linux-docker.sh
 ```
 
+### Windows *(untested — community contributions welcome)*
+
+> **Note:** These instructions have not been tested. Windows is not yet an officially supported platform. If you get it working, please open a PR with any fixes.
+
+Prerequisites (install in this order):
+
+1. **Visual Studio 2022** — install the "Desktop development with C++" workload from [visualstudio.microsoft.com](https://visualstudio.microsoft.com/)
+2. **CMake** — `winget install Kitware.CMake` (or download from cmake.org)
+3. **Java 21** (for ANTLR grammar generation) — `winget install Microsoft.OpenJDK.21`
+4. **LLVM 17** — download the Windows installer (`LLVM-17.x.x-win64.exe`) from [releases.llvm.org](https://releases.llvm.org/) and install to `C:\Program Files\LLVM`
+5. **Z3** *(optional — enables refinement type checking)* — download the `z3-*-x64-win.zip` from [github.com/Z3Prover/z3/releases](https://github.com/Z3Prover/z3/releases) and unzip to e.g. `C:\z3`
+
+**Build ANTLR4 C++ runtime from source** (no Windows package exists):
+
+```bat
+git clone --depth 1 -b 4.9.3 https://github.com/antlr/antlr4
+cmake -S antlr4\runtime\Cpp -B antlr4-build ^
+    -DCMAKE_BUILD_TYPE=Release ^
+    -DCMAKE_INSTALL_PREFIX=antlr4-install ^
+    -DANTLR4_INSTALL=ON
+cmake --build antlr4-build --config Release --parallel
+cmake --install antlr4-build --config Release
+```
+
+**Configure and build First:**
+
+```bat
+cmake -S . -B build ^
+    -DCMAKE_BUILD_TYPE=Release ^
+    -DLLVM_DIR="C:/Program Files/LLVM/lib/cmake/llvm" ^
+    -Dantlr4-runtime_DIR="antlr4-install/lib/cmake/antlr4-runtime" ^
+    -DBUILD_TESTS=ON
+cmake --build build --config Release --parallel
+```
+
+The compiler binary will be at `build\bin\Release\firstc.exe`. The **fir** project manager is at `tools\fir` (requires a Bash-compatible shell such as Git Bash or WSL).
+
 The compiler binary is `build/bin/firstc`. The **fir** project manager is at `tools/fir`.
 
 ## Run all tests
