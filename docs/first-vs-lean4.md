@@ -15,7 +15,7 @@ Both First and Lean 4 are functional languages with dependent types and built-in
 | Effect system | `function` (pure) vs `interaction` (effects) | Monadic IO; `do`-notation |
 | Package manager | `fir` | `lake` |
 | Stdlib | `lib/` modules (Nat, Int, Real, …) | `Mathlib4` (100k+ theorems) |
-| Metaprogramming | None yet | Full macro/elaborator system in Lean 4 itself |
+| Metaprogramming | ✅ `macro`/`quote`/`$` written in First | Full macro/elaborator system in Lean 4 itself |
 | Syntax | C-like braces; `function`/`interaction`; `match` | ML-like; `def`/`theorem`; `match` |
 | Target audience | Software engineers adding formal proofs to code | Mathematicians, proof engineers |
 
@@ -332,10 +332,10 @@ Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting
 | LSP server | ✅ (`first-lsp`: diagnostics, hover, completion, go-to-def) | `lean4-lsp` ✅ |
 | Formatter | ✅ (`firstc --format`) | `leanfmt` ✅ |
 | Interactive proof state | 📋 Planned (hover shows types; full proof-state panel is future work) | VS Code Lean4 extension ✅ |
-| Metaprogramming | ❌ | Full macro/elaborator ✅ |
+| Metaprogramming | ✅ (`macro name($x) -> Syntax { quote { ... } }`) | Full macro/elaborator ✅ |
 | Compiler | `firstc` (C++/LLVM) | `lean` (Lean 4 itself / LLVM) |
 
-**Most critical gap:** Lean 4 has an excellent VS Code extension that shows proof state interactively as you type. First has no LSP yet — you edit blind and compile to check. This makes proof development significantly harder in First for large proofs.
+**Most critical remaining gap:** Lean 4 has an excellent VS Code extension that shows proof state interactively as you type (goals, hypotheses, errors update live). First's LSP provides diagnostics, hover types, go-to-def, and completion, but does not yet show a live proof-state panel. This makes large proof development somewhat harder in First — you must recompile to see updated tactic goals.
 
 ---
 
@@ -362,6 +362,7 @@ Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting
 6. **Simpler universe system**: no universe variables in user code; `Univ` is an internal kind.
 7. **`fir` package manager**: JSON-based manifest, no DSL.
 8. **User-defined tactics as tactic sequences**: `tactic Name { body; }` declarations that are exported/imported via the module system. Simpler than Lean 4's macro system but covers the main use case of reusable, community-extensible tactics.
+9. **Compile-time macros written in First**: `macro name($x) -> Syntax { body }` declarations let users write compile-time code transformations in ordinary First. The `Syntax` ADT (`SAtom | SInt | SNode(tag, children) | …`) is a First type; `quote { }` / `$splice` are the quasiquote operators. Macros run before type-checking and splice back AST fragments. Simpler than Lean 4's elaborator extension but covers syntactic macro use cases without requiring a meta-language.
 
 ---
 

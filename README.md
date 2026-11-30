@@ -32,13 +32,18 @@ Native Windows binaries are not yet available. Use [WSL 2](https://learn.microso
 
 ## Key Features
 
-- **Functional-first**: Primary programming paradigm emphasizing pure functions
-- **Controlled imperative**: Imperative features (mutable state, loops) restricted to interaction functions
-- **Strong typing**: Static type checking with comprehensive type inference
-- **Advanced type system**: Supports refinement types, dependent types, union types, intersection types, and more
-- **Haskell integration**: Seamless integration with Haskell libraries through automatic wrapper generation
-- **Effect isolation**: Mutable state and loops are restricted to interaction functions only
-- **Memory safety**: Guaranteed through the type system and effect restrictions
+- **Functional-first**: Pure functions by default; side effects contained in `interaction` declarations
+- **Dependent types**: `Vec<T,n>`, `Fin<n>`, Pi/Sigma types, dependent records, indexed inductive types
+- **Refinement types**: `{x: T | predicate}` with call-site SMT checking via Z3
+- **Theorem proving**: `theorem`/`axiom` declarations, 30+ tactics (`ring`, `omega`, `simp`, `induction`, …)
+- **Compile-time metaprogramming**: `macro`/`quote`/`$` written in First itself; `Syntax` ADT
+- **User-defined tactics**: `tactic Name { body; }` — reusable, module-exportable tactic sequences
+- **Higher-kinded types**: `F<_>` kind annotations with arity checking
+- **Strong type inference**: Static type checking with comprehensive type inference
+- **Effect isolation**: Mutable state, loops, and I/O are restricted to `interaction` functions only
+- **LSP + VS Code extension**: `first-lsp` with diagnostics, hover, go-to-def, completion
+- **AI error explanations**: `firstc --ai-errors` explains compiler errors via Anthropic/OpenAI
+- **Native performance**: LLVM backend; proofs erase to zero runtime overhead
 
 ## Language Principles
 
