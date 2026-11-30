@@ -1081,12 +1081,56 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
     }
 }
 
-ast::Type* TypeChecker::inferType(ast::Expr* expr) {
-    if (!expr) {
-        return nullptr;
+std::string TypeChecker::typeToString(ast::Type* type) {
+    if (!type) return "?";
+    if (auto* p = dynamic_cast<ast::PrimitiveType*>(type)) {
+        switch (p->getKind()) {
+            case ast::PrimitiveType::Kind::Int:      return "Int";
+            case ast::PrimitiveType::Kind::Float:    return "Float";
+            case ast::PrimitiveType::Kind::Bool:     return "Bool";
+            case ast::PrimitiveType::Kind::String:   return "String";
+            case ast::PrimitiveType::Kind::Char:     return "Char";
+            case ast::PrimitiveType::Kind::Unit:     return "Unit";
+            case ast::PrimitiveType::Kind::Null:     return "Null";
+            case ast::PrimitiveType::Kind::ArrayBuf: return "ArrayBuf";
+        }
     }
-    
-    return inferExpression(expr);
+    if (auto* g = dynamic_cast<ast::GenericType*>(type))    return g->getName();
+    if (auto* a = dynamic_cast<ast::ADTType*>(type))        return a->getName();
+    if (auto* arr = dynamic_cast<ast::ArrayType*>(type))
+        return "Array<" + typeToString(arr->getElementType()) + ">";
+    if (auto* pt = dynamic_cast<ast::ParameterizedType*>(type)) {
+        std::string s = pt->getBaseName() + "<";
+        for (size_t i = 0; i < pt->getTypeArgs().size(); ++i) {
+            if (i) s += ", ";
+            s += typeToString(pt->getTypeArgs()[i].get());
+        }
+        return s + ">";
+    }
+    if (auto* ft = dynamic_cast<ast::FunctionType*>(type)) {
+        std::string s = ft->isInteraction() ? "interaction(" : "function(";
+        for (size_t i = 0; i < ft->getParamTypes().size(); ++i) {
+            if (i) s += ", ";
+            s += typeToString(ft->getParamTypes()[i].get());
+        }
+        return s + ") -> " + typeToString(ft->getReturnType());
+    }
+    if (auto* rt = dynamic_cast<ast::RefinementType*>(type))
+        return "{" + rt->getVariableName() + ": " + typeToString(rt->getBaseType()) + " | ...}";
+    if (dynamic_cast<ast::EqType*>(type))   return "Eq(...)";
+    if (dynamic_cast<ast::PropType*>(type)) return "Prop";
+    return type->getNodeType();
+}
+
+ast::Type* TypeChecker::inferType(ast::Expr* expr) {
+    if (!expr) return nullptr;
+    ast::Type* result = inferExpression(expr);
+    if (result) {
+        const auto& loc = expr->getLocation();
+        if (loc.getLine() > 0)
+            hoverIndex_[{loc.getLine(), loc.getColumn()}] = typeToString(result);
+    }
+    return result;
 }
 
 ast::Type* TypeChecker::inferExpression(ast::Expr* expr) {

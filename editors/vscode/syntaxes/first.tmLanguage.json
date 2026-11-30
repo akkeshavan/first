@@ -1,0 +1,162 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "First",
+  "scopeName": "source.first",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#tactic-keywords" },
+    { "include": "#declaration-keywords" },
+    { "include": "#control-keywords" },
+    { "include": "#builtin-types" },
+    { "include": "#constants" },
+    { "include": "#attributes" },
+    { "include": "#operators" },
+    { "include": "#function-call" },
+    { "include": "#type-name" },
+    { "include": "#identifier" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.first",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.first",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.first", "match": "\\\\." }
+          ]
+        },
+        {
+          "name": "string.quoted.single.first",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            { "name": "constant.character.escape.first", "match": "\\\\." }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.first",
+          "match": "\\b[0-9]+\\.[0-9]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.first",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        {
+          "name": "entity.name.tag.attribute.first",
+          "match": "#\\[\\s*[a-z_][a-zA-Z0-9_]*\\s*\\]"
+        }
+      ]
+    },
+    "tactic-keywords": {
+      "patterns": [
+        {
+          "name": "keyword.other.tactic.first",
+          "match": "\\b(ring|omega|simp|linarith|norm_num|decide|exact|assumption|rfl|refl|rw|induction|cases|congr|symm|exfalso|push_neg|contrapose|specialize|obtain|use|sorry|trivial|discriminate|injection|by_contra|norm_cast|field_simp|tauto|positivity|aesop|polyrith|fun_prop|gcongr|calc|have|show|suffices)\\b"
+        }
+      ]
+    },
+    "declaration-keywords": {
+      "patterns": [
+        {
+          "name": "keyword.declaration.first",
+          "match": "\\b(function|interaction|theorem|axiom|tactic|class|instance|type|module|import|export|interface|implementation)\\b"
+        }
+      ]
+    },
+    "control-keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.first",
+          "match": "\\b(let|var|return|match|if|else|for|while|loop|break|continue|by|fun)\\b"
+        }
+      ]
+    },
+    "builtin-types": {
+      "patterns": [
+        {
+          "name": "support.type.first",
+          "match": "\\b(Int|Float|Bool|String|Char|Unit|Null|Real|Nat|Option|List|Array|Vec|Set|Prop|Eq)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.first",
+          "match": "\\b(true|false|null|none|some|None|Some)\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.first",
+          "match": "->|=>"
+        },
+        {
+          "name": "keyword.operator.assign.first",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.comparison.first",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.logical.first",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.arithmetic.first",
+          "match": "\\+|-|\\*|/|%"
+        },
+        {
+          "name": "keyword.operator.tactic-seq.first",
+          "match": "<;>"
+        }
+      ]
+    },
+    "function-call": {
+      "patterns": [
+        {
+          "name": "entity.name.function.call.first",
+          "match": "\\b([a-z_][a-zA-Z0-9_]*)(?=\\s*\\()"
+        }
+      ]
+    },
+    "type-name": {
+      "patterns": [
+        {
+          "name": "entity.name.type.first",
+          "match": "\\b([A-Z][a-zA-Z0-9_]*)\\b"
+        }
+      ]
+    },
+    "identifier": {
+      "patterns": [
+        {
+          "name": "variable.other.first",
+          "match": "\\b[a-z_][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    }
+  }
+}

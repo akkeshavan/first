@@ -245,10 +245,10 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
         return false;
     }
     
-    // Phase 3: Semantic analysis (only when generating IR)
+    // Phase 3: Semantic analysis — run when generating IR or in typeCheckOnly mode (LSP).
     semantic::ModuleResolver* moduleResolverPtr = nullptr;
     std::unique_ptr<semantic::ModuleResolver> moduleResolver;
-    if (generateIR_) {
+    if (generateIR_ || typeCheckOnly_) {
         // 3.3: Module system (import resolution) — do this BEFORE type checking
         // so imported symbols are available to the type checker.
         // Skip module resolution if this is a module being loaded (to avoid recursion)
@@ -283,11 +283,12 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
             typeChecker.setModuleResolver(moduleResolverPtr);
         }
         typeChecker.check(ast_.get());
-        
+        hoverIndex_ = typeChecker.getHoverIndex();
+
         if (errorReporter_->hasErrors()) {
             return false;
         }
-        
+
         semantic::SemanticChecker semanticChecker(*errorReporter_);
         for (const auto& func : ast_->getFunctions()) {
             semanticChecker.checkFunction(func.get());

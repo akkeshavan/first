@@ -21,6 +21,19 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 include_directories(${CMAKE_SOURCE_DIR}/include)
 include_directories(${CMAKE_BINARY_DIR}/generated)
 
+# nlohmann/json — used by first-lsp
+find_package(nlohmann_json QUIET)
+if(NOT nlohmann_json_FOUND)
+    include(FetchContent)
+    FetchContent_Declare(
+        nlohmann_json
+        GIT_REPOSITORY https://github.com/nlohmann/json.git
+        GIT_TAG v3.11.3
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(nlohmann_json)
+endif()
+
 # Find required packages
 # Hint for LLVM when not set (e.g. manual builds on macOS).
 # When installed via the Homebrew formula, LLVM_DIR is passed explicitly via -DLLVM_DIR.
@@ -194,9 +207,20 @@ if(NOT ANTLR4_HAS_DOWNCAST)
     )
 endif()
 
-# Compiler source files
-set(COMPILER_SOURCES
-    src/main.cpp
+# Z3 optional integration (resolved early so first_compiler_lib can use it)
+if(Z3_INCLUDE_DIR AND Z3_LIBRARY)
+    message(STATUS "Found Z3 include: ${Z3_INCLUDE_DIR}")
+    message(STATUS "Found Z3 library: ${Z3_LIBRARY}")
+    set(Z3_LINK_FLAG ${Z3_LIBRARY})
+    set(Z3_HAS_FLAG TRUE)
+else()
+    message(STATUS "Z3 not found — refinement static discharge disabled (runtime checks still active)")
+    set(Z3_LINK_FLAG "")
+    set(Z3_HAS_FLAG FALSE)
+endif()
+
+# Shared compiler library (all pipeline code except main entry points)
+set(COMPILER_LIB_SOURCES
     src/compiler.cpp
     src/error_reporter.cpp
     src/source_location.cpp
@@ -215,38 +239,46 @@ set(COMPILER_SOURCES
     src/ir/ir_generator.cpp
     src/format/pretty_printer.cpp
 )
-
-# Compiler executable
-add_executable(firstc ${COMPILER_SOURCES})
-target_include_directories(firstc PRIVATE
+add_library(first_compiler_lib STATIC ${COMPILER_LIB_SOURCES})
+target_include_directories(first_compiler_lib PUBLIC
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_BINARY_DIR}/generated
     ${LLVM_INCLUDE_DIRS}
+    ${ANTLR4_INCLUDE_DIR}
+    ${ANTLR4_GENERATED_DIR}
 )
-target_compile_definitions(firstc PRIVATE
-    ${LLVM_DEFINITIONS}
-)
-# When runtime uses Boehm GC (FIRST_USE_GC=ON), compiler must add -lgc when linking user programs
+target_compile_definitions(first_compiler_lib PUBLIC ${LLVM_DEFINITIONS})
+if(Z3_HAS_FLAG)
+    target_include_directories(first_compiler_lib PUBLIC ${Z3_INCLUDE_DIR})
+    target_compile_definitions(first_compiler_lib PUBLIC FIRST_HAS_Z3)
+endif()
 if(FIRST_USE_GC)
-    target_compile_definitions(firstc PRIVATE FIRST_RUNTIME_USES_GC)
+    target_compile_definitions(first_compiler_lib PUBLIC FIRST_RUNTIME_USES_GC)
 endif()
-# Z3 optional integration
-if(Z3_INCLUDE_DIR AND Z3_LIBRARY)
-    message(STATUS "Found Z3 include: ${Z3_INCLUDE_DIR}")
-    message(STATUS "Found Z3 library: ${Z3_LIBRARY}")
-    target_include_directories(firstc PRIVATE ${Z3_INCLUDE_DIR})
-    target_compile_definitions(firstc PRIVATE FIRST_HAS_Z3)
-    set(Z3_LINK_FLAG ${Z3_LIBRARY})
-else()
-    message(STATUS "Z3 not found — refinement static discharge disabled (runtime checks still active)")
-    set(Z3_LINK_FLAG "")
-endif()
-target_link_libraries(firstc
+target_link_libraries(first_compiler_lib
     first_parser
     ${ANTLR4_LIBRARY}
     ${llvm_libs}
     ${Z3_LINK_FLAG}
 )
-# Ensure first_runtime is built when building firstc (needed for fir build / linking user programs)
+if(NOT ANTLR4_HAS_DOWNCAST)
+    target_compile_options(first_compiler_lib PRIVATE
+        "-include" "${CMAKE_BINARY_DIR}/antlrcpp_compat.h"
+    )
+endif()
+
+# firstc — just the CLI entry point, links the shared library
+add_executable(firstc src/main.cpp)
+target_link_libraries(firstc first_compiler_lib)
 add_dependencies(firstc first_runtime)
+
+# first-lsp — LSP server, also links the shared compiler library
+add_executable(first-lsp
+    src/lsp/main.cpp
+    src/lsp/server.cpp
+)
+target_link_libraries(first-lsp first_compiler_lib nlohmann_json::nlohmann_json)
+install(TARGETS first-lsp DESTINATION bin COMPONENT first)
 
 # fir package manager (stdlib only — no LLVM/ANTLR dependency)
 add_executable(fir src/fir/main.cpp)

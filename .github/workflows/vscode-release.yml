@@ -1,0 +1,163 @@
+name: Release VS Code Extension
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+
+jobs:
+  # ── Build first-lsp for each platform ──────────────────────────────────────
+  build-lsp:
+    name: Build first-lsp (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14         # Apple Silicon (arm64)
+            target: darwin-arm64
+            binary: first-lsp
+            cmake_arch: "-DCMAKE_OSX_ARCHITECTURES=arm64"
+          - os: macos-13         # Intel (x64)
+            target: darwin-x64
+            binary: first-lsp
+            cmake_arch: "-DCMAKE_OSX_ARCHITECTURES=x86_64"
+          - os: ubuntu-24.04
+            target: linux-x64
+            binary: first-lsp
+            cmake_arch: ""
+          - os: windows-2022
+            target: win32-x64
+            binary: first-lsp.exe
+            cmake_arch: ""
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install deps (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm cmake ninja nlohmann-json antlr4-cpp-runtime
+          echo "LLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm" >> $GITHUB_ENV
+
+      - name: Install deps (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build \
+            llvm-dev libclang-dev \
+            libantlr4-runtime-dev \
+            nlohmann-json3-dev
+
+      - name: Install deps (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install cmake ninja
+          vcpkg install nlohmann-json:x64-windows antlr4-cpp-runtime:x64-windows
+        shell: pwsh
+
+      - name: Configure
+        run: >
+          cmake -B build -G Ninja
+          ${{ matrix.cmake_arch }}
+          ${{ env.LLVM_DIR && format('-DLLVM_DIR={0}', env.LLVM_DIR) || '' }}
+          -DBUILD_TESTS=OFF
+          -DBUILD_EXAMPLES=OFF
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build first-lsp
+        run: cmake --build build --target first-lsp -j4
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: lsp-${{ matrix.target }}
+          path: build/bin/${{ matrix.binary }}
+          if-no-files-found: error
+
+  # ── Package + publish VS Code extension for each platform ─────────────────
+  publish-vscode:
+    name: Publish extension (${{ matrix.target }})
+    needs: build-lsp
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [darwin-arm64, darwin-x64, linux-x64, win32-x64]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download binary
+        uses: actions/download-artifact@v4
+        with:
+          name: lsp-${{ matrix.target }}
+          path: editors/vscode/bin/
+
+      - name: Mark binary executable
+        run: chmod +x editors/vscode/bin/first-lsp 2>/dev/null || true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      - name: Install npm dependencies
+        run: cd editors/vscode && npm ci
+
+      - name: Compile TypeScript
+        run: cd editors/vscode && npm run compile
+
+      - name: Set extension version from tag
+        run: |
+          TAG=${GITHUB_REF_NAME#v}
+          cd editors/vscode
+          npm version "$TAG" --no-git-tag-version
+        shell: bash
+
+      - name: Package extension
+        run: |
+          cd editors/vscode
+          npx @vscode/vsce package \
+            --target ${{ matrix.target }} \
+            --no-dependencies \
+            --out first-lang-${{ matrix.target }}.vsix
+
+      - name: Publish to Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          cd editors/vscode
+          npx @vscode/vsce publish \
+            --target ${{ matrix.target }} \
+            --no-dependencies \
+            --pat "$VSCE_PAT" \
+            --packagePath first-lang-${{ matrix.target }}.vsix
+
+      - name: Upload .vsix as release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: vsix-${{ matrix.target }}
+          path: editors/vscode/first-lang-${{ matrix.target }}.vsix
+
+  # ── Attach .vsix files to the GitHub Release ───────────────────────────────
+  github-release:
+    name: Attach to GitHub Release
+    needs: publish-vscode
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vsix-*
+          merge-multiple: true
+          path: vsix/
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: vsix/*.vsix
+          generate_release_notes: true

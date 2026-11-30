@@ -31,12 +31,20 @@ public:
 
     void setModuleResolver(ModuleResolver* resolver) { moduleResolver_ = resolver; }
     
+    // Maps (1-based line, 1-based col) → hover text for every inferred expression.
+    // Populated during check(); valid until the TypeChecker is destroyed.
+    using HoverIndex = std::map<std::pair<size_t, size_t>, std::string>;
+    const HoverIndex& getHoverIndex() const { return hoverIndex_; }
+
+    // Human-readable representation of a type (e.g. "Int", "function(Int) -> Bool").
+    static std::string typeToString(ast::Type* type);
+
     // Main entry point: type check a program
     bool check(ast::Program* program);
-    
+
     // Type inference: infer the type of an expression
     ast::Type* inferType(ast::Expr* expr);
-    
+
     // Type checking: check if expression has expected type
     bool checkType(ast::Expr* expr, ast::Type* expectedType);
     
@@ -60,6 +68,8 @@ private:
     SymbolTable symbolTable_;
     ModuleResolver* moduleResolver_;
     ast::Program* currentProgram_;
+    HoverIndex hoverIndex_;
+
     // Type declarations: type Name = ... (alias or sum type)
     std::map<std::string, ast::Type*> typeDecls_;
     // For generic types (e.g. List<T>): type name -> type parameter names

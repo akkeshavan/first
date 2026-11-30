@@ -1,6 +1,8 @@
 #pragma once
 
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 #include <memory>
 
@@ -51,6 +53,15 @@ public:
     // (and IR generation). Used by the test suite to exercise typecheck without writing IR.
     void setGenerateIR(bool b) { generateIR_ = b; }
 
+    // When true, runs all analysis passes (parse, type-check, semantic) but NOT IR/codegen.
+    // Used by the LSP server to get full diagnostics without emitting LLVM IR.
+    void setTypeCheckOnly(bool b) { typeCheckOnly_ = b; }
+
+    // Position-keyed (1-based line, 1-based col) → hover type text.
+    // Populated after a successful type-check pass (typeCheckOnly or generateIR mode).
+    using HoverIndex = std::map<std::pair<size_t, size_t>, std::string>;
+    const HoverIndex& getHoverIndex() const { return hoverIndex_; }
+
     // Get error reporter
     ErrorReporter& getErrorReporter() { return *errorReporter_; }
     
@@ -83,11 +94,13 @@ public:
     bool linkRuntimeLibrary(const std::string& runtimeLibPath = "");
 
 private:
-    std::string installLibPath_;        // e.g. PREFIX/lib/first (empty = only cwd/FIRST_LIB_PATH)
-    std::vector<std::string> extraLibPaths_;  // additional paths from addLibPath()
+    std::string installLibPath_;
+    std::vector<std::string> extraLibPaths_;
     std::unique_ptr<ErrorReporter> errorReporter_;
     std::unique_ptr<ast::Program> ast_;
     bool generateIR_;
+    bool typeCheckOnly_ = false;
+    HoverIndex hoverIndex_;
     // Shared LLVM context for all modules produced/linked by this Compiler instance.
     // Must outlive any llvm::Module owned by this Compiler.
     std::unique_ptr<llvm::LLVMContext> irContext_;

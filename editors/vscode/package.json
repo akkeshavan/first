@@ -1,0 +1,64 @@
+{
+  "name": "first-lang",
+  "displayName": "First Language",
+  "description": "Language support for the First programming language (syntax highlighting, diagnostics, hover, completion, go-to-definition)",
+  "version": "0.1.0",
+  "publisher": "first-lang",
+  "license": "MIT",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages", "Linters"],
+  "keywords": ["first", "theorem prover", "functional", "proof assistant"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/first-lang/first"
+  },
+  "activationEvents": ["onLanguage:first"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "first",
+        "aliases": ["First", "first"],
+        "extensions": [".first"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "first",
+        "scopeName": "source.first",
+        "path": "./syntaxes/first.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "First Language",
+      "properties": {
+        "first.lspPath": {
+          "type": "string",
+          "default": "",
+          "description": "Override path to the first-lsp binary. Leave empty to use the bundled binary or first-lsp on PATH."
+        },
+        "first.trace.server": {
+          "type": "string",
+          "default": "off",
+          "enum": ["off", "messages", "verbose"],
+          "description": "Trace communication between VS Code and the First language server."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^18.0.0",
+    "@types/vscode": "^1.75.0",
+    "typescript": "^5.0.0",
+    "@vscode/vsce": "^2.24.0"
+  }
+}
