@@ -4,6 +4,12 @@
 
 First is a **functional-first** programming language with strong, static typing and a clear split between pure functions and side-effecting **interactions**. You write interactions when you need I/O, mutable state, or other effects; the rest of your code stays pure. The compiler targets native code via LLVM and comes with a small runtime and standard library. The **fir** tool (included with the compiler) lets you create projects, build, and run them with simple commands.
 
+One honest thing to say up-front: **functional programming type errors can be cryptic.** A message like `type mismatch: got Vec<Int, 2>, expected Vec<Int, 3>` is precise, but it doesn't tell you *which field* set the expectation or *what you need to change*. This gets harder as you move into dependent types, Sigma types, and refinement predicates. First ships a first-of-its-kind solution:
+
+> **`firstc --ai-errors`** — pass this flag and the compiler calls an LLM (Claude, GPT-4o, DeepSeek, or Kimi — whichever key you have) to translate every type error into a plain-English sentence that explains what went wrong and what to change.
+
+No other compiled language ships this natively in its CLI. It is opt-in, provider-agnostic, and falls back gracefully when no API key is present. Full details are in the [AI error explanations](#ai-powered-error-explanations) section below.
+
 This chapter gets you set up: installing First on macOS or Linux, creating a “Hello, World” project, and using **print** and **println** to produce output.
 
 ---
@@ -186,6 +192,82 @@ fir run
 ```
 
 You can also try the snippets above in **examples/chapter-01-hello** by editing **src/main.first** and running `fir run`.
+
+---
+
+## AI-powered error explanations
+
+Functional programming type errors are intentionally precise — the compiler tells you exactly which types don’t match. But precision is not the same as clarity. As your code grows to use generics, dependent types, and refinement predicates, the raw error message increasingly requires you to already understand the type system to decode it.
+
+First addresses this directly with `--ai-errors`. When the flag is set, the compiler calls an LLM after type-checking, sends the full error context (message, source line, file location), and appends a plain-English explanation as a `help:` note under each error.
+
+### A concrete example
+
+Suppose you write a dependent record where the Vec length doesn’t match the declared field:
+
+```first
+type Frame = {
+    length: Int,
+    payload: Vec<Int, length>
+};
+
+interaction main() -> Unit {
+    let f: Frame = { length: 3, payload: [1, 2] };
+}
+```
+
+Without `--ai-errors`, the compiler says:
+
+```
+error [main.first]:7:20: field ‘payload’: Vec length mismatch — got 2, expected 3
+     7 |     let f: Frame = { length: 3, payload: [1, 2] };
+      |                    ^
+```
+
+With `--ai-errors`:
+
+```
+error [main.first]:7:20: field ‘payload’: Vec length mismatch — got 2, expected 3
+     7 |     let f: Frame = { length: 3, payload: [1, 2] };
+      |                    ^
+  help: [anthropic] The payload field must have exactly 3 elements because length is 3; add a third element to the array.
+```
+
+The raw error is still there — the AI explanation is additive, never a replacement. If the API call fails for any reason, compilation continues normally.
+
+### Supported providers
+
+First auto-detects your API key and picks a provider automatically. Priority order:
+
+| Provider | Env var | Default model |
+|----------|---------|---------------|
+| Anthropic (Claude) | `ANTHROPIC_API_KEY` | `claude-haiku-4-5-20251001` |
+| OpenAI | `OPENAI_API_KEY` | `gpt-4o-mini` |
+| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-chat` |
+| Kimi (Moonshot) | `MOONSHOT_API_KEY` | `moonshot-v1-8k` |
+
+You only need **one** key. The compiler uses whichever it finds first (in the order above).
+
+### Usage
+
+```bash
+# auto-detect provider from env
+firstc --ai-errors -o out myfile.first
+
+# explicit provider
+firstc --ai-provider openai -o out myfile.first
+
+# explicit provider + custom model
+firstc --ai-provider deepseek --ai-model deepseek-reasoner -o out myfile.first
+```
+
+### Fallback behaviour
+
+- **No key set** — prints a one-line note telling you which env vars to set, then shows normal errors.
+- **Network failure / API error** — silently falls back to normal errors; compilation result is unaffected.
+- **libcurl not available at build time** — `--ai-errors` is accepted but does nothing; the compiler was built without HTTP support.
+
+This makes `--ai-errors` safe to leave on in a team environment: developers without an API key see standard output, those with a key see enhanced output.
 
 ---
 

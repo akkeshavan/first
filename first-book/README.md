@@ -2,6 +2,16 @@
 
 First is a **functional-first** language that compiles to native code via LLVM. It combines the expressiveness of a modern functional language (like Haskell or ML) with a built-in theorem prover (like Lean 4). You can use First purely as a systems/application language, as a proof assistant, or as both at once.
 
+### A word on type errors
+
+Functional programming and dependent types give you enormous safety guarantees — but their error messages can be hard to decode, especially when you are learning. First ships a unique feature no other compiled language offers natively:
+
+```bash
+firstc --ai-errors -o out myfile.first
+```
+
+The compiler calls an LLM (Claude, GPT-4o, DeepSeek, or Kimi — whichever API key you have set) and appends a plain-English explanation under each type error. It is opt-in, falls back silently if no key is present, and is documented fully in [Chapter 1](chapter-01-getting-started.md#ai-powered-error-explanations).
+
 All example code lives in the repository's **examples** directory. Run any example with `fir run` from its directory (see Chapter 1).
 
 ---
@@ -12,7 +22,7 @@ Learn First as a typed functional language: pure functions, algebraic data types
 
 | Chapter | Title | Description |
 |---------|-------|-------------|
-| [1](chapter-01-getting-started.md) | **Getting Started** | Install First, create a project with `fir`, write Hello World |
+| [1](chapter-01-getting-started.md) | **Getting Started** | Install First, create a project with `fir`, write Hello World; `--ai-errors` |
 | [2](chapter-02-functions-and-interactions.md) | **Functions and Interactions** | Pure `function` vs side-effecting `interaction`; when to use which |
 | [3](chapter-03-modules-import-export.md) | **Modules, Import, Export** | Split code into modules; `export` and `import` |
 | [4](chapter-04-basic-types-expressions-type-inference.md) | **Basic Types and Expressions** | `Int`, `Float`, `Bool`, `String`; literals; type inference |
