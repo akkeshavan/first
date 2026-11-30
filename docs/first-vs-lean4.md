@@ -278,9 +278,9 @@ Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting
 | Package manager | `fir` (custom) | `lake` |
 | Manifest format | `fir.json` | `lakefile.lean` / `lakefile.toml` |
 | Dep registry | Git URLs only | Git URLs; Reservoir |
-| LSP server | 📋 Planned | `lean4-lsp` ✅ |
+| LSP server | ✅ (`first-lsp`: diagnostics, hover, completion, go-to-def) | `lean4-lsp` ✅ |
 | Formatter | ✅ (`firstc --format`) | `leanfmt` ✅ |
-| Interactive proof state | 📋 Planned | VS Code Lean4 extension ✅ |
+| Interactive proof state | 📋 Planned (hover shows types; full proof-state panel is future work) | VS Code Lean4 extension ✅ |
 | Metaprogramming | ❌ | Full macro/elaborator ✅ |
 | Compiler | `firstc` (C++/LLVM) | `lean` (Lean 4 itself / LLVM) |
 
