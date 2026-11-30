@@ -373,7 +373,13 @@ if(UNIX AND NOT APPLE)
   list(APPEND CPACK_GENERATOR "DEB")
   set(CPACK_DEBIAN_PACKAGE_MAINTAINER "First Language <noreply@firstlang.dev>")
   set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
-  set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6 (>= 2.17), libstdc++6 (>= 9)")
+  # libantlr4-runtime4.9: mandatory (parser); Ubuntu 22.04 + Debian 11/12.
+  # libz3-4: needed for refinement type checking (Z3 SMT solver).
+  # clang | g++: needed by firstc to link compiled First programs.
+  # Note: Ubuntu 24.04 ships libantlr4-runtime4.10 (different soname) and
+  # requires a separate build — it is not supported by this package.
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS
+    "libc6 (>= 2.17), libstdc++6 (>= 9), libantlr4-runtime4.9, libz3-4, clang | g++")
 endif()
 include(CPack)
 
