@@ -22,16 +22,25 @@ include_directories(${CMAKE_SOURCE_DIR}/include)
 include_directories(${CMAKE_BINARY_DIR}/generated)
 
 # nlohmann/json — used by first-lsp
+# Prefer system package, then FetchContent, finally fall back to vendored header.
 find_package(nlohmann_json QUIET)
 if(NOT nlohmann_json_FOUND)
-    include(FetchContent)
-    FetchContent_Declare(
-        nlohmann_json
-        GIT_REPOSITORY https://github.com/nlohmann/json.git
-        GIT_TAG v3.11.3
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(nlohmann_json)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/vendor/nlohmann/json.hpp")
+        # Vendored single-header — no network required.
+        add_library(nlohmann_json::nlohmann_json INTERFACE IMPORTED GLOBAL)
+        target_include_directories(nlohmann_json::nlohmann_json INTERFACE
+            "${CMAKE_SOURCE_DIR}/vendor")
+        set(nlohmann_json_FOUND TRUE)
+    else()
+        include(FetchContent)
+        FetchContent_Declare(
+            nlohmann_json
+            GIT_REPOSITORY https://github.com/nlohmann/json.git
+            GIT_TAG v3.11.3
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(nlohmann_json)
+    endif()
 endif()
 
 # Find required packages

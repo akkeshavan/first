@@ -2,6 +2,12 @@
 # Runs inside the Linux Docker container: configure, build, test, cpack.
 # Expects /project to be the First project root (mounted).
 set -e
+
+# git is needed by CMake FetchContent (nlohmann_json); install if missing.
+if ! command -v git &>/dev/null; then
+    apt-get install -y -qq git
+fi
+
 cd /project
 mkdir -p dist
 mkdir -p build-linux
