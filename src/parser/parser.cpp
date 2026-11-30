@@ -3099,6 +3099,61 @@ std::unique_ptr<ast::Expr> FirstParser::parseDoBlockExpr() {
                  return nullptr;
              }
          }
+         // 'fun' is a contextual keyword for anonymous functions: fun(params) -> RetType { body }
+         // It is identical to the 'function' lambda form but shorter.
+         if (name == "fun") {
+             advance(); // consume 'fun'
+             expect(TokenKind::LParen, "expected '(' after 'fun' in lambda");
+             std::vector<std::unique_ptr<ast::Parameter>> parameters;
+             if (current().kind != TokenKind::RParen) {
+                 while (true) {
+                     // Allow underscore as wildcard param name
+                     if (current().kind != TokenKind::Identifier &&
+                         current().kind != TokenKind::Underscore) {
+                         reportSyntaxError("expected parameter name in 'fun' lambda");
+                         break;
+                     }
+                     std::string paramName = current().lexeme;
+                     SourceLocation paramLoc = current().loc;
+                     advance();
+                     std::unique_ptr<ast::Type> paramType;
+                     if (match(TokenKind::Colon)) {
+                         paramType = parseType();
+                     }
+                     if (!paramType) {
+                         paramType = std::make_unique<ast::GenericType>(paramLoc, "Any");
+                     }
+                     parameters.push_back(std::make_unique<ast::Parameter>(
+                         paramLoc, paramName, std::move(paramType)));
+                     if (match(TokenKind::Comma)) continue;
+                     break;
+                 }
+             }
+             expect(TokenKind::RParen, "expected ')' after 'fun' lambda parameters");
+             std::unique_ptr<ast::Type> returnType;
+             if (match(TokenKind::OpArrow)) {
+                 returnType = parseType();
+             }
+             std::vector<std::unique_ptr<ast::Stmt>> body;
+             if (match(TokenKind::LBrace)) {
+                 while (current().kind != TokenKind::RBrace &&
+                        current().kind != TokenKind::EndOfFile) {
+                     auto stmt = parseStatement();
+                     if (stmt) body.push_back(std::move(stmt));
+                     else if (current().kind == TokenKind::Semicolon) advance();
+                     else advance();
+                 }
+                 expect(TokenKind::RBrace, "expected '}' at end of 'fun' lambda body");
+             } else {
+                 auto exprBody = parseExpression();
+                 if (exprBody) {
+                     SourceLocation exprLoc = exprBody->getLocation();
+                     body.push_back(std::make_unique<ast::ReturnStmt>(exprLoc, std::move(exprBody)));
+                 }
+             }
+             return std::make_unique<ast::LambdaExpr>(
+                 loc, std::move(parameters), std::move(returnType), std::move(body));
+         }
          advance();
          return std::make_unique<ast::VariableExpr>(loc, name);
      }
