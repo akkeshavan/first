@@ -128,7 +128,13 @@ step "8/8  Creating GitHub release v${VERSION}"
 NOTES_FILE="$(mktemp)"
 # Pull release notes from CHANGELOG.md if present
 if grep -q "## \[${VERSION}\]" CHANGELOG.md 2>/dev/null; then
-    awk "/## \[${VERSION}\]/,/## \[/" CHANGELOG.md | head -n -2 > "$NOTES_FILE"
+    _start=$(grep -n "## \[${VERSION}\]" CHANGELOG.md | head -1 | cut -d: -f1)
+    _next=$(awk -v s="$_start" 'NR>s && /^## \[/{print NR; exit}' CHANGELOG.md)
+    if [[ -n "$_next" ]]; then
+        sed -n "${_start},$((${_next}-1))p" CHANGELOG.md > "$NOTES_FILE"
+    else
+        sed -n "${_start},\$p" CHANGELOG.md > "$NOTES_FILE"
+    fi
 else
     echo "Release ${VERSION}" > "$NOTES_FILE"
 fi
