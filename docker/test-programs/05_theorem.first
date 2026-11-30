@@ -1,0 +1,10 @@
+// Test 5: theorem + ring tactic — verifies proof system works end-to-end
+import "Prelude"
+
+theorem add_comm(a: Int, b: Int) -> Eq(a + b, b + a) by {
+    ring;
+}
+
+export interaction main() -> Unit {
+    println("Theorem proved OK");
+}

@@ -1,0 +1,12 @@
+// Test 3: imports Vec — verifies dependent-type stdlib module loads
+import "Prelude"
+import "Vec"
+
+export function sumVec(v: Vec<Int, 3>) -> Int {
+    return v[0] + v[1] + v[2];
+}
+
+export interaction main() -> Unit {
+    let v: Vec<Int, 3> = [10, 20, 30];
+    println(intToString(sumVec(v)));
+}

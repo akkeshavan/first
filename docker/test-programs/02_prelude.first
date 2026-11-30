@@ -1,0 +1,10 @@
+// Test 2: imports Prelude — verifies stdlib path is wired up
+import "Prelude"
+
+export function greet(name: String) -> String {
+    return "Hello, " + name;
+}
+
+export interaction main() -> Unit {
+    println(greet("World"));
+}

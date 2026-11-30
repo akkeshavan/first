@@ -1,0 +1,7 @@
+// Test 4: imports Nat — verifies proof-system stdlib module loads
+import "Prelude"
+import "Nat"
+
+export interaction main() -> Unit {
+    println("Nat stdlib loaded OK");
+}

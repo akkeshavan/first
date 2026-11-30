@@ -1,0 +1,7 @@
+// Test 7: imports Algebra — verifies advanced math stdlib loads
+import "Prelude"
+import "Algebra"
+
+export interaction main() -> Unit {
+    println("Algebra stdlib loaded OK");
+}

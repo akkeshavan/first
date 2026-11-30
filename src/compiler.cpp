@@ -585,12 +585,19 @@ bool Compiler::linkToExecutable(const std::string& objectPath,
 #endif
 #endif
 #endif
-    // If libfirst_runtime was built with AddressSanitizer, link -fsanitize=address so ___asan_* symbols resolve.
-    std::string sanitizerFlags = " -fsanitize=address";
-    std::string cmd = "clang++ " + objectPath + " " + libFlag + gcLib + sanitizerFlags + " -o " + outputPath + " 2>&1";
+    // Find a C++ compiler: prefer clang++, fall back to versioned clang++ or g++.
+    auto findCXX = []() -> std::string {
+        for (const char* cxx : {"clang++", "clang++-15", "clang++-14", "clang++-17", "g++"}) {
+            std::string probe = std::string("command -v ") + cxx + " >/dev/null 2>&1";
+            if (std::system(probe.c_str()) == 0) return cxx;
+        }
+        return "clang++"; // fallback; will produce a clear error
+    };
+    std::string cxx = findCXX();
+    std::string cmd = cxx + " " + objectPath + " " + libFlag + gcLib + " -o " + outputPath + " 2>&1";
     int ret = std::system(cmd.c_str());
     if (ret != 0) {
-        std::string suggest = "clang++ " + objectPath;
+        std::string suggest = cxx + " " + objectPath;
         if (!libDir.empty()) suggest += " -L" + libDir;
         suggest += " -lfirst_runtime";
 #ifdef FIRST_RUNTIME_USES_GC

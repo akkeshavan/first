@@ -1,0 +1,28 @@
+# End-to-end install test: starts from the Linux build environment (which has
+# all runtime libs: LLVM 15, ANTLR4), installs the .deb produced by cpack,
+# then compiles and runs programs that exercise firstc + the full stdlib.
+#
+# This simulates what a user gets after:
+#   apt install ./first-compiler-0.2.0-Linux-x86_64.deb
+#
+# Usage (from repo root):
+#   docker build --platform linux/amd64 \
+#     -f docker/Dockerfile.install-test \
+#     -t first-install-test .
+#   docker run --rm first-install-test
+
+FROM first-linux-build-x86_64:latest
+
+# Copy the .deb from dist/ and the test programs
+COPY docker/first-compiler-0.2.0-Linux-x86_64.deb /tmp/first.deb
+COPY docker/test-programs/ /test-programs/
+
+# Install the .deb into a clean prefix — wipe any build artefacts first so
+# we are testing the installed package, not the build tree.
+RUN dpkg -i /tmp/first.deb \
+    && rm -f /tmp/first.deb \
+    # Remove build tree so firstc cannot accidentally fall back to build-time paths
+    && rm -rf /project/build-linux
+
+# Verify and run all test programs
+RUN bash /test-programs/run-tests.sh

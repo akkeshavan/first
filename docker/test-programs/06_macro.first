@@ -1,0 +1,11 @@
+// Test 6: compile-time macro — verifies metaprogramming works
+import "Prelude"
+
+macro double($x) -> Syntax {
+    return quote { $x + $x };
+}
+
+export interaction main() -> Unit {
+    let result = double(21);
+    println(intToString(result));
+}
