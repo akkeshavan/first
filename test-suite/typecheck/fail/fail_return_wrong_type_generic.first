@@ -1,0 +1,5 @@
+import * "Prelude"
+
+function f<T>(x: T) -> Option<T> {
+  return x;
+}

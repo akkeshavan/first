@@ -1,0 +1,6 @@
+function answer() -> Int {
+  return 42;
+}
+function f() -> Int {
+  return answer();
+}

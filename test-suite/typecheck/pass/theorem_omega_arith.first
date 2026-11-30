@@ -1,0 +1,2 @@
+theorem addComm(a: Int, b: Int) -> Eq(a + b, b + a) by { omega; }
+theorem addAssoc(a: Int, b: Int, c: Int) -> Eq((a + b) + c, a + (b + c)) by { omega; }

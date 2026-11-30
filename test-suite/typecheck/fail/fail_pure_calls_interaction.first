@@ -1,0 +1,4 @@
+function bad() -> Unit {
+  println("not allowed in pure function");
+  return;
+}

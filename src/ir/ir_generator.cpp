@@ -5273,6 +5273,10 @@ void IRGenerator::bindPatternVariables(ast::Pattern* pattern, llvm::Value* value
         // Bind variable to value
         std::string varName = varPattern->getName();
 
+        // If the name is a known constructor (e.g. zero-arg enum variant like North, Red),
+        // it was parsed as VariablePattern but should not create a variable binding.
+        if (constructorIndexMap_.count(varName)) return;
+
         // Allocate space for variable
         llvm::Type* varType = value->getType();
         llvm::AllocaInst* alloca = builder_->CreateAlloca(varType, nullptr, varName);

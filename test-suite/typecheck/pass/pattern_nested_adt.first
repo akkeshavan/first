@@ -1,0 +1,10 @@
+import * "Prelude"
+
+type Tree<T> = Leaf | Node(Tree<T>, T, Tree<T>);
+
+function treeSum(t: Tree<Int>) -> Int {
+  return match t {
+    Leaf => 0,
+    Node(l, v, r) => treeSum(l) + v + treeSum(r)
+  };
+}

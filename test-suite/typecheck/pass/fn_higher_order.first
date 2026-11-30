@@ -1,0 +1,10 @@
+function apply(f: function(Int) -> Int, x: Int) -> Int {
+  return f(x);
+}
+function double(n: Int) -> Int { return n * 2; }
+function applyTwice(f: function(Int) -> Int, x: Int) -> Int {
+  return apply(f, apply(f, x));
+}
+function f() -> Int {
+  return applyTwice(double, 3);
+}

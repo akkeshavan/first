@@ -1,0 +1,9 @@
+interaction greet() -> Unit {
+  println("hello");
+  return;
+}
+interaction main() -> Unit {
+  greet();
+  greet();
+  return;
+}

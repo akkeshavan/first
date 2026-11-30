@@ -1,0 +1,19 @@
+// loop with break accumulates a sum; use non-export interaction to avoid parser edge case
+// with 'export interaction' + loop containing a var + a later statement
+interaction sumTo(n: Int) -> Int {
+  var total: Int = 0;
+  var i: Int = 1;
+  loop {
+    if (i > n) {
+      break;
+    } else {
+      total = total + i;
+    };
+    i = i + 1;
+  };
+  return total;
+}
+
+export interaction f() -> Int {
+  return sumTo(5);
+}

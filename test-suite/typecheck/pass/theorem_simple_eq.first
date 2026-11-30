@@ -1,0 +1,4 @@
+// arithmetic theorems provable by rfl normalisation
+theorem onePlusOne() -> Eq(1 + 1, 2) by { rfl; }
+theorem addZero(n: Int) -> Eq(n + 0, n) by { rfl; }
+theorem subSelf(n: Int) -> Eq(n - n, 0) by { rfl; }

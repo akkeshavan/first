@@ -1,0 +1,16 @@
+// indexed ADT with Cons chain; zero-arg Nil uses no parens
+type Vect<T, n: Int> =
+    | Nil
+    | Cons(T, Vect<T, n-1>);
+
+export function vhead<T>(v: Vect<T, n>) -> T {
+  return match v {
+    Nil        => vhead(Nil),
+    Cons(x, _) => x
+  };
+}
+
+export function f() -> Int {
+  let v: Vect<Int, 3> = Cons(10, Cons(20, Cons(30, Nil)));
+  return vhead(v);
+}

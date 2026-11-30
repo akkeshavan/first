@@ -1,0 +1,11 @@
+function f() -> Bool {
+  let a: Int = 5;
+  let b: Int = 10;
+  let eq: Bool = a == b;
+  let ne: Bool = a != b;
+  let lt: Bool = a < b;
+  let gt: Bool = a > b;
+  let le: Bool = a <= b;
+  let ge: Bool = a >= b;
+  return lt && !gt;
+}

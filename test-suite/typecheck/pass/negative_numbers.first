@@ -1,0 +1,7 @@
+function f() -> Int {
+  let a: Int = -1;
+  let b: Int = -100;
+  let c: Float = -3.14;
+  let d: Int = a + b;
+  return d;
+}

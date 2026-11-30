@@ -1,0 +1,18 @@
+import * "Prelude"
+
+function safeDiv(a: Int, b: Int) -> Option<Int> {
+  return if (b == 0) { none() } else { some(a / b) };
+}
+
+function safeHead(xs: Array<Int>) -> Option<Int> {
+  return if (arrayLength(xs) == 0) { none() } else { some(xs[0]) };
+}
+
+function f() -> Option<Int> {
+  let arr: Array<Int> = [10, 2, 0];
+  let h: Option<Int> = safeHead(arr);
+  return match h {
+    Some(v) => safeDiv(100, v),
+    None    => none()
+  };
+}

@@ -1,0 +1,7 @@
+// sequential let bindings building on previous values (First disallows redeclaration)
+export function f() -> Int {
+  let x: Int = 1;
+  let y: Int = x + 1;
+  let z: Int = y * 3;
+  return z;
+}

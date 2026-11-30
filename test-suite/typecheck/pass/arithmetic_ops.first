@@ -1,0 +1,10 @@
+function f() -> Int {
+  let a: Int = 10;
+  let b: Int = 3;
+  let add: Int = a + b;
+  let sub: Int = a - b;
+  let mul: Int = a * b;
+  let div: Int = a / b;
+  let rem: Int = a % b;
+  return add + sub + mul + div + rem;
+}

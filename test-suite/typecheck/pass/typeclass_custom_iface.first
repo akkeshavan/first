@@ -1,0 +1,18 @@
+interface Describable<T> {
+  describe: function(T) -> String;
+}
+
+type Point = { x: Int, y: Int };
+
+function describePoint(p: Point) -> String {
+  return "(" + intToString(p.x) + ", " + intToString(p.y) + ")";
+}
+
+implementation Describable<Point> {
+  describe = describePoint;
+}
+
+function f() -> String {
+  let p: Point = { x: 3, y: 4 };
+  return describePoint(p);
+}

@@ -1,0 +1,6 @@
+import * "Prelude"
+
+function f() -> Int {
+  let nums: Array<Int> = [1, 2, 3, 4, 5];
+  return reduce(nums, 0, function(acc: Int, x: Int) -> Int { return acc + x; });
+}

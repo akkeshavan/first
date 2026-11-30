@@ -1,0 +1,8 @@
+// if-else chain as return expression covers all paths
+function classify(n: Int) -> String {
+  return if (n < 0) { "negative" } else if (n == 0) { "zero" } else { "positive" };
+}
+
+export function test() -> String {
+  return classify(5);
+}

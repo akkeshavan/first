@@ -1,0 +1,4 @@
+function f() -> Unit {
+  let b: Bool = 42;
+  return;
+}

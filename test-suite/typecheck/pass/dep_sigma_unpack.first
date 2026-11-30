@@ -1,0 +1,10 @@
+import * "Vec"
+import * "Prelude"
+import * "Array"
+
+function packAndUnpack() -> Int {
+  let v: Vec<Int, 3> = [1, 2, 3];
+  let p = mkSigma(3, v);
+  let n: Int = projFst(p);
+  return n;
+}

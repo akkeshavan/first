@@ -1,0 +1,3 @@
+function f() -> Blorp {
+  return 0;
+}

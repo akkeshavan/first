@@ -1,0 +1,10 @@
+import * "Prelude"
+import * "Array"
+
+// filter (built-in) + map (from Array module)
+export function f() -> Array<Int> {
+  let nums: Array<Int> = [1, 2, 3, 4, 5, 6];
+  let evens: Array<Int> = filter(nums, function(x: Int) -> Bool { return x % 2 == 0; });
+  let doubled: Array<Int> = map(evens, function(x: Int) -> Int { return x * 2; });
+  return doubled;
+}

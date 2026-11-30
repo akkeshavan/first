@@ -1,0 +1,8 @@
+import * "Prelude"
+
+function firstOrZero(o: Option<Int>) -> Int {
+  return match o {
+    Some(x) => x,
+    _       => 0
+  };
+}

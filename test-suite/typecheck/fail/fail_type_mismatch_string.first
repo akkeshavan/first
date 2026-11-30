@@ -1,0 +1,4 @@
+function f() -> Unit {
+  let s: String = 99;
+  return;
+}

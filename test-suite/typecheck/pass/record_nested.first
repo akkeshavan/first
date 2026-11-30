@@ -1,0 +1,14 @@
+// nested record field access via intermediate let binding
+type Address = { street: String, city: String };
+type Person  = { name: String, age: Int, address: Address };
+
+export function getCity(p: Person) -> String {
+  let addr: Address = p.address;
+  return addr.city;
+}
+
+export function f() -> String {
+  let addr: Address = { street: "Main St", city: "Springfield" };
+  let p: Person = { name: "Alice", age: 30, address: addr };
+  return getCity(p);
+}

@@ -1,0 +1,18 @@
+import * "Prelude"
+
+// type alias avoids nested generic >> tokenizer ambiguity
+type OptInt = Option<Int>;
+
+type List<T> = Nil | Cons(T, List<T>);
+
+function head<T>(l: List<T>) -> Option<T> {
+  return match l {
+    Nil        => none(),
+    Cons(x, _) => some(x)
+  };
+}
+
+export function f() -> Option<OptInt> {
+  let inner: List<OptInt> = Cons(some(42), Nil);
+  return head(inner);
+}

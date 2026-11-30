@@ -1,0 +1,8 @@
+import * "Prelude"
+
+function strEq(a: String, b: String) -> Bool { return a == b; }
+implementation Eq<String> { eq = strEq; }
+
+function f() -> Bool {
+  return strEq("hello", "hello");
+}

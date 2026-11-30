@@ -1,0 +1,6 @@
+function f() -> Unit {
+  let pos: {{ x: Int where x > 0 }} = 5;
+  let nn: {{ x: Int where x >= 0 }} = 0;
+  let bounded: {{ x: Int where x > 0 && x < 100 }} = 42;
+  return;
+}

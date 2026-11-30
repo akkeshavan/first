@@ -1,0 +1,4 @@
+function double(n: Int) -> Int { return n * 2; }
+function inc(n: Int) -> Int { return n + 1; }
+function doubleInc(n: Int) -> Int { return double(inc(n)); }
+function f() -> Int { return doubleInc(double(inc(1))); }

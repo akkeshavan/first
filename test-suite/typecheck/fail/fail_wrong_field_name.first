@@ -1,0 +1,5 @@
+type Point = { x: Int, y: Int };
+
+function f(p: Point) -> Int {
+  return p.z;
+}

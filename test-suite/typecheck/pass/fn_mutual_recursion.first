@@ -1,0 +1,7 @@
+function isEven(n: Int) -> Bool {
+  return if (n == 0) { true } else { isOdd(n - 1) };
+}
+function isOdd(n: Int) -> Bool {
+  return if (n == 0) { false } else { isEven(n - 1) };
+}
+function f() -> Bool { return isEven(4) && isOdd(3); }

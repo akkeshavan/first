@@ -1,0 +1,11 @@
+// exhaustive match; zero-arg constructors use no parens
+type Direction = North | South | East | West;
+
+export function opposite(d: Direction) -> Direction {
+  return match d {
+    North => South,
+    South => North,
+    East  => West,
+    West  => East
+  };
+}

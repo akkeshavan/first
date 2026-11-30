@@ -1,0 +1,4 @@
+function f() -> String {
+  let words: Array<String> = ["hello", "world", "foo"];
+  return words[0];
+}

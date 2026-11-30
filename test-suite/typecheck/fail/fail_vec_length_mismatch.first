@@ -1,0 +1,6 @@
+import * "Vec"
+
+function f() -> Unit {
+  let v: Vec<Int, 3> = [1, 2];
+  return;
+}

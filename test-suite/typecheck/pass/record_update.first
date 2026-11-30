@@ -1,0 +1,11 @@
+type Point = { x: Int, y: Int };
+
+function moveRight(p: Point, dx: Int) -> Point {
+  return { x: p.x + dx, y: p.y };
+}
+
+function f() -> Int {
+  let p: Point = { x: 0, y: 5 };
+  let q: Point = moveRight(p, 3);
+  return q.x;
+}

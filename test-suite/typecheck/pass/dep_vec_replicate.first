@@ -1,0 +1,7 @@
+import * "Vec"
+
+function f() -> Unit {
+  let zeros: Vec<Int, 4> = replicate(4, 0);
+  let trues: Vec<Bool, 3> = replicate(3, true);
+  return;
+}

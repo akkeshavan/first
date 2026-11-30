@@ -1,0 +1,11 @@
+import * "Prelude"
+
+// type alias avoids Array<Array<Int>> >> tokenizer ambiguity
+// nested-array indexing (mat[0][1]) requires IR support not yet present;
+// test the alias feature with a flat array instead
+type Row = Array<Int>;
+
+export function f() -> Int {
+  let row: Row = [10, 20, 30, 40, 50];
+  return row[2];
+}

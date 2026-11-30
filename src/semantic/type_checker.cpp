@@ -1442,7 +1442,9 @@ ast::Type* TypeChecker::inferArrayLiteral(ast::ArrayLiteralExpr* expr) {
     for (size_t i = 1; i < elements.size(); ++i) {
         ast::Type* elemType = inferType(elements[i].get());
         if (!elemType) return nullptr;
-        if (!typesEqual(elementType, elemType)) {
+        // typesEqual is strict; also allow isAssignable to handle elements with unresolved
+        // type variables (e.g. none() returns Option<T> in an Array<Option<Int>> literal).
+        if (!typesEqual(elementType, elemType) && !isAssignable(elemType, elementType)) {
             reportTypeError(
                 elements[i]->getLocation(),
                 "Array elements must have the same type",
@@ -1935,13 +1937,27 @@ ast::Type* TypeChecker::inferVariable(ast::VariableExpr* expr) {
         // The parser emits VariableExpr for 0-arg constructors in expression position.
         const std::string& ctorName = expr->getName();
         auto findAdtForCtor = [&]() -> ast::ADTType* {
-            // Search locally registered types
-            for (auto& kv : typeDecls_) {
-                if (auto* adt = dynamic_cast<ast::ADTType*>(kv.second)) {
-                    for (const auto& c : adt->getConstructors()) {
-                        if (c && c->getName() == ctorName && c->getArgumentTypes().empty())
-                            return adt;
-                    }
+            // Returns true if constructor c is effectively zero-arg.
+            // The parser emits Ctor(Ctor) (one GenericType arg of the same name) for simple
+            // enum variants like `type Color = Red | Green | Blue` via its sum-of-records
+            // heuristic. If the arg type name is not a declared type, treat as zero-arg.
+            auto isEffectivelyZeroArg = [&](ast::Constructor* c) -> bool {
+                if (c->getArgumentTypes().empty()) return true;
+                if (c->getArgumentTypes().size() == 1) {
+                    auto* gt = dynamic_cast<ast::GenericType*>(c->getArgumentTypes()[0].get());
+                    if (gt && gt->getName() == c->getName() &&
+                        typeDecls_.find(gt->getName()) == typeDecls_.end())
+                        return true;
+                }
+                return false;
+            };
+            // Use constructorToADT_ for fast O(1) local lookup
+            auto cit = constructorToADT_.find(ctorName);
+            if (cit != constructorToADT_.end()) {
+                ast::ADTType* adt = cit->second;
+                for (const auto& c : adt->getConstructors()) {
+                    if (c && c->getName() == ctorName && isEffectivelyZeroArg(c.get()))
+                        return adt;
                 }
             }
             // Search module-imported types
@@ -1953,7 +1969,7 @@ ast::Type* TypeChecker::inferVariable(ast::VariableExpr* expr) {
                         if (!td) continue;
                         if (auto* adt = dynamic_cast<ast::ADTType*>(td->getType())) {
                             for (const auto& c : adt->getConstructors()) {
-                                if (c && c->getName() == ctorName && c->getArgumentTypes().empty())
+                                if (c && c->getName() == ctorName && isEffectivelyZeroArg(c.get()))
                                     return adt;
                             }
                         }
@@ -4344,12 +4360,21 @@ bool TypeChecker::isAssignable(ast::Type* from, ast::Type* to) {
         fromPT->getTypeArgs().size() == toPT->getTypeArgs().size()) {
         for (size_t i = 0; i < fromPT->getTypeArgs().size(); ++i) {
             auto* toArg = toPT->getTypeArgs()[i].get();
+            auto* fromArg = fromPT->getTypeArgs()[i].get();
             // $nat_var: in target is a universally-quantified nat — matches any concrete nat
             if (auto* toGen = dynamic_cast<ast::GenericType*>(toArg)) {
                 const std::string& tgn = toGen->getName();
                 if (tgn.size() >= 9 && tgn.substr(0, 9) == "$nat_var:") continue;
             }
-            if (!isAssignable(fromPT->getTypeArgs()[i].get(), toArg))
+            // An unresolved type variable in the source (e.g. T from none<T>(), U from map<T,U>)
+            // matches any concrete type arg — it will be specialised to the target type.
+            if (auto* fromGen = dynamic_cast<ast::GenericType*>(fromArg)) {
+                const std::string& fgn = fromGen->getName();
+                if (!fgn.empty() && fgn[0] != '$' &&
+                    typeDecls_.find(fgn) == typeDecls_.end())
+                    continue; // unresolved type var — compatible
+            }
+            if (!isAssignable(fromArg, toArg))
                 return false;
         }
         return true;
@@ -4360,6 +4385,16 @@ bool TypeChecker::isAssignable(ast::Type* from, ast::Type* to) {
             if (fromPrim->getKind() == ast::PrimitiveType::Kind::Int) return true;
         // Also Fin<m> → Fin<n> (length check is a separate concern)
         if (fromPT && fromPT->getBaseName() == "Fin") return true;
+    }
+    // A bare ADT name GenericType("List") from findAdtForCtor (zero-arg constructors like Nil)
+    // is assignable to any instantiation ParameterizedType("List", [...]).
+    // Zero-arg constructors are polymorphic — they carry no data so any type arg is valid.
+    if (auto* fromGen = dynamic_cast<ast::GenericType*>(from)) {
+        if (auto* toPT = dynamic_cast<ast::ParameterizedType*>(to)) {
+            if (fromGen->getName() == toPT->getBaseName() &&
+                typeDecls_.find(fromGen->getName()) != typeDecls_.end())
+                return true;
+        }
     }
     // Resolve user-defined generic types (e.g. List<Int> -> expanded ADT)
     if (auto* pf = dynamic_cast<ast::ParameterizedType*>(from)) {

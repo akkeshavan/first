@@ -1,0 +1,9 @@
+function f() -> Unit {
+  let i: Int = 42;
+  let f2: Float = 3.14;
+  let b: Bool = true;
+  let s: String = "hello";
+  let n: Int = -7;
+  let nf: Float = -2.5;
+  return;
+}

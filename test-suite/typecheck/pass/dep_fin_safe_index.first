@@ -1,0 +1,12 @@
+import * "Fin"
+import * "Vec"
+
+function safeGet<T>(v: Vec<T, n>, i: Fin<n>) -> T {
+  return v[i];
+}
+
+function f() -> Int {
+  let v: Vec<Int, 3> = [10, 20, 30];
+  let i: Fin<3> = 2;
+  return safeGet(v, i);
+}

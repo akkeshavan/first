@@ -281,3 +281,81 @@ pass typecheck lib_cattheory
 pass typecheck dep_record_basic
 pass typecheck dep_indexed_adt
 pass typecheck typefun_basic
+
+# --- New comprehensive tests ---
+# A. Functions and interactions
+pass typecheck fn_no_args
+pass typecheck fn_multiple_returns
+pass typecheck fn_nested_calls
+pass typecheck fn_higher_order
+pass typecheck fn_recursion_fib
+pass typecheck fn_mutual_recursion
+pass typecheck interaction_mutable_counter
+pass typecheck interaction_nested
+pass typecheck interaction_loop_sum
+
+# B. Types and literals
+pass typecheck literals_all_types
+pass typecheck let_shadowing
+pass typecheck var_reassign
+pass typecheck bool_ops
+pass typecheck arithmetic_ops
+pass typecheck comparison_ops
+pass typecheck negative_numbers
+
+# C. ADTs and pattern matching
+pass typecheck adt_nested
+pass typecheck adt_recursive
+pass typecheck adt_match_exhaustive
+pass typecheck pattern_wildcard
+pass typecheck pattern_nested_adt
+pass typecheck record_nested
+pass typecheck record_update
+
+# D. Generics
+pass typecheck generic_pair_swap
+pass typecheck generic_adt_map
+pass typecheck generic_nested_option
+
+# E. Arrays
+pass typecheck array_empty
+pass typecheck array_nested
+pass typecheck array_map_filter
+pass typecheck array_reduce
+pass typecheck array_string_elements
+
+# F. Option and Result
+pass typecheck option_chain
+pass typecheck result_ok_err
+pass typecheck option_in_array
+
+# G. Dependent types
+pass typecheck dep_vec_concat
+pass typecheck dep_vec_replicate
+pass typecheck dep_fin_safe_index
+pass typecheck dep_sigma_unpack
+pass typecheck dep_pi_multiple_args
+pass typecheck dep_indexed_longer
+
+# H. Refinement types
+pass typecheck refinement_basic
+pass typecheck refinement_function_param
+
+# I. Type classes
+pass typecheck typeclass_eq_custom
+pass typecheck typeclass_custom_iface
+pass typecheck typeclass_multiple_ifaces
+
+# K. Theorems
+pass typecheck theorem_simple_eq
+pass typecheck theorem_omega_arith
+
+# L. Fail tests
+fail typecheck fail_type_mismatch_bool
+fail typecheck fail_type_mismatch_string
+fail typecheck fail_undefined_type
+fail typecheck fail_wrong_field_name
+fail typecheck fail_vec_length_mismatch
+fail typecheck fail_pure_calls_interaction
+fail typecheck fail_return_wrong_type_generic
+fail typecheck fail_refinement_violated

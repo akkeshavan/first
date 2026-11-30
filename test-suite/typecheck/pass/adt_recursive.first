@@ -1,0 +1,14 @@
+// recursive ADT: zero-arg constructor Nil uses no parens
+type List<T> = Nil | Cons(T, List<T>);
+
+function length<T>(l: List<T>) -> Int {
+  return match l {
+    Nil           => 0,
+    Cons(_, rest) => 1 + length(rest)
+  };
+}
+
+export function f() -> Int {
+  let l: List<Int> = Cons(1, Cons(2, Cons(3, Nil)));
+  return length(l);
+}

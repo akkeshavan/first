@@ -1,0 +1,8 @@
+import * "Prelude"
+
+// empty array produced by filtering all elements out
+export function f() -> Int {
+  let nums: Array<Int> = [1, 2, 3];
+  let empty: Array<Int> = filter(nums, function(x: Int) -> Bool { return x > 100; });
+  return arrayLength(empty);
+}

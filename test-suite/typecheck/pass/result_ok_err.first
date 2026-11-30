@@ -1,0 +1,13 @@
+import * "Prelude"
+
+function divide(a: Int, b: Int) -> Result<Int, String> {
+  return if (b == 0) { err("division by zero") } else { ok(a / b) };
+}
+
+function f() -> Int {
+  let r: Result<Int, String> = divide(10, 2);
+  return match r {
+    Ok(v)  => v,
+    Err(_) => -1
+  };
+}

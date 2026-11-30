@@ -1,0 +1,11 @@
+import * "Vec"
+
+function appendOne<T>(v: Vec<T, n>, x: T) -> Vec<T, n+1> {
+  return vecConcat(v, [x]);
+}
+
+function f() -> Unit {
+  let v: Vec<Int, 2> = [1, 2];
+  let w: Vec<Int, 3> = appendOne(v, 3);
+  return;
+}

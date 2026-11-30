@@ -1,0 +1,4 @@
+function f() -> Unit {
+  let pos: {{ x: Int where x > 0 }} = -5;
+  return;
+}

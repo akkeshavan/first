@@ -1,0 +1,8 @@
+import * "Vec"
+
+function f() -> Unit {
+  let a: Vec<Int, 2> = [1, 2];
+  let b: Vec<Int, 3> = [3, 4, 5];
+  let c: Vec<Int, 5> = vecConcat(a, b);
+  return;
+}

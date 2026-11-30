@@ -1,0 +1,14 @@
+// map over user-defined generic List; Nil is zero-arg, no parens
+type List<T> = Nil | Cons(T, List<T>);
+
+function mapList<A, B>(l: List<A>, f: function(A) -> B) -> List<B> {
+  return match l {
+    Nil          => Nil,
+    Cons(x, xs)  => Cons(f(x), mapList(xs, f))
+  };
+}
+
+export function f() -> List<Int> {
+  let l: List<Int> = Cons(1, Cons(2, Cons(3, Nil)));
+  return mapList(l, function(x: Int) -> Int { return x * 2; });
+}

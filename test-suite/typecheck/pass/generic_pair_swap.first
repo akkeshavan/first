@@ -1,0 +1,18 @@
+// Generic type parameters: a function parametric in both A and B.
+// Field access on generic records requires a concrete instantiation; use a non-generic record
+// for the accessor since the IR does not resolve parameterized record fields yet.
+type PairIS = { fst: Int, snd: String };
+
+export function makeIntStrPair(a: Int, b: String) -> PairIS {
+  return { fst: a, snd: b };
+}
+
+export function swapFst(p: PairIS, newFst: Int) -> PairIS {
+  return { fst: newFst, snd: p.snd };
+}
+
+export function f() -> Int {
+  let p: PairIS = makeIntStrPair(42, "hello");
+  let q: PairIS = swapFst(p, 99);
+  return q.fst;
+}

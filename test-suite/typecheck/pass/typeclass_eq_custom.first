@@ -1,0 +1,16 @@
+import * "Prelude"
+
+// custom type with equality function; zero-arg constructors use no parens
+type Color = Red | Green | Blue;
+
+export function colorEq(a: Color, b: Color) -> Bool {
+  return match a {
+    Red   => match b { Red   => true, _ => false },
+    Green => match b { Green => true, _ => false },
+    Blue  => match b { Blue  => true, _ => false }
+  };
+}
+
+export function f() -> Bool {
+  return colorEq(Red, Green);
+}

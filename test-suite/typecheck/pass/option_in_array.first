@@ -1,0 +1,9 @@
+import * "Prelude"
+
+// type alias avoids Array<Option<Int>> >> ambiguity
+type OptInt = Option<Int>;
+
+export function f() -> Array<OptInt> {
+  let xs: Array<OptInt> = [some(1), none(), some(3), none(), some(5)];
+  return xs;
+}

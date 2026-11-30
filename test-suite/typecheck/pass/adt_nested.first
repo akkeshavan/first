@@ -1,0 +1,13 @@
+import * "Prelude"
+
+type Shape = Circle(Float) | Rect(Float, Float);
+type Colored = Red(Shape) | Blue(Shape);
+
+function area(c: Colored) -> Float {
+  return match c {
+    Red(Circle(r)) => r * r * 3.14,
+    Red(Rect(w, h)) => w * h,
+    Blue(Circle(r)) => r * r * 3.14,
+    Blue(Rect(w, h)) => w * h
+  };
+}

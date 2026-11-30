@@ -1,0 +1,7 @@
+function safeDivide(a: Int, b: {{ x: Int where x != 0 }}) -> Int {
+  return a / b;
+}
+
+function f() -> Int {
+  return safeDivide(10, 2);
+}

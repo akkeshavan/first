@@ -1,0 +1,6 @@
+interaction f() -> Int {
+  var x: Int = 0;
+  x = x + 5;
+  x = x * 2;
+  return x;
+}
