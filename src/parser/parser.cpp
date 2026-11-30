@@ -233,10 +233,25 @@
  }
 
  void TokenStreamAdapter::advance() {
+     if (pendingGt_) {
+         pendingGt_ = false;
+         return;
+     }
      if (index_ < stream_.getTokens().size()) {
          ++index_;
      }
      refreshCurrent();
+ }
+
+ void TokenStreamAdapter::splitDoubleGt() {
+     // Consume the >> token and leave a synthetic > as current.
+     SourceLocation loc = current_.loc; // save location before advancing
+     if (index_ < stream_.getTokens().size()) {
+         ++index_;
+     }
+     refreshCurrent();
+     pendingGtToken_ = Token{TokenKind::OpGt, ">", loc};
+     pendingGt_ = true;
  }
 
  void TokenStreamAdapter::setIndex(std::size_t index) {
@@ -2051,7 +2066,7 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
                             }
                             std::string exprStr = natVarName + (isPlus ? "+" : "-") + rhs;
                             typeArgs.push_back(std::make_unique<ast::GenericType>(argLoc, "$nat_expr:" + exprStr));
-                        } else if (current().kind == TokenKind::Comma || current().kind == TokenKind::OpGt) {
+                        } else if (current().kind == TokenKind::Comma || current().kind == TokenKind::OpGt || current().kind == TokenKind::OpThen) {
                             typeArgs.push_back(std::make_unique<ast::GenericType>(argLoc, "$nat_var:" + natVarName));
                         } else {
                             // Not a simple nat var — treat as a regular type name
@@ -2069,7 +2084,12 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
                     break;
                 }
             }
-            if (!match(TokenKind::OpGt)) {
+            if (current().kind == TokenKind::OpGt) {
+                advance();
+            } else if (current().kind == TokenKind::OpThen) {
+                // ">>" in nested generic like Array<Array<Int>> — consume one > and leave the other.
+                tokens_.splitDoubleGt();
+            } else {
                 reportSyntaxError("expected '>' after type argument list");
             }
             return std::make_unique<ast::ParameterizedType>(loc, name, std::move(typeArgs));

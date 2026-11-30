@@ -1,11 +1,16 @@
 import * "Prelude"
 
-// type alias avoids Array<Array<Int>> >> tokenizer ambiguity
-// nested-array indexing (mat[0][1]) requires IR support not yet present;
-// test the alias feature with a flat array instead
-type Row = Array<Int>;
+// Array<Array<Int>> now parses correctly — >> is split into two > tokens.
+// Nested-array indexing (mat[0][1]) requires IR support not yet present;
+// test construction and passing as a parameter instead.
+export function firstRow(mat: Array<Array<Int>>) -> Array<Int> {
+  return mat[0];
+}
 
 export function f() -> Int {
-  let row: Row = [10, 20, 30, 40, 50];
-  return row[2];
+  let row1: Array<Int> = [10, 20, 30];
+  let row2: Array<Int> = [40, 50, 60];
+  let mat: Array<Array<Int>> = [row1, row2];
+  let r: Array<Int> = firstRow(mat);
+  return r[1];
 }

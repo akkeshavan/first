@@ -30,10 +30,14 @@
      TokenStreamAdapter(antlr4::CommonTokenStream& stream,
                         const std::string& filename);
 
-     const Token& current() const { return current_; }
+     const Token& current() const { return pendingGt_ ? pendingGtToken_ : current_; }
      const Token& lookahead(std::size_t n);
 
     void advance();
+
+    // Consume the >> (OpThen) token but leave a synthetic > as the new current token.
+    // Used by parsePrimaryType to handle nested generic types like Array<Array<Int>>.
+    void splitDoubleGt();
 
     std::size_t getIndex() const { return index_; }
     void setIndex(std::size_t index);
@@ -43,6 +47,8 @@
      std::string filename_;
      std::size_t index_;
      Token current_;
+     bool pendingGt_ = false;
+     Token pendingGtToken_;
 
      Token makeTokenFromAntlr(int rawType, const std::string& text,
                               std::size_t line, std::size_t column);

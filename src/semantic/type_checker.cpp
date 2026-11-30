@@ -216,6 +216,34 @@ void TypeChecker::checkImplementation(ast::ImplementationDecl* impl) {
     const auto& genericParams = iface->getGenericParams();
     bool hktInterface = iface->getGenericParams().size() == 1 &&
         iface->getGenericParams()[0].isHigherKinded();
+    // HKT arity check: the type supplied in the implementation must be a type constructor
+    // with the arity declared in the interface's kind annotation (F<_> => arity 1).
+    if (hktInterface && !typeArgs.empty() && typeArgs[0]) {
+        int expectedArity = iface->getGenericParams()[0].kindArity;
+        // Determine the arity of the supplied type:
+        //  - GenericType("F") where F is a type decl with N type params => arity N
+        //  - ParameterizedType (fully applied) => arity 0
+        //  - Any primitive => arity 0
+        int suppliedArity = 0;
+        if (auto* gt = dynamic_cast<ast::GenericType*>(typeArgs[0].get())) {
+            auto pit = typeDeclParams_.find(gt->getName());
+            if (pit != typeDeclParams_.end()) {
+                suppliedArity = static_cast<int>(pit->second.size());
+            }
+            // If not in typeDeclParams_, it's a primitive or non-generic type with arity 0.
+        }
+        // A fully-applied ParameterizedType always has arity 0.
+        if (suppliedArity != expectedArity) {
+            errorReporter_.error(
+                impl->getLocation(),
+                "Type constructor arity mismatch in implementation: '" +
+                    impl->getInterfaceName() + "' expects a type constructor of arity " +
+                    std::to_string(expectedArity) + " (like F<_>), but the supplied type has arity " +
+                    std::to_string(suppliedArity)
+            );
+            return;
+        }
+    }
     std::map<std::string, ast::Type*> subst;
     if (typeArgs.size() == genericParams.size()) {
         for (size_t i = 0; i < genericParams.size(); ++i) {
