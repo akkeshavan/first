@@ -122,6 +122,11 @@ public:
     void addNote(const std::string& note);
     void addHelp(const std::string& help);
 
+    // Add a help string to a specific error by index (used by AIErrorEnhancer).
+    void addHelpToError(size_t idx, const std::string& help) {
+        if (idx < errors_.size()) errors_[idx].help.push_back(help);
+    }
+
     // Check if there are any errors
     bool hasErrors() const { return errorCount_ > 0; }
     

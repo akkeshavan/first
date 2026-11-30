@@ -8,6 +8,7 @@
 #include "first/compiler.h"
 #include "first/error_reporter.h"
 #include "first/format/pretty_printer.h"
+#include "first/ai_error_enhancer.h"
 
 #if defined(__linux__)
 #include <unistd.h>
@@ -66,6 +67,8 @@ void printUsage(const char* programName) {
     std::cout << "  --lib-path <dir>  Add a library search path (repeatable)\n";
     std::cout << "  --verbose        Enable verbose output\n";
     std::cout << "  --format         Pretty-print source file to stdout (AST-based formatter)\n";
+    std::cout << "  --ai-errors      Use Anthropic API to generate friendly error explanations\n";
+    std::cout << "                   (requires ANTHROPIC_API_KEY env var; falls back gracefully)\n";
     std::cout << "\n";
 }
 
@@ -101,6 +104,7 @@ int main(int argc, char* argv[]) {
     std::string checkCode;
     bool verbose = false;
     bool formatMode = false;
+    bool aiErrors = false;
     std::vector<std::string> libPaths;
 
     // Parse command line arguments
@@ -115,6 +119,8 @@ int main(int argc, char* argv[]) {
             return 0;
         } else if (arg == "--verbose") {
             verbose = true;
+        } else if (arg == "--ai-errors") {
+            aiErrors = true;
         } else if (arg == "--format") {
             formatMode = true;
         } else if (arg == "--lib-path" && i + 1 < argc) {
@@ -302,6 +308,14 @@ int main(int argc, char* argv[]) {
         }
         return 0;
     } else {
+        if (aiErrors) {
+            first::AIErrorEnhancer enhancer;
+            if (enhancer.isAvailable()) {
+                enhancer.enhance(compiler.getErrorReporter());
+            } else if (std::getenv("ANTHROPIC_API_KEY") == nullptr) {
+                std::cerr << "note: --ai-errors requires ANTHROPIC_API_KEY to be set\n";
+            }
+        }
         compiler.getErrorReporter().printErrors();
         return 1;
     }

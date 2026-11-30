@@ -267,9 +267,18 @@ if(NOT ANTLR4_HAS_DOWNCAST)
     )
 endif()
 
-# firstc — just the CLI entry point, links the shared library
-add_executable(firstc src/main.cpp)
+# firstc — CLI entry point; optionally links libcurl for --ai-errors
+find_package(CURL QUIET)
+add_executable(firstc src/main.cpp src/ai_error_enhancer.cpp)
 target_link_libraries(firstc first_compiler_lib)
+if(CURL_FOUND)
+    target_include_directories(firstc PRIVATE ${CURL_INCLUDE_DIRS})
+    target_link_libraries(firstc ${CURL_LIBRARIES})
+    target_compile_definitions(firstc PRIVATE FIRST_HAS_CURL)
+    message(STATUS "libcurl found — --ai-errors enabled")
+else()
+    message(STATUS "libcurl not found — --ai-errors will report unavailable at runtime")
+endif()
 add_dependencies(firstc first_runtime)
 
 # first-lsp — LSP server, also links the shared compiler library
