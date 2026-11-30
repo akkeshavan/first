@@ -11,7 +11,7 @@ brew tap akkeshavan/first
 brew install first-compiler
 ```
 
-### Linux (x86\_64 and arm64)
+### Linux (x86\_64)
 
 ```bash
 curl -sSfL https://raw.githubusercontent.com/akkeshavan/first/main/scripts/install-linux.sh | bash
@@ -26,9 +26,9 @@ firstc --help
 fir --help
 ```
 
-### Windows
+### Windows *(coming soon)*
 
-Native Windows binaries are not yet available. Use [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) (Windows Subsystem for Linux) with Ubuntu 22.04 or later, then follow the Linux install instructions above.
+Native Windows binaries are on the roadmap. In the meantime, use [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) (Windows Subsystem for Linux) with Ubuntu 22.04 or later, then follow the Linux install instructions above.
 
 ## Key Features
 
