@@ -1,0 +1,93 @@
+// lib/CategoryTheory.first — basic category theory.
+// Objects and morphisms are encoded as Int indices.
+// This is a simplified encoding; full CT over arbitrary types needs dependent types.
+module CategoryTheory;
+
+// ── Objects and Morphisms ──────────────────────────────────────────────────────
+export type Obj = MkObj(Int);
+export type Hom = MkHom(Int, Int);
+
+export function objId(o: Obj) -> Int {
+    return match o { MkObj(n) => n };
+}
+
+export function homSrc(h: Hom) -> Int {
+    return match h { MkHom(a, _) => a };
+}
+
+export function homTgt(h: Hom) -> Int {
+    return match h { MkHom(_, b) => b };
+}
+
+// Identity morphism on an object
+export function idMorph(o: Obj) -> Hom {
+    return MkHom(objId(o), objId(o));
+}
+
+// Composition: f : B -> C,  g : A -> B  =>  compose(f, g) : A -> C
+export function compose(f: Hom, g: Hom) -> Hom {
+    return MkHom(homSrc(g), homTgt(f));
+}
+
+// ── Category axioms ────────────────────────────────────────────────────────────
+export axiom id_left(o: Obj, f: Hom) ->
+    Eq(compose(idMorph(MkObj(homTgt(f))), f), f);
+
+export axiom id_right(o: Obj, f: Hom) ->
+    Eq(compose(f, idMorph(MkObj(homSrc(f)))), f);
+
+export axiom assoc(f: Hom, g: Hom, h: Hom) ->
+    Eq(compose(f, compose(g, h)), compose(compose(f, g), h));
+
+// ── Functors ───────────────────────────────────────────────────────────────────
+// A functor maps object indices to object indices and morphisms to morphisms.
+export type Functor = MkFunctor(Int -> Int, Hom -> Hom);
+
+export function fmapObj(func: Functor, o: Obj) -> Obj {
+    return match func { MkFunctor(fo, _) => MkObj(fo(objId(o))) };
+}
+
+export function fmapHom(func: Functor, h: Hom) -> Hom {
+    return match func { MkFunctor(_, fh) => fh(h) };
+}
+
+export axiom functor_id(func: Functor, o: Obj) ->
+    Eq(fmapHom(func, idMorph(o)), idMorph(fmapObj(func, o)));
+
+export axiom functor_compose(func: Functor, f: Hom, g: Hom) ->
+    Eq(fmapHom(func, compose(f, g)), compose(fmapHom(func, f), fmapHom(func, g)));
+
+// Identity functor (uses helper functions to avoid anonymous function scope issues)
+function _intId(n: Int) -> Int { return n; }
+function _homId(h: Hom) -> Hom { return h; }
+export function idFunctor() -> Functor {
+    return MkFunctor(_intId, _homId);
+}
+
+// ── Natural Transformations ────────────────────────────────────────────────────
+// η : F ⟹ G assigns to each object A a morphism ηA : F(A) -> G(A).
+export type NatTrans = MkNatTrans(Obj -> Hom);
+
+export function component(eta: NatTrans, o: Obj) -> Hom {
+    return match eta { MkNatTrans(f) => f(o) };
+}
+
+export axiom naturality(eta: NatTrans, func: Functor, gFunc: Functor, h: Hom) ->
+    Eq(compose(component(eta, MkObj(homTgt(h))), fmapHom(func, h)),
+       compose(fmapHom(gFunc, h), component(eta, MkObj(homSrc(h)))));
+
+// ── Theorems ───────────────────────────────────────────────────────────────────
+export theorem id_compose_id(o: Obj) ->
+    Eq(compose(idMorph(o), idMorph(o)), idMorph(o)) by {
+    exact id_left(o, idMorph(o));
+}
+
+export theorem assoc_law(f: Hom, g: Hom, h: Hom) ->
+    Eq(compose(f, compose(g, h)), compose(compose(f, g), h)) by {
+    exact assoc(f, g, h);
+}
+
+export theorem id_right_law(o: Obj, f: Hom) ->
+    Eq(compose(f, idMorph(MkObj(homSrc(f)))), f) by {
+    exact id_right(o, f);
+}

@@ -1,0 +1,68 @@
+// lib/Topology.first — point-set topology over Real.
+// Open sets are represented using the generic Set<Real> type.
+// Continuity is axiomatized as an oracle predicate.
+module Topology;
+
+import "Real";
+import "Set";
+
+// Distance on Real
+export function dist(x: Real, y: Real) -> Real {
+    return abs(sub(x, y));
+}
+
+// Open ball of radius r centered at c — body is a stub; semantics given by ball axioms
+export function openBall(c: Real, r: Real) -> Set<Real> {
+    return empty();
+}
+
+// Continuity of Real -> Real functions (oracle predicate)
+export function continuous(f: function(Real) -> Real) -> Bool {
+    return true;
+}
+
+export function continuousAt(f: function(Real) -> Real, x: Real) -> Bool {
+    return true;
+}
+
+// ── Axioms ─────────────────────────────────────────────────────────────────────
+export axiom ball_contains_center(c: Real, r: Real, h: Eq(lt(zero(), r), true)) ->
+    Eq(member(c, openBall(c, r)), true);
+
+export axiom ball_sym(x: Real, c: Real, r: Real) ->
+    Eq(member(x, openBall(c, r)), member(c, openBall(x, r)));
+
+export axiom ball_triangle(x: Real, c: Real, r: Real, s: Real,
+    h1: Eq(member(x, openBall(c, r)), true),
+    h2: Eq(lt(r, s), true)) ->
+    Eq(member(x, openBall(c, s)), true);
+
+export axiom continuous_id() ->
+    Eq(continuous(fun(x: Real) -> Real { return x; }), true);
+
+export axiom continuous_const(c: Real) ->
+    Eq(continuous(fun(x: Real) -> Real { return c; }), true);
+
+export axiom continuous_comp(f: function(Real) -> Real, g: function(Real) -> Real,
+    hf: Eq(continuous(f), true), hg: Eq(continuous(g), true)) ->
+    Eq(continuous(fun(x: Real) -> Real { return f(g(x)); }), true);
+
+export axiom continuous_at_of_continuous(f: function(Real) -> Real, x: Real,
+    h: Eq(continuous(f), true)) ->
+    Eq(continuousAt(f, x), true);
+
+// ── Theorems ───────────────────────────────────────────────────────────────────
+export theorem ball_sym_thm(x: Real, c: Real, r: Real) ->
+    Eq(member(x, openBall(c, r)), member(c, openBall(x, r))) by {
+    exact ball_sym(x, c, r);
+}
+
+export theorem continuous_id_thm() ->
+    Eq(continuous(fun(x: Real) -> Real { return x; }), true) by {
+    exact continuous_id();
+}
+
+export theorem continuous_const_thm(c: Real) ->
+    Eq(continuous(fun(x: Real) -> Real { return c; }), true) by {
+    exact continuous_const(c);
+}

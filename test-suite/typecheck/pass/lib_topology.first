@@ -1,0 +1,13 @@
+import "Topology";
+
+theorem topology_ball_sym(x: Real, c: Real, r: Real) ->
+    Eq(member(x, openBall(c, r)), member(c, openBall(x, r))) by {
+    exact ball_sym(x, c, r);
+}
+
+theorem topology_ball_triangle(x: Real, c: Real, r: Real, s: Real,
+    h1: Eq(member(x, openBall(c, r)), true),
+    h2: Eq(lt(r, s), true)) ->
+    Eq(member(x, openBall(c, s)), true) by {
+    exact ball_triangle(x, c, r, s, h1, h2);
+}

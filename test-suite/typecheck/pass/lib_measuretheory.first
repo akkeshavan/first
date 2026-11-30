@@ -1,0 +1,11 @@
+import "MeasureTheory";
+
+theorem meas_empty_zero() ->
+    Eq(measure(empty()), zero()) by {
+    exact measure_empty();
+}
+
+theorem meas_nonneg(s: Set<Real>) ->
+    Eq(le(zero(), measure(s)), true) by {
+    exact measure_nonneg(s);
+}

@@ -269,3 +269,7 @@ pass typecheck lib_gfinset
 pass typecheck tactic_polyrith
 pass typecheck tactic_fun_prop
 pass typecheck tactic_gcongr
+pass typecheck lib_topology
+pass typecheck lib_analysis
+pass typecheck lib_measuretheory
+pass typecheck lib_cattheory

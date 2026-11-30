@@ -7,6 +7,7 @@
 #include <llvm/Support/InitLLVM.h>
 #include "first/compiler.h"
 #include "first/error_reporter.h"
+#include "first/format/pretty_printer.h"
 
 #if defined(__linux__)
 #include <unistd.h>
@@ -64,6 +65,7 @@ void printUsage(const char* programName) {
     std::cout << "  --help, -h       Print this help message\n";
     std::cout << "  --lib-path <dir>  Add a library search path (repeatable)\n";
     std::cout << "  --verbose        Enable verbose output\n";
+    std::cout << "  --format         Pretty-print source file to stdout (AST-based formatter)\n";
     std::cout << "\n";
 }
 
@@ -98,6 +100,7 @@ int main(int argc, char* argv[]) {
     std::string evalCode;
     std::string checkCode;
     bool verbose = false;
+    bool formatMode = false;
     std::vector<std::string> libPaths;
 
     // Parse command line arguments
@@ -112,6 +115,8 @@ int main(int argc, char* argv[]) {
             return 0;
         } else if (arg == "--verbose") {
             verbose = true;
+        } else if (arg == "--format") {
+            formatMode = true;
         } else if (arg == "--lib-path" && i + 1 < argc) {
             libPaths.push_back(argv[++i]);
         } else if (arg == "--eval" && i + 1 < argc) {
@@ -207,6 +212,34 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         std::cout << "OK\n";
+        return 0;
+    }
+
+    if (formatMode) {
+        if (sourceFile.empty()) {
+            std::cerr << "Error: --format requires a source file\n";
+            return 1;
+        }
+        first::Compiler compiler;
+        std::string exePath = getExecutablePath(argv[0]);
+        if (!exePath.empty()) {
+            std::string installLib = getInstallLibDir(exePath);
+            if (!installLib.empty()) compiler.setInstallLibPath(installLib);
+        }
+        for (const auto& p : libPaths) compiler.addLibPath(p);
+        compiler.setGenerateIR(false);
+        bool ok = compiler.compile(sourceFile);
+        if (!ok || compiler.getErrorReporter().hasErrors()) {
+            compiler.getErrorReporter().printErrors();
+            return 1;
+        }
+        first::ast::Program* prog = compiler.getAST();
+        if (!prog) {
+            std::cerr << "Error: failed to parse " << sourceFile << "\n";
+            return 1;
+        }
+        first::PrettyPrinter pp;
+        std::cout << pp.format(*prog);
         return 0;
     }
 

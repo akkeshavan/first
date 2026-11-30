@@ -213,6 +213,7 @@ set(COMPILER_SOURCES
     src/semantic/module_resolver.cpp
     src/semantic/derive_pass.cpp
     src/ir/ir_generator.cpp
+    src/format/pretty_printer.cpp
 )
 
 # Compiler executable

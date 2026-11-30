@@ -1,0 +1,11 @@
+import "Analysis";
+
+theorem analysis_integral_zero(f: function(Real) -> Real, a: Real) ->
+    Eq(integral(f, a, a), zero()) by {
+    exact integral_zero(f, a);
+}
+
+theorem analysis_integral_flip(f: function(Real) -> Real, a: Real, b: Real) ->
+    Eq(integral(f, a, b), neg(integral(f, b, a))) by {
+    exact integral_flip(f, a, b);
+}

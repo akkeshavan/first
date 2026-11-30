@@ -1,0 +1,105 @@
+// lib/Analysis.first — real analysis: sequences, limits, derivatives, integrals.
+// All notions are axiomatized; function bodies are stubs.
+// Sequences are indexed by Int (approximating Nat for simplicity).
+module Analysis;
+
+import "Real";
+
+// ── Sequences and Limits ───────────────────────────────────────────────────────
+
+// Convergence: seq converges to L
+export function seqLimit(seq: function(Int) -> Real, L: Real) -> Bool {
+    return true;
+}
+
+export axiom limit_unique(seq: function(Int) -> Real, L: Real, M: Real,
+    h1: Eq(seqLimit(seq, L), true), h2: Eq(seqLimit(seq, M), true)) ->
+    Eq(L, M);
+
+export axiom limit_const(c: Real) ->
+    Eq(seqLimit(fun(_: Int) -> Real { return c; }, c), true);
+
+export axiom limit_add(s1: function(Int) -> Real, s2: function(Int) -> Real, L: Real, M: Real,
+    h1: Eq(seqLimit(s1, L), true), h2: Eq(seqLimit(s2, M), true)) ->
+    Eq(seqLimit(fun(n: Int) -> Real { return add(s1(n), s2(n)); }, add(L, M)), true);
+
+export axiom limit_mul(s1: function(Int) -> Real, s2: function(Int) -> Real, L: Real, M: Real,
+    h1: Eq(seqLimit(s1, L), true), h2: Eq(seqLimit(s2, M), true)) ->
+    Eq(seqLimit(fun(n: Int) -> Real { return mul(s1(n), s2(n)); }, mul(L, M)), true);
+
+export axiom squeeze(seq: function(Int) -> Real,
+    lower: function(Int) -> Real, upper: function(Int) -> Real, L: Real,
+    hl: Eq(seqLimit(lower, L), true), hu: Eq(seqLimit(upper, L), true)) ->
+    Eq(seqLimit(seq, L), true);
+
+// ── Derivatives ────────────────────────────────────────────────────────────────
+
+export function differentiable(f: function(Real) -> Real) -> Bool {
+    return true;
+}
+
+// Derivative value at a point
+export function derivAt(f: function(Real) -> Real, x: Real) -> Real {
+    return zero();
+}
+
+export axiom deriv_const(c: Real, x: Real) ->
+    Eq(derivAt(fun(_: Real) -> Real { return c; }, x), zero());
+
+export axiom deriv_id(x: Real) ->
+    Eq(derivAt(fun(y: Real) -> Real { return y; }, x), one());
+
+export axiom deriv_add(f: function(Real) -> Real, g: function(Real) -> Real, x: Real,
+    hf: Eq(differentiable(f), true), hg: Eq(differentiable(g), true)) ->
+    Eq(derivAt(fun(y: Real) -> Real { return add(f(y), g(y)); }, x),
+       add(derivAt(f, x), derivAt(g, x)));
+
+export axiom deriv_mul(f: function(Real) -> Real, g: function(Real) -> Real, x: Real,
+    hf: Eq(differentiable(f), true), hg: Eq(differentiable(g), true)) ->
+    Eq(derivAt(fun(y: Real) -> Real { return mul(f(y), g(y)); }, x),
+       add(mul(derivAt(f, x), g(x)), mul(f(x), derivAt(g, x))));
+
+export axiom chain_rule(f: function(Real) -> Real, g: function(Real) -> Real, x: Real,
+    hf: Eq(differentiable(f), true), hg: Eq(differentiable(g), true)) ->
+    Eq(derivAt(fun(y: Real) -> Real { return f(g(y)); }, x),
+       mul(derivAt(f, g(x)), derivAt(g, x)));
+
+// ── Integrals ──────────────────────────────────────────────────────────────────
+
+export function integral(f: function(Real) -> Real, a: Real, b: Real) -> Real {
+    return zero();
+}
+
+export axiom integral_zero(f: function(Real) -> Real, a: Real) ->
+    Eq(integral(f, a, a), zero());
+
+export axiom integral_flip(f: function(Real) -> Real, a: Real, b: Real) ->
+    Eq(integral(f, a, b), neg(integral(f, b, a)));
+
+export axiom integral_add(f: function(Real) -> Real, g: function(Real) -> Real, a: Real, b: Real) ->
+    Eq(integral(fun(x: Real) -> Real { return add(f(x), g(x)); }, a, b),
+       add(integral(f, a, b), integral(g, a, b)));
+
+export axiom integral_const(c: Real, a: Real, b: Real) ->
+    Eq(integral(fun(_: Real) -> Real { return c; }, a, b), mul(c, sub(b, a)));
+
+export axiom ftc(f: function(Real) -> Real, a: Real, b: Real,
+    h: Eq(differentiable(f), true)) ->
+    Eq(integral(fun(x: Real) -> Real { return derivAt(f, x); }, a, b),
+       sub(f(b), f(a)));
+
+// ── Theorems ───────────────────────────────────────────────────────────────────
+export theorem integral_self_zero(f: function(Real) -> Real, a: Real) ->
+    Eq(integral(f, a, a), zero()) by {
+    exact integral_zero(f, a);
+}
+
+export theorem deriv_const_zero(c: Real, x: Real) ->
+    Eq(derivAt(fun(_: Real) -> Real { return c; }, x), zero()) by {
+    exact deriv_const(c, x);
+}
+
+export theorem deriv_id_one(x: Real) ->
+    Eq(derivAt(fun(y: Real) -> Real { return y; }, x), one()) by {
+    exact deriv_id(x);
+}

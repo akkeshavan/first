@@ -1,0 +1,16 @@
+import "CategoryTheory";
+
+theorem cat_id_compose(o: Obj) ->
+    Eq(compose(idMorph(o), idMorph(o)), idMorph(o)) by {
+    exact id_left(o, idMorph(o));
+}
+
+theorem cat_assoc(f: Hom, g: Hom, h: Hom) ->
+    Eq(compose(f, compose(g, h)), compose(compose(f, g), h)) by {
+    exact assoc(f, g, h);
+}
+
+theorem cat_id_right(o: Obj, f: Hom) ->
+    Eq(compose(f, idMorph(MkObj(homSrc(f)))), f) by {
+    exact id_right(o, f);
+}

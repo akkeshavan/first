@@ -1,0 +1,89 @@
+// lib/MeasureTheory.first — measure theory over Real.
+// Measures are axiomatized on predicate-based sets (Set<Real>).
+// Lebesgue integral axiomatized as an oracle function.
+module MeasureTheory;
+
+import "Real";
+import "Set";
+
+// Measure of a set (non-negative Real)
+export function measure(s: Set<Real>) -> Real {
+    return zero();
+}
+
+// Measurability of functions (oracle predicate)
+export function measurable(f: function(Real) -> Real) -> Bool {
+    return true;
+}
+
+// Lebesgue integral
+export function lebesgueIntegral(f: function(Real) -> Real) -> Real {
+    return zero();
+}
+
+// ── Measure axioms ─────────────────────────────────────────────────────────────
+export axiom measure_nonneg(s: Set<Real>) ->
+    Eq(le(zero(), measure(s)), true);
+
+export axiom measure_empty() ->
+    Eq(measure(empty()), zero());
+
+export axiom measure_union_disjoint(s: Set<Real>, t: Set<Real>,
+    h: Eq(inter(s, t), empty())) ->
+    Eq(measure(union(s, t)), add(measure(s), measure(t)));
+
+export axiom measure_monotone(s: Set<Real>, t: Set<Real>,
+    h: Eq(subset(s, t), true)) ->
+    Eq(le(measure(s), measure(t)), true);
+
+// Measure of an interval [a, b] — body is a stub; semantics given by measure_interval axiom
+export function interval(a: Real, b: Real) -> Set<Real> {
+    return empty();
+}
+
+export axiom measure_interval(a: Real, b: Real, h: Eq(le(a, b), true)) ->
+    Eq(measure(interval(a, b)), sub(b, a));
+
+// ── Measurability axioms ───────────────────────────────────────────────────────
+export axiom measurable_id() ->
+    Eq(measurable(fun(x: Real) -> Real { return x; }), true);
+
+export axiom measurable_const(c: Real) ->
+    Eq(measurable(fun(_: Real) -> Real { return c; }), true);
+
+export axiom measurable_add(f: function(Real) -> Real, g: function(Real) -> Real,
+    hf: Eq(measurable(f), true), hg: Eq(measurable(g), true)) ->
+    Eq(measurable(fun(x: Real) -> Real { return add(f(x), g(x)); }), true);
+
+export axiom measurable_mul(f: function(Real) -> Real, g: function(Real) -> Real,
+    hf: Eq(measurable(f), true), hg: Eq(measurable(g), true)) ->
+    Eq(measurable(fun(x: Real) -> Real { return mul(f(x), g(x)); }), true);
+
+// ── Lebesgue integral axioms ───────────────────────────────────────────────────
+export axiom lebesgue_nonneg(f: function(Real) -> Real,
+    h: Eq(measurable(f), true)) ->
+    Eq(le(zero(), lebesgueIntegral(f)), true);
+
+export axiom lebesgue_linearity(f: function(Real) -> Real, g: function(Real) -> Real, c: Real) ->
+    Eq(lebesgueIntegral(fun(x: Real) -> Real { return add(mul(c, f(x)), g(x)); }),
+       add(mul(c, lebesgueIntegral(f)), lebesgueIntegral(g)));
+
+export axiom lebesgue_monotone(f: function(Real) -> Real, g: function(Real) -> Real,
+    hf: Eq(measurable(f), true), hg: Eq(measurable(g), true)) ->
+    Eq(le(lebesgueIntegral(f), lebesgueIntegral(g)), true);
+
+// ── Theorems ───────────────────────────────────────────────────────────────────
+export theorem measure_nonneg_thm(s: Set<Real>) ->
+    Eq(le(zero(), measure(s)), true) by {
+    exact measure_nonneg(s);
+}
+
+export theorem measure_empty_zero() ->
+    Eq(measure(empty()), zero()) by {
+    exact measure_empty();
+}
+
+export theorem measurable_id_thm() ->
+    Eq(measurable(fun(x: Real) -> Real { return x; }), true) by {
+    exact measurable_id();
+}
