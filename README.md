@@ -69,9 +69,17 @@ cd first
 
 ```bash
 brew install llvm cmake antlr4-cpp-runtime antlr
-mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-cmake --build .
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+# Install compiler + stdlib to /usr/local (makes `firstc` usable from anywhere)
+sudo cmake --install build --component first
+```
+
+If you prefer not to install system-wide, you can run the compiler directly from the build
+directory — just pass `--lib-path lib/` so it can find the standard library:
+
+```bash
+./build/bin/firstc --lib-path lib/ your_file.first
 ```
 
 ### Linux (Ubuntu 22.04 / Debian)
@@ -96,9 +104,11 @@ cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
     -DFIRST_USE_GC=OFF -DBUILD_TESTS=ON -DBUILD_RUNTIME_TESTS=OFF
 cmake --build .
 
-# Install
+# Install compiler, stdlib, and fir to /usr/local
 sudo cmake --install . --component first
 ```
+
+This installs `firstc` and `fir` to `/usr/local/bin/` and the standard library (`Prelude.first`, `Vec.first`, etc.) to `/usr/local/lib/first/`. The compiler auto-discovers stdlib relative to its own location — no `--lib-path` flag needed after installation.
 
 **Test in Docker** (requires Docker — builds an Ubuntu 22.04 image end-to-end):
 
@@ -141,9 +151,21 @@ cmake -S . -B build ^
 cmake --build build --config Release --parallel
 ```
 
-The compiler binary will be at `build\bin\Release\firstc.exe`. The **fir** project manager is at `tools\fir` (requires a Bash-compatible shell such as Git Bash or WSL).
+**Install compiler and standard library:**
 
-The compiler binary is `build/bin/firstc`. The **fir** project manager is at `tools/fir`.
+```bat
+cmake --install build --config Release --prefix "C:\first"
+```
+
+This copies `firstc.exe` to `C:\first\bin\` and the standard library (`Prelude.first`, `Vec.first`, etc.) to `C:\first\lib\first\`. The compiler auto-discovers the stdlib relative to its own location, so no extra flags are needed once installed. Add `C:\first\bin` to your `PATH`.
+
+If you don't want to install, you can run the compiler from the build directory and point it at the stdlib manually:
+
+```bat
+build\bin\Release\firstc.exe --lib-path lib\ your_file.first
+```
+
+The **fir** project manager is at `tools\fir` (requires a Bash-compatible shell such as Git Bash or WSL).
 
 ## Run all tests
 
