@@ -67,8 +67,11 @@ void printUsage(const char* programName) {
     std::cout << "  --lib-path <dir>  Add a library search path (repeatable)\n";
     std::cout << "  --verbose        Enable verbose output\n";
     std::cout << "  --format         Pretty-print source file to stdout (AST-based formatter)\n";
-    std::cout << "  --ai-errors      Use Anthropic API to generate friendly error explanations\n";
-    std::cout << "                   (requires ANTHROPIC_API_KEY env var; falls back gracefully)\n";
+    std::cout << "  --ai-errors           Use an LLM to add friendly explanations to errors\n";
+    std::cout << "  --ai-provider <name>  Select provider: anthropic (default), openai, deepseek, kimi\n";
+    std::cout << "                        Auto-detects from env vars if not specified\n";
+    std::cout << "  --ai-model <model>    Override the default model for the selected provider\n";
+    std::cout << "  Required env vars: ANTHROPIC_API_KEY | OPENAI_API_KEY | DEEPSEEK_API_KEY | MOONSHOT_API_KEY\n";
     std::cout << "\n";
 }
 
@@ -105,6 +108,8 @@ int main(int argc, char* argv[]) {
     bool verbose = false;
     bool formatMode = false;
     bool aiErrors = false;
+    std::string aiProvider;
+    std::string aiModel;
     std::vector<std::string> libPaths;
 
     // Parse command line arguments
@@ -120,6 +125,12 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--verbose") {
             verbose = true;
         } else if (arg == "--ai-errors") {
+            aiErrors = true;
+        } else if (arg == "--ai-provider" && i + 1 < argc) {
+            aiProvider = argv[++i];
+            aiErrors = true;
+        } else if (arg == "--ai-model" && i + 1 < argc) {
+            aiModel = argv[++i];
             aiErrors = true;
         } else if (arg == "--format") {
             formatMode = true;
@@ -310,10 +321,20 @@ int main(int argc, char* argv[]) {
     } else {
         if (aiErrors) {
             first::AIErrorEnhancer enhancer;
+            if (!aiProvider.empty() && !enhancer.setProvider(aiProvider)) {
+                std::cerr << "note: unknown --ai-provider '" << aiProvider
+                          << "' (valid: anthropic, openai, deepseek, kimi)\n";
+            }
+            if (!aiModel.empty()) enhancer.setModel(aiModel);
             if (enhancer.isAvailable()) {
+                if (verbose)
+                    std::cerr << "note: AI error explanations via " << enhancer.providerName() << "\n";
                 enhancer.enhance(compiler.getErrorReporter());
-            } else if (std::getenv("ANTHROPIC_API_KEY") == nullptr) {
-                std::cerr << "note: --ai-errors requires ANTHROPIC_API_KEY to be set\n";
+            } else {
+                std::cerr << "note: --ai-errors: no API key found";
+                if (!aiProvider.empty())
+                    std::cerr << " for provider '" << aiProvider << "'";
+                std::cerr << " (set ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY, or MOONSHOT_API_KEY)\n";
             }
         }
         compiler.getErrorReporter().printErrors();
