@@ -1,0 +1,20 @@
+// Fix 3: Type-level normalization — Vec<T, n+0> == Vec<T, n>.
+// natsEqual now used in typesEqual for GenericType args.
+import * "Vec"
+
+// A function that accepts Vec<T, n+0> — after normalization this is Vec<T, n>
+function wrapPlusZero<T>(v: Vec<T, n+0>) -> Vec<T, n> {
+  return v;
+}
+
+// A function that explicitly annotates n+0 in return type
+function addZeroAnnotation<T>(v: Vec<T, n>) -> Vec<T, n+0> {
+  return v;
+}
+
+function test() -> Int {
+  let a: Vec<Int, 3> = [1, 2, 3];
+  let b: Vec<Int, 3> = wrapPlusZero(a);
+  let c: Vec<Int, 3+0> = a;
+  return 0;
+}

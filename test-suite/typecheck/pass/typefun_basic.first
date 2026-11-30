@@ -1,0 +1,10 @@
+// Experimental: type-level functions (typefun)
+// typefun maps nat arguments to a concrete type
+
+typefun Buf<n> = Vec<Int, n>;
+typefun Pair<n> = Vec<Int, n>;
+
+export function makeBuf() -> Int {
+    let b: Buf<3> = [1, 2, 3];
+    return 0;
+}

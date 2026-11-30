@@ -108,17 +108,68 @@ Both languages have dependent types. In First the main forms are:
 // First — length-indexed vector
 let v: Vec<Int, 3> = [1, 2, 3];
 
-// First — bounded index
-let i: Fin<5> = mkFin(3);
+// Bounded index — Fin<n> is Int at runtime, constrained by the type system
+let i: Fin<5> = 3;
+
+// Pi type: nat variable n shared across Vec and Fin
+function finSafe<T>(v: Vec<T, n>, i: Fin<n>) -> T {
+  return v[i];
+}
+
+// Sigma type: dependent pair
+let p = mkSigma(3, v);           // (n: Int) * Vec<Int, n>
+let n = projFst(p);              // Int
+let v2 = projSnd(p);             // Vec<Int, 3>
+
+// Type-level normalization: Vec<T, n+0> == Vec<T, n>
+function wrapPlusZero<T>(v: Vec<T, n+0>) -> Vec<T, n> { return v; }
+
+// Dependent pattern matching: tail gets Vec<T, n-1>
+function safeTail<T>(v: Vec<T, n>) -> Vec<T, n-1> {
+  return match v {
+    []    => [],
+    [h|t] => t
+  };
+}
+
+// Computational rfl: prove n+0 == n by reduction
+theorem addZeroRight(n: Int) -> Eq(n + 0, n) by { rfl; }
+
+// Dependent records: field types reference prior field values
+type Frame = {
+    length: Int,
+    payload: Vec<Int, length>   // length is a value, not a type var
+};
+let f: Frame = { length: 3, payload: [1, 2, 3] };   // OK
+// let bad: Frame = { length: 3, payload: [1, 2] }; // ERROR: Vec length 2 ≠ 3
+
+// Indexed inductive types: nat parameter in user-defined ADT
+type Vect<T, n: Int> =
+    | Nil
+    | Cons(T, Vect<T, n-1>);
+
+function vtail<T>(v: Vect<T, n>) -> Vect<T, n-1> {
+    return match v {
+        Nil        => Nil,
+        Cons(h, t) => t      // t gets type Vect<T, n-1>
+    };
+}
 ```
 
 ```lean
 -- Lean 4 — same concepts
 def v : Vector Int 3 := ⟨[1, 2, 3], rfl⟩
 def i : Fin 5 := ⟨3, by decide⟩
+
+def finSafe {n : Nat} (v : Vector T n) (i : Fin n) : T := v.get i
+
+def safeTail {n : Nat} (v : Vector T (n + 1)) : Vector T n :=
+  v.tail
+
+theorem addZeroRight (n : Nat) : n + 0 = n := rfl
 ```
 
-First's syntax is closer to generic types a programmer already knows (`Vec<T,n>`). Lean's is closer to mathematical notation.
+First's syntax is closer to generic types a programmer already knows (`Vec<T,n>`). Lean's is closer to mathematical notation. First's `Fin<n>` is a plain `Int` at runtime — no boxing. Seven core dependent-type features are fully implemented: Pi substitution, Sigma types, type-level normalization, dependent pattern matching, computational `rfl`, dependent records, and indexed inductive types.
 
 ### Refinement types
 

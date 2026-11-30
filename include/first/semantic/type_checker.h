@@ -74,6 +74,11 @@ private:
     std::map<std::string, ast::Type*> typeDecls_;
     // For generic types (e.g. List<T>): type name -> type parameter names
     std::map<std::string, std::vector<std::string>> typeDeclParams_;
+    // For indexed types (e.g. Vect<T, n: Int>): type name -> nat param names
+    std::map<std::string, std::vector<std::string>> typeDeclNatParams_;
+    // Type-level functions (typefun): name -> (nat param names, body type)
+    struct TypeFunEntry { std::vector<std::string> natParams; ast::Type* body; };
+    std::map<std::string, TypeFunEntry> typeFunDecls_;
     // Constructor name -> ADT type (for constructor call type-checking)
     std::map<std::string, ast::ADTType*> constructorToADT_;
     // Current function/interaction being type-checked (for generic constraint context)
@@ -125,6 +130,12 @@ private:
     ast::Type* inferArrayLiteral(ast::ArrayLiteralExpr* expr);
     ast::Type* inferArrayIndex(ast::ArrayIndexExpr* expr);
     ast::Type* inferRecordLiteral(ast::RecordLiteralExpr* expr);
+    // Dependent record helpers
+    ast::RecordType* resolveToRecordType(ast::Type* t);
+    bool recordTypeHasNatVarFields(ast::RecordType* rec);
+    void checkDependentRecordLiteral(ast::RecordLiteralExpr* lit,
+                                     ast::RecordType* declType,
+                                     const SourceLocation& loc);
     ast::Type* inferFieldAccess(ast::FieldAccessExpr* expr);
     ast::Type* inferMethodCall(ast::MethodCallExpr* expr);
     ast::Type* inferBlockExpr(ast::BlockExpr* expr);
@@ -164,8 +175,10 @@ private:
     // Termination checking for 'total function' declarations (structural decreasing)
     void checkTermination(ast::FunctionDecl* func);
 
-    // Nat helpers for Vec<T, n> dependent types
+    // Nat helpers for dependent types (Vec<T,n>, Fin<n>, and any indexed ParameterizedType)
     std::string getNatArg(ast::Type* t);
+    // Find the first $nat_var: name in any arg position of any ParameterizedType
+    std::string firstNatVarName(ast::Type* t);
     int64_t evalNat(const std::string& natStr, const std::map<std::string, int64_t>& subst);
     // Canonical form for a nat expression; natsEqual uses it to handle n+0==n, m+n==n+m, etc.
     bool natsEqual(const std::string& a, const std::string& b,

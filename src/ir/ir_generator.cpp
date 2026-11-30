@@ -1128,6 +1128,18 @@ llvm::Type* IRGenerator::convertParameterizedType(ast::ParameterizedType* type) 
     const auto& typeArgs = type->getTypeArgs();
     
     // Handle built-in parameterized types
+    // Fin<n> is backed by Int at runtime — just i64
+    if (baseName == "Fin") {
+        return llvm::Type::getInt64Ty(context_);
+    }
+    // Vec<T, n> is backed by Array<T> at runtime
+    if (baseName == "Vec" && typeArgs.size() >= 1) {
+        auto elementType = copyType(typeArgs[0].get());
+        if (elementType) {
+            ast::ArrayType arrType(type->getLocation(), std::move(elementType));
+            return convertArrayType(&arrType);
+        }
+    }
     // Array<T> - should be handled as ArrayType, but if we get it as ParameterizedType,
     // convert it to ArrayType and then to LLVM type
     if (baseName == "Array" && typeArgs.size() == 1) {

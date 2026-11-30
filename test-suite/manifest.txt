@@ -201,6 +201,11 @@ pass typecheck dep_match_head
 pass typecheck dep_match_tail
 pass typecheck dep_match_sum
 pass typecheck dep_match_empty
+pass typecheck dep_fin_subst
+pass typecheck dep_norm_expr
+pass typecheck dep_rfl_arith
+pass typecheck dep_match_refined
+pass typecheck dep_sigma_pair
 pass typecheck univ_id
 pass typecheck univ_konst
 pass typecheck univ_levels
@@ -273,3 +278,6 @@ pass typecheck lib_topology
 pass typecheck lib_analysis
 pass typecheck lib_measuretheory
 pass typecheck lib_cattheory
+pass typecheck dep_record_basic
+pass typecheck dep_indexed_adt
+pass typecheck typefun_basic

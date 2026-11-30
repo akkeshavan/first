@@ -1,0 +1,12 @@
+// Dependent records: field types reference prior field values
+// payload must have exactly `length` elements
+
+type Frame = {
+    length: Int,
+    payload: Vec<Int, length>
+};
+
+export function makeFrame() -> Int {
+    let f: Frame = { length: 3, payload: [1, 2, 3] };
+    return f.length;
+}

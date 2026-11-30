@@ -1,0 +1,27 @@
+// Fix 4: Dependent pattern matching — tail gets Vec<T, n-1> not Array<T>.
+// This allows recursive functions with Vec return types.
+import * "Vec"
+import * "Prelude"
+import * "Array"
+
+// safeTailVec: tail with Vec return type — only works because tail is Vec<T, n-1>
+function safeTailVec<T>(v: Vec<T, n>) -> Vec<T, n-1> {
+  return match v {
+    []    => [],
+    [h|t] => t
+  };
+}
+
+// vdrop1: drop first element, return Vec with one fewer element
+function vdrop1<T>(v: Vec<T, n>) -> Vec<T, n-1> {
+  return match v {
+    []    => [],
+    [h|t] => t
+  };
+}
+
+function test() -> Int {
+  let v: Vec<Int, 3> = [10, 20, 30];
+  let t: Vec<Int, 2> = safeTailVec(v);
+  return arrayLength(t);
+}

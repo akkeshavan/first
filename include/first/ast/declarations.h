@@ -184,14 +184,22 @@ public:
              std::unique_ptr<Type> type,
              bool isExported = false,
              std::vector<std::string> typeParams = {},
-             std::vector<std::string> derivedInterfaces = {})
+             std::vector<std::string> derivedInterfaces = {},
+             std::vector<std::string> natParams = {},
+             bool isTypeFun = false)
         : ASTNode(location), typeName_(typeName), type_(std::move(type)),
           isExported_(isExported), typeParams_(std::move(typeParams)),
-          derivedInterfaces_(std::move(derivedInterfaces)) {}
+          derivedInterfaces_(std::move(derivedInterfaces)),
+          natParams_(std::move(natParams)), isTypeFun_(isTypeFun) {}
 
     const std::string& getTypeName() const { return typeName_; }
     Type* getType() const { return type_.get(); }
     const std::vector<std::string>& getTypeParams() const { return typeParams_; }
+    const std::vector<std::string>& getNatParams() const { return natParams_; }
+    bool isNatParam(const std::string& name) const {
+        for (const auto& p : natParams_) if (p == name) return true;
+        return false;
+    }
     bool isGeneric() const { return !typeParams_.empty(); }
     const std::vector<std::string>& getDerivedInterfaces() const { return derivedInterfaces_; }
     void setDerivedInterfaces(std::vector<std::string> v) { derivedInterfaces_ = std::move(v); }
@@ -201,6 +209,7 @@ public:
     }
 
     bool isExported() const { return isExported_; }
+    bool isTypeFun() const { return isTypeFun_; }
 
     void accept(ASTVisitor& visitor) override {
         visitor.visitTypeDecl(this);
@@ -214,6 +223,8 @@ private:
     bool isExported_;
     std::vector<std::string> typeParams_;
     std::vector<std::string> derivedInterfaces_;
+    std::vector<std::string> natParams_;
+    bool isTypeFun_ = false;
 };
 
 // Interface member: name and type (e.g. show: function(T) -> String)

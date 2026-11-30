@@ -597,6 +597,12 @@
                 parseTacticDecl(program, false);
                 break;
             }
+            // typefun — experimental type-level function (nat -> Type)
+            if (kw == "typefun") {
+                advance(); // consume 'typefun'
+                parseTypeFunDecl(program, false);
+                break;
+            }
         }
         // Skip unknown top-level
         advance();
@@ -774,10 +780,13 @@
      } else if (current().kind == TokenKind::Identifier && current().lexeme == "tactic") {
          advance(); // consume 'tactic'
          parseTacticDecl(program, true);
+     } else if (current().kind == TokenKind::Identifier && current().lexeme == "typefun") {
+         advance(); // consume 'typefun'
+         parseTypeFunDecl(program, true);
      } else if (current().kind == TokenKind::KwType) {
          parseTypeDecl(program, {}, /*isExported=*/true);
      } else {
-         reportSyntaxError("expected 'function', 'interaction', 'class', 'instance', 'tactic', or 'type' after 'export'");
+         reportSyntaxError("expected 'function', 'interaction', 'class', 'instance', 'tactic', 'typefun', or 'type' after 'export'");
      }
  }
 
@@ -1511,11 +1520,23 @@ void FirstParser::parseTypeDecl(ast::Program& program, const std::vector<std::st
     std::string typeName = current().lexeme;
     advance();
     std::vector<std::string> typeParams;
+    std::vector<std::string> natParams;
     if (current().kind == TokenKind::OpLt) {
         advance();
         while (current().kind == TokenKind::Identifier) {
-            typeParams.push_back(current().lexeme);
+            std::string pname = current().lexeme;
             advance();
+            // Optional ': Int' annotation marks this param as a nat (value) param
+            if (current().kind == TokenKind::Colon) {
+                advance();
+                if (current().kind == TokenKind::KwInt) {
+                    advance();
+                    natParams.push_back(pname);
+                } else if (current().kind == TokenKind::Identifier) {
+                    advance(); // consume unknown annotation type
+                }
+            }
+            typeParams.push_back(pname);
             if (!match(TokenKind::Comma)) break;
         }
         if (!expect(TokenKind::OpGt, "expected '>' after type parameters")) return;
@@ -1542,14 +1563,58 @@ void FirstParser::parseTypeDecl(ast::Program& program, const std::vector<std::st
         constructors.push_back(std::make_unique<ast::Constructor>(cLoc, typeName, std::move(argTypes)));
         auto type = std::make_unique<ast::ADTType>(cLoc, typeName, std::move(constructors));
         if (current().kind == TokenKind::Semicolon) advance();
-        program.addTypeDecl(std::make_unique<ast::TypeDecl>(loc, typeName, std::move(type), isExported, std::move(typeParams), derivedInterfaces));
+        program.addTypeDecl(std::make_unique<ast::TypeDecl>(loc, typeName, std::move(type), isExported, std::move(typeParams), derivedInterfaces, natParams));
         return;
     }
     if (!expect(TokenKind::OpAssign, "expected '=' in type declaration")) return;
     auto type = parseTypeRhs(typeName);
     if (!type) return;
     if (current().kind == TokenKind::Semicolon) advance();
-    program.addTypeDecl(std::make_unique<ast::TypeDecl>(loc, typeName, std::move(type), isExported, std::move(typeParams), derivedInterfaces));
+    program.addTypeDecl(std::make_unique<ast::TypeDecl>(loc, typeName, std::move(type), isExported, std::move(typeParams), derivedInterfaces, std::move(natParams)));
+}
+
+// typefun Name<n: Int, m: Int, ...> = TypeExpr
+// Experimental: type-level function from nat arguments to a type.
+void FirstParser::parseTypeFunDecl(ast::Program& program, bool isExported) {
+    SourceLocation loc = current().loc;
+    if (current().kind != TokenKind::Identifier) {
+        reportSyntaxError("expected type function name after 'typefun'");
+        return;
+    }
+    std::string name = current().lexeme;
+    advance();
+    std::vector<std::string> natParams;
+    if (current().kind == TokenKind::OpLt) {
+        advance();
+        while (current().kind == TokenKind::Identifier) {
+            std::string pname = current().lexeme;
+            advance();
+            if (current().kind == TokenKind::Colon) {
+                advance();
+                if (current().kind == TokenKind::KwInt) {
+                    advance();
+                    natParams.push_back(pname);
+                } else if (current().kind == TokenKind::Identifier) {
+                    advance();
+                }
+            } else {
+                natParams.push_back(pname); // un-annotated params treated as nat too
+            }
+            if (!match(TokenKind::Comma)) break;
+        }
+        if (!expect(TokenKind::OpGt, "expected '>' after typefun parameters")) return;
+    }
+    if (!expect(TokenKind::OpAssign, "expected '=' in typefun declaration")) return;
+    auto bodyType = parseType();
+    if (!bodyType) return;
+    if (current().kind == TokenKind::Semicolon) advance();
+    // Store as TypeDecl with isTypeFun=true; typeParams contains the nat param names
+    program.addTypeDecl(std::make_unique<ast::TypeDecl>(
+        loc, name, std::move(bodyType), isExported,
+        natParams, // typeParams = nat param names (for resolveParameterizedType lookup)
+        std::vector<std::string>{},
+        natParams, // natParams
+        /*isTypeFun=*/true));
 }
 
 std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName) {

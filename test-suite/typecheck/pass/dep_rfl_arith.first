@@ -1,0 +1,18 @@
+// Fix 5: Computational rfl — refl/rfl now handles arithmetic normalization.
+// Proves n+0 == n, 1+1 == 2, m+n == n+m (via linear form).
+
+theorem addZeroRight(n: Int) -> Eq(n + 0, n) by {
+  rfl;
+}
+
+theorem oneAddOne() -> Eq(1 + 1, 2) by {
+  rfl;
+}
+
+theorem addZeroLeft(n: Int) -> Eq(0 + n, n) by {
+  rfl;
+}
+
+theorem subtractSelf(n: Int) -> Eq(n - n, 0) by {
+  rfl;
+}

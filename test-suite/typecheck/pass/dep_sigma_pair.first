@@ -1,0 +1,24 @@
+// Fix 2: Sigma types — mkSigma/projFst/projSnd built-ins.
+// mkSigma(x, y) returns DependentPairType("_", A, B).
+// projFst/projSnd extract the components.
+import * "Vec"
+import * "Prelude"
+import * "Array"
+
+// Pack a Vec with its length as a dependent pair
+function packVec(v: Vec<Int, n>) -> (n: Int) * Vec<Int, n> {
+  return mkSigma(arrayLength(v), v);
+}
+
+// Unpack and return first component
+function getLen(p: (n: Int) * Vec<Int, n>) -> Int {
+  return projFst(p);
+}
+
+function test() -> Int {
+  let v: Vec<Int, 3> = [1, 2, 3];
+  let p = mkSigma(3, v);
+  let n = projFst(p);
+  let v2 = projSnd(p);
+  return n;
+}

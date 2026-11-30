@@ -1,0 +1,13 @@
+// Indexed inductive types: nat parameter in user-defined ADT
+// Vect<T, n> carries its length in the type
+
+type Vect<T, n: Int> =
+    | Nil
+    | Cons(T, Vect<T, n-1>);
+
+export function vtail<T>(v: Vect<T, n>) -> Vect<T, n-1> {
+    return match v {
+        Nil       => Nil,
+        Cons(h, t) => t
+    };
+}

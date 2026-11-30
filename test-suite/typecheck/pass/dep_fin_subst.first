@@ -1,0 +1,22 @@
+// Fix 1: Fin<n> nat substitution — applyNatSubst generalised to ANY ParameterizedType.
+// When finId is called with Fin<5>, the return type Fin<n> should become Fin<5>.
+import * "Fin"
+import * "Vec"
+import * "Prelude"
+
+// finId: identity function on Fin — return type Fin<n> should be substituted to Fin<5>
+export function finId(i: Fin<n>) -> Fin<n> {
+  return i;
+}
+
+// finMax: bounded index capped at the Vec length — Fin<n> and Vec<T,n> share the same n
+export function finSafe<T>(v: Vec<T, n>, i: Fin<n>) -> T {
+  return v[i];
+}
+
+function test() -> Int {
+  let i: Fin<5> = 3;
+  let j: Fin<5> = finId(i);
+  let v: Vec<Int, 5> = [10, 20, 30, 40, 50];
+  return finSafe(v, j);
+}

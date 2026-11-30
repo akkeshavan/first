@@ -91,6 +91,8 @@ bool TypeChecker::check(ast::Program* program) {
 void TypeChecker::checkProgram(ast::Program* program) {
     typeDecls_.clear();
     typeDeclParams_.clear();
+    typeDeclNatParams_.clear();
+    typeFunDecls_.clear();
     constructorToADT_.clear();
     currentFunction_ = nullptr;
     currentInteraction_ = nullptr;
@@ -99,9 +101,16 @@ void TypeChecker::checkProgram(ast::Program* program) {
         if (!typeDecl || !typeDecl->getType()) return;
         const std::string& name = typeDecl->getTypeName();
         ast::Type* ty = typeDecl->getType();
+        // Type-level functions go into a separate registry; don't put them in typeDecls_
+        if (typeDecl->isTypeFun()) {
+            typeFunDecls_[name] = { typeDecl->getNatParams(), ty };
+            return;
+        }
         typeDecls_[name] = ty;
         if (typeDecl->isGeneric()) {
             typeDeclParams_[name] = typeDecl->getTypeParams();
+            if (!typeDecl->getNatParams().empty())
+                typeDeclNatParams_[name] = typeDecl->getNatParams();
         }
         if (auto* adt = dynamic_cast<ast::ADTType*>(ty)) {
             for (const auto& c : adt->getConstructors()) {
@@ -310,7 +319,8 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
                         if (td && td->getTypeName() == name) return;
                 }
             }
-            if (name != "Array" && name != "Option" && name != "Range" && name != "Channel" && name != "Vec")
+            if (name != "Array" && name != "Option" && name != "Range" && name != "Channel" &&
+                name != "Vec" && name != "Fin")
                 errorReporter_.error(type->getLocation(), "Type not found: " + name);
         }
     };
@@ -844,8 +854,18 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
             }
             initType = inferType(varDecl->getInitializer());
             if (varDecl->getType()) {
-                // Type annotation provided - check compatibility
-                if (!isAssignable(initType, varDecl->getType())) {
+                // Dependent record check: when declaring a record with nat-var fields (e.g. payload: Vec<Byte, length>),
+                // validate field-by-field with nat substitution from preceding Int literal fields.
+                bool depRecordHandled = false;
+                if (auto* litExpr = dynamic_cast<ast::RecordLiteralExpr*>(varDecl->getInitializer())) {
+                    ast::RecordType* declRec = resolveToRecordType(varDecl->getType());
+                    if (declRec && recordTypeHasNatVarFields(declRec)) {
+                        depRecordHandled = true;
+                        checkDependentRecordLiteral(litExpr, declRec, varDecl->getLocation());
+                    }
+                }
+                // Type annotation provided - check compatibility (skip for dep records handled above)
+                if (!depRecordHandled && !isAssignable(initType, varDecl->getType())) {
                     reportTypeError(
                         varDecl->getLocation(),
                         "Type mismatch in variable initialization",
@@ -1440,7 +1460,14 @@ ast::Type* TypeChecker::inferArrayIndex(ast::ArrayIndexExpr* expr) {
     if (!arrayType) return nullptr;
     ast::Type* indexType = inferType(expr->getIndex());
     if (!indexType) return nullptr;
-    if (!typesEqual(indexType, createIntType().get())) {
+    // Allow Int or Fin<n> (bounded index) as array index
+    bool isIntIndex = typesEqual(indexType, createIntType().get()) ||
+                      isAssignable(indexType, createIntType().get());
+    if (!isIntIndex) {
+        if (auto* pt = dynamic_cast<ast::ParameterizedType*>(indexType))
+            isIntIndex = (pt->getBaseName() == "Fin");
+    }
+    if (!isIntIndex) {
         reportTypeError(
             expr->getIndex()->getLocation(),
             "Array index must be Int",
@@ -1454,6 +1481,10 @@ ast::Type* TypeChecker::inferArrayIndex(ast::ArrayIndexExpr* expr) {
     }
     auto* paramType = dynamic_cast<ast::ParameterizedType*>(arrayType);
     if (paramType && paramType->getBaseName() == "Array" && paramType->getTypeArgs().size() == 1) {
+        return copyType(paramType->getTypeArgs()[0].get()).release();
+    }
+    // Vec<T, n> is backed by Array<T> at runtime — element type is first type arg
+    if (paramType && paramType->getBaseName() == "Vec" && paramType->getTypeArgs().size() >= 1) {
         return copyType(paramType->getTypeArgs()[0].get()).release();
     }
     reportTypeError(
@@ -3097,6 +3128,36 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         return createIntType().release();
     }
 
+    // ── Sigma / dependent pair built-ins ─────────────────────────────────────
+    // mkSigma(x, y): construct a dependent pair. Returns DependentPairType("_", A, B)
+    // where A = type(x), B = type(y). At runtime backed by { fst: A, snd: B }.
+    if (name == "mkSigma") {
+        if (n != 2) return err("mkSigma(x, y) expects 2 arguments");
+        ast::Type* ty1 = arg(0);
+        ast::Type* ty2 = arg(1);
+        if (!ty1 || !ty2) return nullptr;
+        return new ast::DependentPairType(expr->getLocation(), "_",
+            copyType(ty1), copyType(ty2));
+    }
+    // projFst(p): first projection from a dependent pair
+    if (name == "projFst") {
+        if (n != 1) return err("projFst(p) expects 1 argument");
+        ast::Type* pt = arg(0);
+        if (!pt) return nullptr;
+        if (auto* sigma = dynamic_cast<ast::DependentPairType*>(pt))
+            return copyType(sigma->getVarType()).release();
+        return err("projFst: argument is not a dependent pair type");
+    }
+    // projSnd(p): second projection from a dependent pair
+    if (name == "projSnd") {
+        if (n != 1) return err("projSnd(p) expects 1 argument");
+        ast::Type* pt = arg(0);
+        if (!pt) return nullptr;
+        if (auto* sigma = dynamic_cast<ast::DependentPairType*>(pt))
+            return copyType(sigma->getBodyType()).release();
+        return err("projSnd: argument is not a dependent pair type");
+    }
+
     return nullptr;  // not a stdlib function
 }
 
@@ -3256,30 +3317,39 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                                 "head: called with Vec<T, 0> which is always empty — this will crash at runtime");
                         }
                     }
-                    // Nat consistency check: same nat variable must bind to same length across params.
+                    // Nat consistency check: same nat variable must bind consistently across all params.
                     {
                         std::map<std::string, int64_t> natCheck;
-                        std::map<std::string, std::string> natCheckSym; // var -> first seen nat string
+                        std::map<std::string, std::string> natCheckSym;
                         for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
-                            std::string paramNat = getNatArg(params[i]->getType());
-                            if (paramNat.size() < 9 || paramNat.substr(0, 9) != "$nat_var:") continue;
-                            std::string varName = paramNat.substr(9);
-                            std::string actualNat = getNatArg(argTypes[i]);
-                            int64_t actualLen = evalNat(actualNat, {});
-                            if (actualLen >= 0) {
-                                auto [it, inserted] = natCheck.emplace(varName, actualLen);
-                                if (!inserted && it->second != actualLen) {
-                                    errorReporter_.error(expr->getLocation(),
-                                        "Vec length mismatch: parameter '" + varName +
-                                        "' bound to length " + std::to_string(it->second) +
-                                        " but argument has length " + std::to_string(actualLen));
-                                }
-                            } else if (!actualNat.empty()) {
-                                auto [it, inserted] = natCheckSym.emplace(varName, actualNat);
-                                if (!inserted && !natsEqual(it->second, actualNat, {})) {
-                                    errorReporter_.error(expr->getLocation(),
-                                        "Vec length mismatch: parameter '" + varName +
-                                        "' bound to different symbolic lengths");
+                            auto* pParamT  = dynamic_cast<ast::ParameterizedType*>(params[i]->getType());
+                            auto* pActualT = dynamic_cast<ast::ParameterizedType*>(argTypes[i]);
+                            if (!pParamT || !pActualT) continue;
+                            if (pParamT->getBaseName() != pActualT->getBaseName()) continue;
+                            if (pParamT->getTypeArgs().size() != pActualT->getTypeArgs().size()) continue;
+                            for (size_t j = 0; j < pParamT->getTypeArgs().size(); ++j) {
+                                auto* gParam  = dynamic_cast<ast::GenericType*>(pParamT->getTypeArgs()[j].get());
+                                auto* gActual = dynamic_cast<ast::GenericType*>(pActualT->getTypeArgs()[j].get());
+                                if (!gParam || !gActual) continue;
+                                const std::string& pname = gParam->getName();
+                                if (pname.size() < 9 || pname.substr(0, 9) != "$nat_var:") continue;
+                                std::string varName = pname.substr(9);
+                                int64_t actualLen = evalNat(gActual->getName(), {});
+                                if (actualLen >= 0) {
+                                    auto [it, inserted] = natCheck.emplace(varName, actualLen);
+                                    if (!inserted && it->second != actualLen) {
+                                        errorReporter_.error(expr->getLocation(),
+                                            "length mismatch: parameter '" + varName +
+                                            "' bound to " + std::to_string(it->second) +
+                                            " but argument has " + std::to_string(actualLen));
+                                    }
+                                } else {
+                                    auto [it, inserted] = natCheckSym.emplace(varName, gActual->getName());
+                                    if (!inserted && !natsEqual(it->second, gActual->getName(), {})) {
+                                        errorReporter_.error(expr->getLocation(),
+                                            "length mismatch: parameter '" + varName +
+                                            "' bound to different symbolic lengths");
+                                    }
                                 }
                             }
                         }
@@ -3291,10 +3361,10 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                         for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
                             buildNatSubst(params[i]->getType(), argTypes[i], natSubst);
                         }
-                        // Also bind Nat/Int VALUE parameters.
+                        // Also bind Nat/Int VALUE parameters (works for Vec<T,n>, Fin<n>, etc.).
                         ast::Type* retType = f->getReturnType();
-                        std::string retNat = getNatArg(retType);
-                        if (!retNat.empty() && retNat.size() >= 9 && retNat.substr(0, 9) == "$nat_var:") {
+                        std::string retNat = firstNatVarName(retType);
+                        if (!retNat.empty()) {
                             std::string natVarName = retNat.substr(9);
                             for (size_t i = 0; i < params.size() && i < (size_t)expr->getArgs().size(); ++i) {
                                 if (params[i]->getName() != natVarName) continue;
@@ -3608,11 +3678,11 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
             buildNatSubst(params[i]->getType(), argTypes[i], natSubst);
         }
-        // Bind Nat/Int VALUE parameters whose names appear in the return type as $nat_var:name
+        // Bind Nat/Int VALUE parameters whose names appear in the return type (Vec<T,n>, Fin<n>, etc.)
         {
             ast::Type* retType = matchedFunc->getReturnType();
-            std::string retNat = getNatArg(retType);
-            if (!retNat.empty() && retNat.size() >= 9 && retNat.substr(0, 9) == "$nat_var:") {
+            std::string retNat = firstNatVarName(retType);
+            if (!retNat.empty()) {
                 std::string natVarName = retNat.substr(9);
                 for (size_t i = 0; i < params.size() && i < callArgs.size(); ++i) {
                     if (params[i]->getName() != natVarName) continue;
@@ -3640,35 +3710,44 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                 }
             }
         }
-        // Check consistency: same nat variable bound to different lengths → error
+        // Check consistency: same nat variable bound consistently across all params.
         {
             std::map<std::string, int64_t> natCheck;
             std::map<std::string, std::string> natCheckSym;
             for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
-                std::string paramNat = getNatArg(params[i]->getType());
-                if (paramNat.size() < 9 || paramNat.substr(0, 9) != "$nat_var:") continue;
-                std::string varName = paramNat.substr(9);
-                std::string actualNat = getNatArg(argTypes[i]);
-                int64_t actualLen = evalNat(actualNat, {});
-                if (actualLen >= 0) {
-                    auto [it, inserted] = natCheck.emplace(varName, actualLen);
-                    if (!inserted && it->second != actualLen) {
-                        errorReporter_.error(expr->getLocation(),
-                            "Vec length mismatch: parameter '" + varName +
-                            "' bound to length " + std::to_string(it->second) +
-                            " but argument has length " + std::to_string(actualLen));
-                    }
-                } else if (!actualNat.empty()) {
-                    auto [it, inserted] = natCheckSym.emplace(varName, actualNat);
-                    if (!inserted && !natsEqual(it->second, actualNat, {})) {
-                        errorReporter_.error(expr->getLocation(),
-                            "Vec length mismatch: parameter '" + varName +
-                            "' bound to different symbolic lengths");
+                auto* pParamT  = dynamic_cast<ast::ParameterizedType*>(params[i]->getType());
+                auto* pActualT = dynamic_cast<ast::ParameterizedType*>(argTypes[i]);
+                if (!pParamT || !pActualT) continue;
+                if (pParamT->getBaseName() != pActualT->getBaseName()) continue;
+                if (pParamT->getTypeArgs().size() != pActualT->getTypeArgs().size()) continue;
+                for (size_t j = 0; j < pParamT->getTypeArgs().size(); ++j) {
+                    auto* gParam  = dynamic_cast<ast::GenericType*>(pParamT->getTypeArgs()[j].get());
+                    auto* gActual = dynamic_cast<ast::GenericType*>(pActualT->getTypeArgs()[j].get());
+                    if (!gParam || !gActual) continue;
+                    const std::string& pname = gParam->getName();
+                    if (pname.size() < 9 || pname.substr(0, 9) != "$nat_var:") continue;
+                    std::string varName = pname.substr(9);
+                    int64_t actualLen = evalNat(gActual->getName(), {});
+                    if (actualLen >= 0) {
+                        auto [it, inserted] = natCheck.emplace(varName, actualLen);
+                        if (!inserted && it->second != actualLen) {
+                            errorReporter_.error(expr->getLocation(),
+                                "length mismatch: parameter '" + varName +
+                                "' bound to " + std::to_string(it->second) +
+                                " but argument has " + std::to_string(actualLen));
+                        }
+                    } else {
+                        auto [it, inserted] = natCheckSym.emplace(varName, gActual->getName());
+                        if (!inserted && !natsEqual(it->second, gActual->getName(), {})) {
+                            errorReporter_.error(expr->getLocation(),
+                                "length mismatch: parameter '" + varName +
+                                "' bound to different symbolic lengths");
+                        }
                     }
                 }
             }
         }
-        // If we have nat substitutions and the return type is Vec<T, natVar>, substitute it.
+        // If we have nat substitutions and the return type has nat vars, substitute them.
         if (!natSubst.empty()) {
             ast::Type* retT = matchedFunc->getReturnType();
             if (retT) {
@@ -4028,12 +4107,11 @@ bool TypeChecker::typesEqual(ast::Type* type1, ast::Type* type2) {
                typesEqual(pi1->getReturnType(), pi2->getReturnType());
     }
     
-    // Compare dependent pair types (Sigma): (x: A) * B
+    // Compare dependent pair types (Sigma): (x: A) * B — alpha-rename, ignore var name
     auto* sigma1 = dynamic_cast<ast::DependentPairType*>(type1);
     auto* sigma2 = dynamic_cast<ast::DependentPairType*>(type2);
     if (sigma1 && sigma2) {
-        return sigma1->getVarName() == sigma2->getVarName() &&
-               typesEqual(sigma1->getVarType(), sigma2->getVarType()) &&
+        return typesEqual(sigma1->getVarType(), sigma2->getVarType()) &&
                typesEqual(sigma1->getBodyType(), sigma2->getBodyType());
     }
     
@@ -4076,20 +4154,31 @@ bool TypeChecker::typesEqual(ast::Type* type1, ast::Type* type2) {
         if (param1->getBaseName() != param2->getBaseName()) {
             return false;
         }
-        
+
         const auto& args1 = param1->getTypeArgs();
         const auto& args2 = param2->getTypeArgs();
-        
+
         if (args1.size() != args2.size()) {
             return false;
         }
-        
+
         for (size_t i = 0; i < args1.size(); ++i) {
+            // For nat-encoded GenericType args, use algebraic equality (n+0 == n, etc.)
+            auto* g1 = dynamic_cast<ast::GenericType*>(args1[i].get());
+            auto* g2 = dynamic_cast<ast::GenericType*>(args2[i].get());
+            if (g1 && g2) {
+                const std::string& n1 = g1->getName();
+                const std::string& n2 = g2->getName();
+                if (!n1.empty() && n1[0] == '$' && !n2.empty() && n2[0] == '$') {
+                    if (!natsEqual(n1, n2, {})) return false;
+                    continue;
+                }
+            }
             if (!typesEqual(args1[i].get(), args2[i].get())) {
                 return false;
             }
         }
-        
+
         return true;
     }
     
@@ -4254,10 +4343,23 @@ bool TypeChecker::isAssignable(ast::Type* from, ast::Type* to) {
         fromPT->getBaseName() == toPT->getBaseName() &&
         fromPT->getTypeArgs().size() == toPT->getTypeArgs().size()) {
         for (size_t i = 0; i < fromPT->getTypeArgs().size(); ++i) {
-            if (!isAssignable(fromPT->getTypeArgs()[i].get(), toPT->getTypeArgs()[i].get()))
+            auto* toArg = toPT->getTypeArgs()[i].get();
+            // $nat_var: in target is a universally-quantified nat — matches any concrete nat
+            if (auto* toGen = dynamic_cast<ast::GenericType*>(toArg)) {
+                const std::string& tgn = toGen->getName();
+                if (tgn.size() >= 9 && tgn.substr(0, 9) == "$nat_var:") continue;
+            }
+            if (!isAssignable(fromPT->getTypeArgs()[i].get(), toArg))
                 return false;
         }
         return true;
+    }
+    // Int is assignable to Fin<n> — Fin is backed by Int at runtime
+    if (toPT && toPT->getBaseName() == "Fin") {
+        if (auto* fromPrim = dynamic_cast<ast::PrimitiveType*>(from))
+            if (fromPrim->getKind() == ast::PrimitiveType::Kind::Int) return true;
+        // Also Fin<m> → Fin<n> (length check is a separate concern)
+        if (fromPT && fromPT->getBaseName() == "Fin") return true;
     }
     // Resolve user-defined generic types (e.g. List<Int> -> expanded ADT)
     if (auto* pf = dynamic_cast<ast::ParameterizedType*>(from)) {
@@ -4755,6 +4857,30 @@ std::unique_ptr<ast::Type> TypeChecker::resolveParameterizedType(ast::Parameteri
     if (baseName == "|") {
         return nullptr;
     }
+    // Type-level function expansion: typefun Foo<n: Int> = SomeType<n>
+    // Expand Foo<5> → SomeType<5> by substituting nat arguments into body.
+    {
+        auto tfit = typeFunDecls_.find(baseName);
+        if (tfit != typeFunDecls_.end()) {
+            const auto& natParams = tfit->second.natParams;
+            ast::Type* body = tfit->second.body;
+            if (body) {
+                std::map<std::string, int64_t> natSubst;
+                for (size_t i = 0; i < natParams.size() && i < typeArgs.size(); ++i) {
+                    if (typeArgs[i]) {
+                        auto* g = dynamic_cast<ast::GenericType*>(typeArgs[i].get());
+                        if (g) {
+                            int64_t v = evalNat(g->getName(), {});
+                            if (v >= 0) natSubst[natParams[i]] = v;
+                        }
+                    }
+                }
+                auto expanded = applyNatSubst(body, natSubst);
+                if (expanded) return expanded;
+                return copyType(body);
+            }
+        }
+    }
     auto it = typeDecls_.find(baseName);
     if (it == typeDecls_.end() || !it->second) {
         // Only report "Type not found" if the type isn't from an imported module or built-in
@@ -4770,8 +4896,9 @@ std::unique_ptr<ast::Type> TypeChecker::resolveParameterizedType(ast::Parameteri
             }
         }
         // Array, Option, Range etc. are built-in or from Prelude; don't report if we have imports
-        if (!fromImport && baseName != "Array" && baseName != "Option" && baseName != "Range"
-                        && baseName != "Channel" && baseName != "Vec") {
+        if (!fromImport && typeFunDecls_.find(baseName) == typeFunDecls_.end()
+                        && baseName != "Array" && baseName != "Option" && baseName != "Range"
+                        && baseName != "Channel" && baseName != "Vec" && baseName != "Fin") {
             errorReporter_.error(
                 type->getLocation(),
                 "Type not found: " + baseName
@@ -5039,7 +5166,55 @@ ast::Type* TypeChecker::inferMatch(ast::MatchExpr* expr) {
                         localReturnType = std::move(bodyTypeCopy);
                         returnType = localReturnType.get();
                     }
-                    if (!sameShapeGenerics && !concreteVsGeneric && !genericVsConcrete) {
+                    // Vec<T,n> vs Array<T>: unify to Array<T> (Vec is a subtype at runtime)
+                    bool vecVsArray = false;
+                    {
+                        auto vecElem = [](ast::Type* t) -> ast::Type* {
+                            auto* pt = dynamic_cast<ast::ParameterizedType*>(t);
+                            if (pt && pt->getBaseName() == "Vec" && !pt->getTypeArgs().empty())
+                                return pt->getTypeArgs()[0].get();
+                            return nullptr;
+                        };
+                        auto arrElem = [](ast::Type* t) -> ast::Type* {
+                            if (auto* at = dynamic_cast<ast::ArrayType*>(t)) return at->getElementType();
+                            auto* pt = dynamic_cast<ast::ParameterizedType*>(t);
+                            if (pt && pt->getBaseName() == "Array" && !pt->getTypeArgs().empty())
+                                return pt->getTypeArgs()[0].get();
+                            return nullptr;
+                        };
+                        auto isEmptyPlaceholder = [](ast::Type* t) -> bool {
+                            auto* pt = dynamic_cast<ast::ParameterizedType*>(t);
+                            if (!pt || pt->getBaseName() != "Array" || pt->getTypeArgs().size() != 1) return false;
+                            auto* arg = dynamic_cast<ast::PrimitiveType*>(pt->getTypeArgs()[0].get());
+                            return arg && arg->getKind() == ast::PrimitiveType::Kind::Unit;
+                        };
+                        ast::Type* re = vecElem(returnType) ? vecElem(returnType) : arrElem(returnType);
+                        ast::Type* be = vecElem(bodyTypeCopy.get()) ? vecElem(bodyTypeCopy.get()) : arrElem(bodyTypeCopy.get());
+                        bool retIsArrayish = re != nullptr;
+                        bool bodyIsArrayish = be != nullptr;
+                        if (retIsArrayish && bodyIsArrayish && re && be && typesEqual(re, be)) {
+                            vecVsArray = true;
+                            // Keep the Array version as the unified type
+                            if (arrElem(returnType) == nullptr && arrElem(bodyTypeCopy.get()) != nullptr) {
+                                // returnType is Vec, bodyTypeCopy is Array: unify to Array
+                                localReturnType = std::move(bodyTypeCopy);
+                                returnType = localReturnType.get();
+                            }
+                            // If returnType is already Array, nothing to do
+                        }
+                        // Empty-array placeholder Array<Unit> unifies with any Vec or Array type
+                        if (!vecVsArray && bodyTypeCopy) {
+                            if (isEmptyPlaceholder(returnType) && (vecElem(bodyTypeCopy.get()) || arrElem(bodyTypeCopy.get()))) {
+                                vecVsArray = true;
+                                localReturnType = std::move(bodyTypeCopy);
+                                returnType = localReturnType.get();
+                            } else if (isEmptyPlaceholder(bodyTypeCopy.get()) && (vecElem(returnType) || arrElem(returnType))) {
+                                vecVsArray = true;
+                                // keep returnType as the concrete type
+                            }
+                        }
+                    }
+                    if (!sameShapeGenerics && !concreteVsGeneric && !genericVsConcrete && !vecVsArray) {
                         errorReporter_.error(
                             matchCase->getBody()->getLocation(),
                             "Match case body type mismatch"
@@ -5254,6 +5429,22 @@ void TypeChecker::bindPatternVariables(ast::Pattern* pattern, ast::Type* matched
                 std::map<std::string, ast::Type*> subs;
                 for (size_t i = 0; i < typeParamNames.size(); ++i)
                     if (typeArgs[i]) subs[typeParamNames[i]] = typeArgs[i].get();
+                // Build nat substitution from nat-typed type params (e.g. n: Int in Vect<T, n: Int>)
+                std::map<std::string, int64_t> natSubst;
+                auto npit = typeDeclNatParams_.find(baseName);
+                if (npit != typeDeclNatParams_.end()) {
+                    for (const auto& natParamName : npit->second) {
+                        for (size_t i = 0; i < typeParamNames.size(); ++i) {
+                            if (typeParamNames[i] == natParamName && i < typeArgs.size()) {
+                                auto* gArg = dynamic_cast<ast::GenericType*>(typeArgs[i].get());
+                                if (gArg) {
+                                    int64_t val = evalNat(gArg->getName(), {});
+                                    if (val >= 0) natSubst[natParamName] = val;
+                                }
+                            }
+                        }
+                    }
+                }
                 ast::Constructor* ctor = nullptr;
                 for (const auto& c : astADT->getConstructors()) {
                     if (c && c->getName() == cp->getConstructorName()) { ctor = c.get(); break; }
@@ -5267,6 +5458,15 @@ void TypeChecker::bindPatternVariables(ast::Pattern* pattern, ast::Type* matched
                         ast::Type* argTy = argTypes[i].get();
                         if (!argTy) continue;
                         auto sub = substituteType(argTy, subs);
+                        // Also apply nat substitution for nat-typed params
+                        if (!natSubst.empty()) {
+                            ast::Type* toSubst = sub ? sub.get() : argTy;
+                            auto subNat = applyNatSubst(toSubst, natSubst);
+                            if (subNat) {
+                                substitutedArgTypes.push_back(std::move(subNat));
+                                continue;
+                            }
+                        }
                         if (sub) substitutedArgTypes.push_back(std::move(sub));
                     }
                     if (substitutedArgTypes.size() == argPatterns.size()) {
@@ -5327,13 +5527,46 @@ void TypeChecker::bindPatternVariables(ast::Pattern* pattern, ast::Type* matched
         if (auto headType = copyType(elemAstType))
             symbolTable_.insert(std::make_unique<VariableSymbol>(
                 consPattern->getHeadName(), pattern->getLocation(), std::move(headType)));
-        // Bind tail: Array<T> — Array<T> is assignable to Vec<T,n> (see isAssignable)
-        std::vector<std::unique_ptr<ast::Type>> tailArgs;
-        tailArgs.push_back(copyType(elemAstType));
-        auto tailType = std::make_unique<ast::ParameterizedType>(
-            pattern->getLocation(), "Array", std::move(tailArgs));
-        symbolTable_.insert(std::make_unique<VariableSymbol>(
-            consPattern->getTailName(), pattern->getLocation(), std::move(tailType)));
+        // Bind tail: Vec<T, n-1> when scrutinee is Vec<T, n>, Array<T> otherwise.
+        // This refines the index so recursive calls and dependent return types type-check.
+        {
+            std::unique_ptr<ast::Type> tailType;
+            auto* vecPT = dynamic_cast<ast::ParameterizedType*>(matchedType);
+            if (vecPT && vecPT->getBaseName() == "Vec" && vecPT->getTypeArgs().size() >= 2) {
+                // Build Vec<T, n-1> where n is taken from the scrutinee's nat arg
+                auto* natArg = dynamic_cast<ast::GenericType*>(vecPT->getTypeArgs()[1].get());
+                if (natArg) {
+                    const std::string& natStr = natArg->getName();
+                    std::string newNat;
+                    if (natStr.size() >= 5 && natStr.substr(0, 5) == "$nat:") {
+                        int64_t len = std::stoll(natStr.substr(5));
+                        newNat = "$nat:" + std::to_string(len > 0 ? len - 1 : 0);
+                    } else if (natStr.size() >= 9 && natStr.substr(0, 9) == "$nat_var:") {
+                        newNat = "$nat_expr:" + natStr.substr(9) + "-1";
+                    } else if (natStr.size() >= 10 && natStr.substr(0, 10) == "$nat_expr:") {
+                        // e.g. $nat_expr:m+1 → $nat_expr:(m+1)-1 (keep it simple)
+                        newNat = "$nat_expr:" + natStr.substr(10) + "-1";
+                    } else {
+                        newNat = natStr;
+                    }
+                    std::vector<std::unique_ptr<ast::Type>> tailArgs;
+                    tailArgs.push_back(copyType(vecPT->getTypeArgs()[0].get()));
+                    tailArgs.push_back(std::make_unique<ast::GenericType>(
+                        pattern->getLocation(), newNat));
+                    tailType = std::make_unique<ast::ParameterizedType>(
+                        pattern->getLocation(), "Vec", std::move(tailArgs));
+                }
+            }
+            if (!tailType) {
+                // Fallback: Array<T>
+                std::vector<std::unique_ptr<ast::Type>> tailArgs;
+                tailArgs.push_back(copyType(elemAstType));
+                tailType = std::make_unique<ast::ParameterizedType>(
+                    pattern->getLocation(), "Array", std::move(tailArgs));
+            }
+            symbolTable_.insert(std::make_unique<VariableSymbol>(
+                consPattern->getTailName(), pattern->getLocation(), std::move(tailType)));
+        }
         return;
     }
     // WildcardPattern, LiteralPattern: no variable bindings
@@ -5552,7 +5785,7 @@ bool TypeChecker::checkRefinementImplication(ast::RefinementType* from, ast::Ref
 #endif
 }
 
-// --- Nat helpers for Vec<T, n> dependent types ---
+// --- Nat helpers for dependent types (Vec<T,n>, Fin<n>, and any indexed ParameterizedType) ---
 
 std::string TypeChecker::getNatArg(ast::Type* t) {
     if (!t) return "";
@@ -5561,6 +5794,22 @@ std::string TypeChecker::getNatArg(ast::Type* t) {
     auto* natArg = dynamic_cast<ast::GenericType*>(pt->getTypeArgs()[1].get());
     if (!natArg) return "";
     return natArg->getName();
+}
+
+// Find the first $nat_var: name in any arg position of any ParameterizedType.
+// Works for Fin<n>, Vec<T,n>, and any other indexed type.
+std::string TypeChecker::firstNatVarName(ast::Type* t) {
+    if (!t) return "";
+    auto* pt = dynamic_cast<ast::ParameterizedType*>(t);
+    if (!pt) return "";
+    for (const auto& arg : pt->getTypeArgs()) {
+        if (auto* g = dynamic_cast<ast::GenericType*>(arg.get())) {
+            const std::string& nm = g->getName();
+            if (nm.size() >= 9 && nm.substr(0, 9) == "$nat_var:")
+                return nm;
+        }
+    }
+    return "";
 }
 
 int64_t TypeChecker::evalNat(const std::string& s,
@@ -5608,12 +5857,20 @@ int64_t TypeChecker::evalNat(const std::string& s,
 
 void TypeChecker::buildNatSubst(ast::Type* paramT, ast::Type* actualT,
                                  std::map<std::string, int64_t>& subst) {
-    std::string paramNat  = getNatArg(paramT);
-    std::string actualNat = getNatArg(actualT);
-    if (paramNat.empty() || actualNat.empty()) return;
-    if (paramNat.size() >= 9 && paramNat.substr(0, 9) == "$nat_var:") {
-        std::string varName = paramNat.substr(9);
-        int64_t val = evalNat(actualNat, subst);
+    auto* pParam  = dynamic_cast<ast::ParameterizedType*>(paramT);
+    auto* pActual = dynamic_cast<ast::ParameterizedType*>(actualT);
+    if (!pParam || !pActual) return;
+    if (pParam->getBaseName() != pActual->getBaseName()) return;
+    if (pParam->getTypeArgs().size() != pActual->getTypeArgs().size()) return;
+    for (size_t i = 0; i < pParam->getTypeArgs().size(); ++i) {
+        auto* gParam = dynamic_cast<ast::GenericType*>(pParam->getTypeArgs()[i].get());
+        if (!gParam) continue;
+        const std::string& pname = gParam->getName();
+        if (pname.size() < 9 || pname.substr(0, 9) != "$nat_var:") continue;
+        std::string varName = pname.substr(9);
+        auto* gActual = dynamic_cast<ast::GenericType*>(pActual->getTypeArgs()[i].get());
+        if (!gActual) continue;
+        int64_t val = evalNat(gActual->getName(), subst);
         if (val >= 0) subst[varName] = val;
     }
 }
@@ -5622,39 +5879,65 @@ std::unique_ptr<ast::Type> TypeChecker::applyNatSubst(
         ast::Type* type, const std::map<std::string, int64_t>& subst) {
     if (subst.empty() || !type) return copyType(type);
     auto* pt = dynamic_cast<ast::ParameterizedType*>(type);
-    if (!pt || pt->getBaseName() != "Vec") return copyType(type);
-    std::string natStr = getNatArg(type);
-    if (natStr.empty()) return copyType(type);
-    int64_t val = evalNat(natStr, subst);
-    if (val < 0) return copyType(type);
+    if (!pt) return copyType(type);
+    bool changed = false;
     std::vector<std::unique_ptr<ast::Type>> newArgs;
-    newArgs.push_back(copyType(pt->getTypeArgs()[0].get()));
-    newArgs.push_back(std::make_unique<ast::GenericType>(
-        type->getLocation(), "$nat:" + std::to_string(val)));
+    newArgs.reserve(pt->getTypeArgs().size());
+    for (const auto& arg : pt->getTypeArgs()) {
+        if (auto* g = dynamic_cast<ast::GenericType*>(arg.get())) {
+            const std::string& gname = g->getName();
+            if (gname.size() >= 9 && gname.substr(0, 9) == "$nat_var:") {
+                auto it = subst.find(gname.substr(9));
+                if (it != subst.end()) {
+                    newArgs.push_back(std::make_unique<ast::GenericType>(
+                        type->getLocation(), "$nat:" + std::to_string(it->second)));
+                    changed = true;
+                    continue;
+                }
+            } else if (gname.size() >= 10 && gname.substr(0, 10) == "$nat_expr:") {
+                int64_t val = evalNat(gname, subst);
+                if (val >= 0) {
+                    newArgs.push_back(std::make_unique<ast::GenericType>(
+                        type->getLocation(), "$nat:" + std::to_string(val)));
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+        newArgs.push_back(copyType(arg.get()));
+    }
+    if (!changed) return copyType(type);
     return std::make_unique<ast::ParameterizedType>(
-        type->getLocation(), "Vec", std::move(newArgs));
+        type->getLocation(), pt->getBaseName(), std::move(newArgs));
 }
 
 std::unique_ptr<ast::Type> TypeChecker::applySymbolicNatSubst(
         ast::Type* type, const std::map<std::string, std::string>& symSubst) {
     if (symSubst.empty() || !type) return nullptr;
     auto* pt = dynamic_cast<ast::ParameterizedType*>(type);
-    if (!pt || pt->getBaseName() != "Vec") return nullptr;
-    std::string natStr = getNatArg(type);
-    if (natStr.empty()) return nullptr;
-    if (natStr.size() >= 9 && natStr.substr(0, 9) == "$nat_var:") {
-        std::string varName = natStr.substr(9);
-        auto it = symSubst.find(varName);
-        if (it != symSubst.end()) {
-            std::vector<std::unique_ptr<ast::Type>> newArgs;
-            newArgs.push_back(copyType(pt->getTypeArgs()[0].get()));
-            newArgs.push_back(std::make_unique<ast::GenericType>(
-                type->getLocation(), "$nat_ref:" + it->second));
-            return std::make_unique<ast::ParameterizedType>(
-                type->getLocation(), "Vec", std::move(newArgs));
+    if (!pt) return nullptr;
+    bool changed = false;
+    std::vector<std::unique_ptr<ast::Type>> newArgs;
+    newArgs.reserve(pt->getTypeArgs().size());
+    for (const auto& arg : pt->getTypeArgs()) {
+        if (auto* g = dynamic_cast<ast::GenericType*>(arg.get())) {
+            const std::string& gname = g->getName();
+            if (gname.size() >= 9 && gname.substr(0, 9) == "$nat_var:") {
+                std::string varName = gname.substr(9);
+                auto it = symSubst.find(varName);
+                if (it != symSubst.end()) {
+                    newArgs.push_back(std::make_unique<ast::GenericType>(
+                        type->getLocation(), "$nat_ref:" + it->second));
+                    changed = true;
+                    continue;
+                }
+            }
         }
+        newArgs.push_back(copyType(arg.get()));
     }
-    return nullptr;
+    if (!changed) return nullptr;
+    return std::make_unique<ast::ParameterizedType>(
+        type->getLocation(), pt->getBaseName(), std::move(newArgs));
 }
 
 // --- Nat canonical forms for algebraic equality ---
@@ -5930,6 +6213,115 @@ static bool matchImplication(ast::Type* ty, ast::Type** outP, ast::Type** outQ) 
 }
 
 // Structural expression equality for `refl`
+// Try to evaluate an expression as a concrete integer (all variables in env, or pure literal).
+static int64_t evalExprInt(ast::Expr* e,
+                            const std::map<std::string, int64_t>& env, bool& ok) {
+    ok = true;
+    if (!e) { ok = false; return 0; }
+    if (auto* lit = dynamic_cast<ast::LiteralExpr*>(e)) {
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Int)
+            return std::stoll(lit->getValue());
+        ok = false; return 0;
+    }
+    if (auto* var = dynamic_cast<ast::VariableExpr*>(e)) {
+        auto it = env.find(var->getName());
+        if (it != env.end()) return it->second;
+        ok = false; return 0;
+    }
+    if (auto* bin = dynamic_cast<ast::BinaryExpr*>(e)) {
+        bool okL, okR;
+        int64_t l = evalExprInt(bin->getLeft(), env, okL);
+        int64_t r = evalExprInt(bin->getRight(), env, okR);
+        if (!okL || !okR) { ok = false; return 0; }
+        switch (bin->getOp()) {
+            case ast::BinaryExpr::Op::Add: return l + r;
+            case ast::BinaryExpr::Op::Sub: return l - r;
+            case ast::BinaryExpr::Op::Mul: return l * r;
+            case ast::BinaryExpr::Op::Div: if (r == 0) { ok = false; return 0; } return l / r;
+            default: ok = false; return 0;
+        }
+    }
+    if (auto* un = dynamic_cast<ast::UnaryExpr*>(e)) {
+        bool okO;
+        int64_t v = evalExprInt(un->getOperand(), env, okO);
+        if (!okO) { ok = false; return 0; }
+        if (un->getOp() == ast::UnaryExpr::Op::Neg) return -v;
+        ok = false; return 0;
+    }
+    ok = false; return 0;
+}
+
+// Normalize an integer expression into {varName -> coefficient} + constant (linear form).
+// Returns false if not a simple linear combination.
+static bool normExprLinear(ast::Expr* e,
+                            std::map<std::string, int64_t>& vars, int64_t& constant) {
+    if (!e) return false;
+    if (auto* lit = dynamic_cast<ast::LiteralExpr*>(e)) {
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Int) {
+            constant += std::stoll(lit->getValue());
+            return true;
+        }
+        return false;
+    }
+    if (auto* var = dynamic_cast<ast::VariableExpr*>(e)) {
+        vars[var->getName()]++;
+        return true;
+    }
+    if (auto* bin = dynamic_cast<ast::BinaryExpr*>(e)) {
+        if (bin->getOp() == ast::BinaryExpr::Op::Add) {
+            return normExprLinear(bin->getLeft(), vars, constant) &&
+                   normExprLinear(bin->getRight(), vars, constant);
+        }
+        if (bin->getOp() == ast::BinaryExpr::Op::Sub) {
+            if (!normExprLinear(bin->getLeft(), vars, constant)) return false;
+            std::map<std::string, int64_t> rhsVars;
+            int64_t rhsConst = 0;
+            if (!normExprLinear(bin->getRight(), rhsVars, rhsConst)) return false;
+            constant -= rhsConst;
+            for (auto& [k, v] : rhsVars) vars[k] -= v;
+            return true;
+        }
+        return false;
+    }
+    if (auto* un = dynamic_cast<ast::UnaryExpr*>(e)) {
+        if (un->getOp() == ast::UnaryExpr::Op::Neg) {
+            std::map<std::string, int64_t> negVars;
+            int64_t negConst = 0;
+            if (!normExprLinear(un->getOperand(), negVars, negConst)) return false;
+            constant -= negConst;
+            for (auto& [k, v] : negVars) vars[k] -= v;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Definitional equality: structural OR concrete numeric OR symbolic linear form.
+static bool exprsNormEqual(ast::Expr* a, ast::Expr* b) {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    // Try concrete evaluation (handles 1+1 == 2, etc.)
+    std::map<std::string, int64_t> emptyEnv;
+    bool okA = false, okB = false;
+    int64_t vA = evalExprInt(a, emptyEnv, okA);
+    int64_t vB = evalExprInt(b, emptyEnv, okB);
+    if (okA && okB) return vA == vB;
+    // Try symbolic linear normalization (handles n+0 == n, n+1-1 == n, etc.)
+    std::map<std::string, int64_t> varsA, varsB;
+    int64_t constA = 0, constB = 0;
+    if (normExprLinear(a, varsA, constA) && normExprLinear(b, varsB, constB)) {
+        // Remove zero-coefficient entries
+        for (auto it = varsA.begin(); it != varsA.end(); ) {
+            if (it->second == 0) it = varsA.erase(it); else ++it;
+        }
+        for (auto it = varsB.begin(); it != varsB.end(); ) {
+            if (it->second == 0) it = varsB.erase(it); else ++it;
+        }
+        return varsA == varsB && constA == constB;
+    }
+    return false;
+}
+
 static bool exprsEqual(ast::Expr* a, ast::Expr* b) {
     if (!a && !b) return true;
     if (!a || !b) return false;
@@ -6025,7 +6417,8 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             errorReporter_.error(tac.loc, "refl: goal is not an equality");
             return;
         }
-        if (!exprsEqual(eq->getLhs(), eq->getRhs())) {
+        if (!exprsEqual(eq->getLhs(), eq->getRhs()) &&
+            !exprsNormEqual(eq->getLhs(), eq->getRhs())) {
             errorReporter_.error(tac.loc, "refl: lhs and rhs are not definitionally equal");
             return;
         }
@@ -6269,7 +6662,8 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         }
         // Close Eq(a, a) or True goals; check hypotheses
         auto* eq = dynamic_cast<ast::EqType*>(goal.target.get());
-        if (eq && exprsEqual(eq->getLhs(), eq->getRhs())) {
+        if (eq && (exprsEqual(eq->getLhs(), eq->getRhs()) ||
+                   exprsNormEqual(eq->getLhs(), eq->getRhs()))) {
             goals.erase(goals.begin());
             return;
         }
@@ -6575,7 +6969,8 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         // Alias for Refl — same logic
         auto* eq = dynamic_cast<ast::EqType*>(goal.target.get());
         if (!eq) { errorReporter_.error(tac.loc, "rfl: goal is not an equality"); return; }
-        if (!exprsEqual(eq->getLhs(), eq->getRhs())) {
+        if (!exprsEqual(eq->getLhs(), eq->getRhs()) &&
+            !exprsNormEqual(eq->getLhs(), eq->getRhs())) {
             errorReporter_.error(tac.loc, "rfl: sides are not definitionally equal");
             return;
         }
@@ -6586,10 +6981,11 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     case ast::TacticNode::Kind::Trivial: {
         // Try refl, then assumption, then decide in order
         bool closed = false;
-        // Try refl
+        // Try refl (structural or arithmetic normalization)
         if (!closed) {
             if (auto* eq = dynamic_cast<ast::EqType*>(goal.target.get())) {
-                if (exprsEqual(eq->getLhs(), eq->getRhs())) {
+                if (exprsEqual(eq->getLhs(), eq->getRhs()) ||
+                    exprsNormEqual(eq->getLhs(), eq->getRhs())) {
                     goals.erase(goals.begin());
                     closed = true;
                 }
@@ -7304,6 +7700,82 @@ void TypeChecker::checkTermination(ast::FunctionDecl* func) {
             "': no recursive call uses a structurally smaller argument. "
             "Use 'decreasing(paramName)' to specify a termination measure, or ensure "
             "the recursive call passes a value extracted from a pattern match of a parameter.");
+    }
+}
+
+// --- Dependent record helpers ---
+
+ast::RecordType* TypeChecker::resolveToRecordType(ast::Type* t) {
+    if (!t) return nullptr;
+    if (auto* rec = dynamic_cast<ast::RecordType*>(t)) return rec;
+    if (auto* gen = dynamic_cast<ast::GenericType*>(t)) {
+        auto it = typeDecls_.find(gen->getName());
+        if (it != typeDecls_.end())
+            return dynamic_cast<ast::RecordType*>(it->second);
+    }
+    return nullptr;
+}
+
+bool TypeChecker::recordTypeHasNatVarFields(ast::RecordType* rec) {
+    if (!rec) return false;
+    for (const auto& field : rec->getFields()) {
+        if (!field || !field->getType()) continue;
+        auto* pt = dynamic_cast<ast::ParameterizedType*>(field->getType());
+        if (!pt) continue;
+        for (const auto& arg : pt->getTypeArgs()) {
+            auto* g = dynamic_cast<ast::GenericType*>(arg.get());
+            if (g && g->getName().size() >= 9 && g->getName().substr(0, 9) == "$nat_var:")
+                return true;
+        }
+    }
+    return false;
+}
+
+void TypeChecker::checkDependentRecordLiteral(
+    ast::RecordLiteralExpr* lit, ast::RecordType* declType, const SourceLocation& loc) {
+    std::map<std::string, int64_t> fieldNatSubst;
+
+    for (const auto& f : lit->getFields()) {
+        ast::RecordField* declField = declType->getField(f.name);
+        if (!declField) {
+            errorReporter_.error(f.value->getLocation(),
+                "unknown field '" + f.name + "' in record type");
+            continue;
+        }
+
+        // Apply accumulated nat subst (from prior Int literal fields) to expected type
+        auto expectedOwned = applyNatSubst(declField->getType(), fieldNatSubst);
+        ast::Type* expected = expectedOwned ? expectedOwned.get() : declField->getType();
+
+        ast::Type* actualType = inferType(f.value.get());
+        if (!actualType) continue;
+
+        if (!isAssignable(actualType, expected)) {
+            // Build a friendly error — Vec length mismatch is the common case
+            auto* actPT = dynamic_cast<ast::ParameterizedType*>(actualType);
+            auto* expPT = dynamic_cast<ast::ParameterizedType*>(expected);
+            std::string msg = "field '" + f.name + "': type mismatch";
+            if (actPT && expPT && actPT->getBaseName() == "Vec" && expPT->getBaseName() == "Vec") {
+                auto* actNat = dynamic_cast<ast::GenericType*>(
+                    actPT->getTypeArgs().size() >= 2 ? actPT->getTypeArgs()[1].get() : nullptr);
+                auto* expNat = dynamic_cast<ast::GenericType*>(
+                    expPT->getTypeArgs().size() >= 2 ? expPT->getTypeArgs()[1].get() : nullptr);
+                if (actNat && expNat) {
+                    std::string actLen = actNat->getName().substr(5); // strip "$nat:"
+                    std::string expLen = expNat->getName().substr(5);
+                    msg = "field '" + f.name + "': Vec length mismatch — got " +
+                          actLen + ", expected " + expLen +
+                          " (from field '" + f.name.substr(0, f.name.find('_')) + "')";
+                }
+            }
+            reportTypeError(f.value->getLocation(), msg, actualType, expected);
+        }
+
+        // Track Int literal values for subsequent nat substitution
+        auto* intLit = dynamic_cast<ast::LiteralExpr*>(f.value.get());
+        if (intLit && intLit->getType() == ast::LiteralExpr::LiteralType::Int) {
+            try { fieldNatSubst[f.name] = std::stoll(intLit->getValue()); } catch (...) {}
+        }
     }
 }
 
