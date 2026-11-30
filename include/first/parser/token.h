@@ -112,6 +112,7 @@
      Underscore, // _
      At,         // @
      OpQuestion, // ? (error propagation operator)
+     Dollar,     // $ (unquote splice in macro bodies)
  };
 
  struct Token {

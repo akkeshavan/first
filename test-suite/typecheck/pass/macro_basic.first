@@ -1,0 +1,16 @@
+// Basic macro test: identity macro and double-it macro written in First.
+// The macro body runs at compile time; the result replaces the call site.
+
+macro id_macro($x) -> Syntax {
+  return $x;
+}
+
+macro double_it($x) -> Syntax {
+  return quote { $x + $x };
+}
+
+export function f() -> Int {
+  let a = id_macro(21);
+  let b = double_it(10);
+  return a + b;
+}

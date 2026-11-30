@@ -1,0 +1,14 @@
+// Macro.first — Syntax ADT for compile-time metaprogramming.
+//
+// A `Syntax` value represents a First AST fragment at compile time.
+// Macro bodies are evaluated by the MacroExpander interpreter; they
+// receive arguments as `Syntax` values and must return a `Syntax` value
+// that is spliced back at the call site before type-checking.
+
+export type Syntax =
+    | SAtom(String)             // an identifier or keyword atom
+    | SInt(Int)                 // an integer literal
+    | SStr(String)              // a string literal
+    | SBool(Bool)               // a boolean literal
+    | SList(Array<Syntax>)      // a list / argument group of syntax nodes
+    | SNode(String, Array<Syntax>); // a tagged composite node (call, if, block, op, …)

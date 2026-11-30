@@ -238,6 +238,7 @@ set(COMPILER_LIB_SOURCES
     src/semantic/derive_pass.cpp
     src/ir/ir_generator.cpp
     src/format/pretty_printer.cpp
+    src/macro/macro_expander.cpp
 )
 add_library(first_compiler_lib STATIC ${COMPILER_LIB_SOURCES})
 target_include_directories(first_compiler_lib PUBLIC

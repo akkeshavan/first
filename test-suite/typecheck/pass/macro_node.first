@@ -1,0 +1,10 @@
+// Macro that constructs a Syntax node explicitly and splices it back.
+// Tests the SNode / SAtom constructors inside a macro body.
+
+macro swap_add($a, $b) -> Syntax {
+  return quote { $b + $a };
+}
+
+export function f() -> Int {
+  return swap_add(2, 40);
+}

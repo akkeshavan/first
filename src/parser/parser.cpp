@@ -151,6 +151,7 @@
     case FirstLexer::DOT: kind = TokenKind::Dot; break;
     case FirstLexer::PIPE_DELIM: kind = TokenKind::OpPipe; break;
     case FirstLexer::QUESTION: kind = TokenKind::OpQuestion; break;
+    case FirstLexer::DOLLAR:   kind = TokenKind::Dollar; break;
      default:
         // If we already classified the token by text (e.g. '_' / '@'), keep it.
         // Otherwise, treat it as non-surfaceable.
@@ -612,6 +613,12 @@
                 parseTacticDecl(program, false);
                 break;
             }
+            // macro — compile-time metaprogramming declaration
+            if (kw == "macro") {
+                advance(); // consume 'macro'
+                parseMacroDecl(program, false);
+                break;
+            }
             // typefun — experimental type-level function (nat -> Type)
             if (kw == "typefun") {
                 advance(); // consume 'typefun'
@@ -795,6 +802,9 @@
      } else if (current().kind == TokenKind::Identifier && current().lexeme == "tactic") {
          advance(); // consume 'tactic'
          parseTacticDecl(program, true);
+     } else if (current().kind == TokenKind::Identifier && current().lexeme == "macro") {
+         advance(); // consume 'macro'
+         parseMacroDecl(program, true);
      } else if (current().kind == TokenKind::Identifier && current().lexeme == "typefun") {
          advance(); // consume 'typefun'
          parseTypeFunDecl(program, true);
@@ -3239,6 +3249,19 @@ std::unique_ptr<ast::Expr> FirstParser::parseDoBlockExpr() {
              return std::make_unique<ast::LambdaExpr>(
                  loc, std::move(parameters), std::move(returnType), std::move(body));
          }
+         // 'quote' contextual keyword: quote { expr } — lifts expr to a Syntax value
+         // current() is still at the 'quote' token; lookahead(1) is the next token.
+         if (name == "quote" && tokens_.lookahead(1).kind == TokenKind::LBrace) {
+             advance(); // consume 'quote' — current() is now at '{'
+             if (!expect(TokenKind::LBrace, "expected '{' after 'quote'")) return nullptr;
+             auto inner = parseExpression();
+             if (!inner) {
+                 reportSyntaxError("expected expression inside quote { }");
+                 return nullptr;
+             }
+             expect(TokenKind::RBrace, "expected '}' to close quote { }");
+             return std::make_unique<ast::QuoteExpr>(loc, std::move(inner));
+         }
          advance();
          return std::make_unique<ast::VariableExpr>(loc, name);
      }
@@ -3320,6 +3343,25 @@ std::unique_ptr<ast::Expr> FirstParser::parseDoBlockExpr() {
             return std::make_unique<ast::RecordLiteralExpr>(loc, std::move(fields));
         }
         return parseBlockExpr();
+    }
+    case TokenKind::Dollar: {
+        // $name or $(expr) — unquote splice inside a quote block
+        SourceLocation loc = current().loc;
+        advance(); // consume '$'
+        if (current().kind == TokenKind::Identifier) {
+            std::string varName = current().lexeme;
+            advance();
+            return std::make_unique<ast::UnquoteExpr>(
+                loc, std::make_unique<ast::VariableExpr>(loc, varName));
+        }
+        if (current().kind == TokenKind::LParen) {
+            advance(); // '('
+            auto inner = parseExpression();
+            expect(TokenKind::RParen, "expected ')' after unquote expression");
+            return std::make_unique<ast::UnquoteExpr>(loc, std::move(inner));
+        }
+        reportSyntaxError("expected identifier or '(' after '$'");
+        return nullptr;
     }
      default:
          reportSyntaxError("expected expression");
@@ -4014,6 +4056,57 @@ void FirstParser::parseTacticDecl(ast::Program& program, bool exported) {
 
     program.addTacticDecl(
         std::make_unique<ast::TacticDecl>(std::move(name), std::move(body), exported));
+}
+
+void FirstParser::parseMacroDecl(ast::Program& program, bool exported) {
+    // macro name($param1, $param2, ...) -> Syntax { body }
+    SourceLocation loc = current().loc;
+    if (current().kind != TokenKind::Identifier) {
+        reportSyntaxError("expected macro name");
+        return;
+    }
+    std::string name = current().lexeme;
+    advance(); // consume name
+
+    if (!expect(TokenKind::LParen, "expected '(' after macro name")) return;
+
+    std::vector<std::string> params;
+    while (current().kind != TokenKind::RParen &&
+           current().kind != TokenKind::EndOfFile) {
+        if (current().kind != TokenKind::Dollar) {
+            reportSyntaxError("expected '$param' in macro parameter list");
+            break;
+        }
+        advance(); // consume '$'
+        if (current().kind != TokenKind::Identifier) {
+            reportSyntaxError("expected identifier after '$' in macro parameter");
+            break;
+        }
+        params.push_back(current().lexeme);
+        advance(); // consume param name
+        if (!match(TokenKind::Comma)) break;
+    }
+    if (!expect(TokenKind::RParen, "expected ')' after macro parameters")) return;
+
+    // Optional '-> Syntax' annotation — ignore the return type, macros always return Syntax
+    if (current().kind == TokenKind::OpArrow) {
+        advance(); // consume '->'
+        // Consume type tokens until '{' (usually just 'Syntax')
+        while (current().kind != TokenKind::LBrace &&
+               current().kind != TokenKind::EndOfFile) {
+            advance();
+        }
+    }
+
+    if (current().kind != TokenKind::LBrace) {
+        reportSyntaxError("expected '{' for macro body");
+        return;
+    }
+    auto body = parseBlockExpr();
+    if (!body) return;
+
+    program.addMacro(std::make_unique<ast::MacroDecl>(
+        loc, std::move(name), std::move(params), std::move(body), exported));
 }
 
 } // namespace parser

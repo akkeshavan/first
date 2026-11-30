@@ -179,6 +179,7 @@ COLON: ':';
 DOT: '.';
 PIPE_DELIM: '|';
 QUESTION: '?';
+DOLLAR: '$';
 
 // Refinement type delimiters
 LREFINEMENT: '{{';

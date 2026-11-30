@@ -632,5 +632,30 @@ private:
     std::vector<TacticNode> tactics_;
 };
 
+// quote { expr } — lifts an expression to a Syntax value at compile time (macro).
+class QuoteExpr : public Expr {
+public:
+    QuoteExpr(const SourceLocation& loc, std::unique_ptr<Expr> quoted)
+        : Expr(loc), quoted_(std::move(quoted)) {}
+    Expr* getQuoted() const { return quoted_.get(); }
+    std::unique_ptr<Expr> takeQuoted() { return std::move(quoted_); }
+    void accept(ASTVisitor& visitor) override { (void)visitor; }
+    std::string getNodeType() const override { return "QuoteExpr"; }
+private:
+    std::unique_ptr<Expr> quoted_;
+};
+
+// $name or $(expr) inside a quote — splices a Syntax value back into the quote.
+class UnquoteExpr : public Expr {
+public:
+    UnquoteExpr(const SourceLocation& loc, std::unique_ptr<Expr> inner)
+        : Expr(loc), inner_(std::move(inner)) {}
+    Expr* getInner() const { return inner_.get(); }
+    void accept(ASTVisitor& visitor) override { (void)visitor; }
+    std::string getNodeType() const override { return "UnquoteExpr"; }
+private:
+    std::unique_ptr<Expr> inner_;
+};
+
 } // namespace ast
 } // namespace first

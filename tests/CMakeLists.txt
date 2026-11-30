@@ -57,6 +57,7 @@ target_sources(test_compiler PRIVATE
     ${CMAKE_SOURCE_DIR}/src/semantic/semantic_checker.cpp
     ${CMAKE_SOURCE_DIR}/src/semantic/module_resolver.cpp
     ${CMAKE_SOURCE_DIR}/src/ir/ir_generator.cpp
+    ${CMAKE_SOURCE_DIR}/src/macro/macro_expander.cpp
 )
 
 target_include_directories(test_compiler PRIVATE

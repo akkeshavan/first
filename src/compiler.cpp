@@ -8,6 +8,7 @@
 #include "first/semantic/module_resolver.h"
 #include "first/semantic/derive_pass.h"
 #include "first/ir/ir_generator.h"
+#include "first/macro/macro_expander.h"
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -275,6 +276,13 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
 
         // 3.0: Generate implementations for #derive(ToString, Eq, Ord)
         semantic::runDerivePass(ast_.get(), errorReporter_.get());
+
+        // 3.0: Macro expansion — runs before type checking, expands macro call sites.
+        {
+            macro::MacroExpander macroExpander(*errorReporter_);
+            macroExpander.expand(ast_.get());
+            if (errorReporter_->hasErrors()) return false;
+        }
 
         // 3.1/3.2: Type checking and semantic restrictions (including multi-module:
         // TypeChecker resolves imported symbols via moduleResolver when set).

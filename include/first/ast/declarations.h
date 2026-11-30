@@ -437,5 +437,32 @@ private:
     bool exported_;
 };
 
+// Macro declaration: macro name($param1, ...) -> Syntax { body }
+// The body is evaluated at compile time by the MacroExpander interpreter.
+// Params are implicitly typed as Syntax; the body must return a Syntax value.
+class MacroDecl : public ASTNode {
+public:
+    MacroDecl(const SourceLocation& loc, std::string name,
+              std::vector<std::string> params,
+              std::unique_ptr<Expr> body,
+              bool exported)
+        : ASTNode(loc), name_(std::move(name)), params_(std::move(params)),
+          body_(std::move(body)), exported_(exported) {}
+
+    const std::string& getName() const { return name_; }
+    const std::vector<std::string>& getParams() const { return params_; }
+    Expr* getBody() const { return body_.get(); }
+    bool isExported() const { return exported_; }
+
+    void accept(ASTVisitor& visitor) override { (void)visitor; }
+    std::string getNodeType() const override { return "MacroDecl"; }
+
+private:
+    std::string name_;
+    std::vector<std::string> params_;
+    std::unique_ptr<Expr> body_;
+    bool exported_;
+};
+
 } // namespace ast
 } // namespace first
