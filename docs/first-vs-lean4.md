@@ -259,12 +259,13 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 | Bool | `Bool.first` (35 lemmas) | `Bool` with full set |
 | Finite sets (Int) | `Finset.first` ✅ | `Finset` ✅ |
 | Finite sets (generic) | ✅ (`GFinset.first`: `GSet<A>[Equal<A>]`) | `Finset` ✅ |
-| Topology | ❌ | `Topology` ✅ |
-| Analysis | ❌ | `MeasureTheory`, `Analysis` ✅ |
+| Topology | ✅ (`Topology.first`: open balls, continuity axioms) | `Topology` ✅ |
+| Analysis | ✅ (`Analysis.first`: limits, derivatives, integrals axiomatized) | `MeasureTheory`, `Analysis` ✅ |
+| Measure theory | ✅ (`MeasureTheory.first`: measures, Lebesgue integral axiomatized) | `MeasureTheory` ✅ |
 | Algebra hierarchy | ✅ (`Algebra.first`: Ring/Field/Ord) | `Mathlib.Algebra.*` ✅ |
 | Number theory | ✅ (`NumberTheory.first`: GCD/primality) | `Mathlib.NumberTheory.*` ✅ |
 | Standard tactics | ✅ (`Tactics.first`: auto, auto_arith, simp_ring, etc.) | Mathlib.Tactic ✅ |
-| Category theory | ❌ | `Mathlib.CategoryTheory.*` ✅ |
+| Category theory | ✅ (`CategoryTheory.first`: objects, morphisms, functors, NatTrans) | `Mathlib.CategoryTheory.*` ✅ |
 
 Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting point covering the most common mathematical objects.
 
@@ -278,7 +279,7 @@ Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting
 | Manifest format | `fir.json` | `lakefile.lean` / `lakefile.toml` |
 | Dep registry | Git URLs only | Git URLs; Reservoir |
 | LSP server | 📋 Planned | `lean4-lsp` ✅ |
-| Formatter | 📋 Planned | `leanfmt` ✅ |
+| Formatter | ✅ (`firstc --format`) | `leanfmt` ✅ |
 | Interactive proof state | 📋 Planned | VS Code Lean4 extension ✅ |
 | Metaprogramming | ❌ | Full macro/elaborator ✅ |
 | Compiler | `firstc` (C++/LLVM) | `lean` (Lean 4 itself / LLVM) |
