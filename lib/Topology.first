@@ -11,9 +11,9 @@ export function dist(x: Real, y: Real) -> Real {
     return abs(sub(x, y));
 }
 
-// Open ball of radius r centered at c — body is a stub; semantics given by ball axioms
+// Open ball of radius r centered at c
 export function openBall(c: Real, r: Real) -> Set<Real> {
-    return empty();
+    return MkSet(fun(x: Real) -> Bool { return lt(dist(x, c), r); });
 }
 
 // Continuity of Real -> Real functions (oracle predicate)

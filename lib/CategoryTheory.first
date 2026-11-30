@@ -57,11 +57,9 @@ export axiom functor_id(func: Functor, o: Obj) ->
 export axiom functor_compose(func: Functor, f: Hom, g: Hom) ->
     Eq(fmapHom(func, compose(f, g)), compose(fmapHom(func, f), fmapHom(func, g)));
 
-// Identity functor (uses helper functions to avoid anonymous function scope issues)
-function _intId(n: Int) -> Int { return n; }
-function _homId(h: Hom) -> Hom { return h; }
+// Identity functor
 export function idFunctor() -> Functor {
-    return MkFunctor(_intId, _homId);
+    return MkFunctor(fun(n: Int) -> Int { return n; }, fun(h: Hom) -> Hom { return h; });
 }
 
 // ── Natural Transformations ────────────────────────────────────────────────────

@@ -36,9 +36,9 @@ export axiom measure_monotone(s: Set<Real>, t: Set<Real>,
     h: Eq(subset(s, t), true)) ->
     Eq(le(measure(s), measure(t)), true);
 
-// Measure of an interval [a, b] — body is a stub; semantics given by measure_interval axiom
+// Measure of an interval [a, b]
 export function interval(a: Real, b: Real) -> Set<Real> {
-    return empty();
+    return MkSet(fun(x: Real) -> Bool { return le(a, x) && le(x, b); });
 }
 
 export axiom measure_interval(a: Real, b: Real, h: Eq(le(a, b), true)) ->
