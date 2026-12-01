@@ -415,9 +415,9 @@ First is a **programmer's proof assistant**: it prioritizes familiar syntax, a s
 | `funext`, `propext`, `Classical.em`, `Classical.choice` | ✅ Done | `lib/Classical.first`; funext uses `function(A)->Bool` encoding |
 | Custom infix notation (`infixl`/`infixr`) | ✅ Done | Identifier-based: `infixl 65 append := f`; Pratt precedence among user ops |
 | `decreasing` termination annotation docs | ✅ Done | `first-book/chapter-24-termination.md` |
-| Typeclass inheritance (`extends`) | 📋 Planned | Parser keyword `extends` exists; resolver inheritance not wired |
-| Universe consistency enforcement | 📋 Planned | Prevent `Type u : Type u`; universe unification not checked |
-| `mutual theorem` blocks | 📋 Planned | `mutual { ... }` block exists for functions; theorems not yet |
+| Typeclass inheritance (`extends`) | ✅ Done | `class Monoid<A> extends Semigroup<A>` — parent methods required in instances; constraint satisfaction via parent chain |
+| Universe consistency enforcement | ✅ Done | `Type N : Type (N+1)` enforced at call sites; `T: Type 0` rejects `Type 0` as argument (level 1 > 0) |
+| `mutual theorem` blocks | ✅ Done | `mutual { theorem … theorem … }` flattened; two-pass checker handles cross-references |
 | Proof kernel (CIC) | 🔭 Future | Months of work; requires dependent type theory kernel |
 | Quotient types | 🔭 Future | Needs proof-relevant code; blocked on proof kernel |
 | Coinduction / `codata` | 🔭 Future | Needs productivity checker |
