@@ -4321,6 +4321,52 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
         }
     } else if (name == "native_decide") {
         t.kind = ast::TacticNode::Kind::NativeDecide;
+    } else if (name == "reduce") {
+        t.kind = ast::TacticNode::Kind::Reduce;
+        // optional: reduce [h] — reduce specific hypothesis
+        if (current().kind == TokenKind::LBracket) {
+            advance();
+            while (current().kind == TokenKind::Identifier) {
+                t.names.push_back(current().lexeme);
+                advance();
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            expect(TokenKind::RBracket, "expected ']' in reduce");
+        }
+    } else if (name == "infer_instance") {
+        t.kind = ast::TacticNode::Kind::InferInstance;
+    } else if (name == "norm_fin") {
+        t.kind = ast::TacticNode::Kind::NormFin;
+    } else if (name == "bitblast") {
+        t.kind = ast::TacticNode::Kind::BitBlast;
+    } else if (name == "trace") {
+        t.kind = ast::TacticNode::Kind::Trace;
+        // trace "message"  or  trace expr
+        if (current().kind == TokenKind::StringLiteral) {
+            t.names.push_back(current().lexeme);
+            advance();
+        } else if (current().kind != TokenKind::Semicolon &&
+                   current().kind != TokenKind::RBrace &&
+                   current().kind != TokenKind::EndOfFile) {
+            t.term = parseExpression();
+        }
+    } else if (name == "with_reducible") {
+        t.kind = ast::TacticNode::Kind::WithReducible;
+        // with_reducible { tactics }  or  with_reducible tactic
+        if (current().kind == TokenKind::LBrace) {
+            advance();
+            while (current().kind != TokenKind::RBrace &&
+                   current().kind != TokenKind::EndOfFile) {
+                auto inner = parseSingleTactic();
+                if (!inner) { advance(); continue; }
+                t.subTactics.push_back(std::move(*inner));
+                if (current().kind == TokenKind::Semicolon) advance();
+            }
+            expect(TokenKind::RBrace, "expected '}' to close with_reducible block");
+        } else {
+            auto inner = parseSingleTactic();
+            if (inner) t.subTactics.push_back(std::move(*inner));
+        }
     } else {
         // Unknown name — treat as user-defined tactic; type checker will resolve
         advance(); // consume the name

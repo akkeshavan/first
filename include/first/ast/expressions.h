@@ -635,7 +635,14 @@ struct TacticNode {
         LinearComb,   // linear_combination e — close with explicit linear combination certificate
         FinCases,     // fin_cases x — enumerate all cases of a Fin n variable
         IntervalCases,// interval_cases x — case-split over a ≤ x ≤ b
-        NativeDecide  // native_decide — decide via native compiled code (fast path)
+        NativeDecide, // native_decide — decide via native compiled code (fast path)
+        // P3 remaining
+        Reduce,       // reduce — normalize goal by beta/delta/iota reduction
+        InferInstance,// infer_instance — close a typeclass/instance goal by synthesis
+        NormFin,      // norm_fin — normalize Fin n arithmetic in the goal
+        BitBlast,     // bitblast — bit-vector decision procedure
+        Trace,        // trace "msg" — emit debug message, leave goal unchanged
+        WithReducible // with_reducible { t } — run t with reducible transparency setting
     };
     Kind kind = Kind::Refl;
     SourceLocation loc;

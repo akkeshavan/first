@@ -648,6 +648,30 @@ std::string PrettyPrinter::formatTactic(const TacticNode& t) {
         case K::IntervalCases:
             return "interval_cases" + (t.names.empty() ? "" : " " + t.names[0]);
         case K::NativeDecide: return "native_decide";
+        case K::Reduce: {
+            std::string s = "reduce";
+            if (!t.names.empty()) {
+                s += " [";
+                for (size_t i = 0; i < t.names.size(); ++i) { if (i) s += ", "; s += t.names[i]; }
+                s += "]";
+            }
+            return s;
+        }
+        case K::InferInstance:  return "infer_instance";
+        case K::NormFin:        return "norm_fin";
+        case K::BitBlast:       return "bitblast";
+        case K::Trace:
+            return "trace" + (t.names.empty() ? "" : " \"" + t.names[0] + "\"");
+        case K::WithReducible: {
+            std::string inner;
+            for (size_t i = 0; i < t.subTactics.size(); ++i) {
+                if (i) inner += "; ";
+                inner += formatTactic(t.subTactics[i]);
+            }
+            return t.subTactics.size() == 1 && t.altTactics.empty()
+                ? "with_reducible " + inner
+                : "with_reducible { " + inner + " }";
+        }
     }
     return "?";
 }
