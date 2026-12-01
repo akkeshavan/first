@@ -13,6 +13,7 @@
 #   6. Run Linux install verification on Debian 12 (Docker)
 #   7. Commit version bump + push + tag
 #   8. Create GitHub release with all packages
+#   9. Push updated formula to akkeshavan/homebrew-first tap on GitHub
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,7 +32,7 @@ fail() { echo "  ✗ $1"; exit 1; }
 step() { echo ""; echo "══════════════════════════════════════════════"; echo "  $1"; echo "══════════════════════════════════════════════"; }
 
 # ── 1. Version bump ──────────────────────────────────────────────────────────
-step "1/8  Bumping version to $VERSION"
+step "1/9  Bumping version to $VERSION"
 
 OLD_VERSION="$(grep -m1 'project(FirstCompiler VERSION' CMakeLists.txt | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
 if [[ "$OLD_VERSION" == "$VERSION" ]]; then
@@ -46,7 +47,7 @@ else
 fi
 
 # ── 2. macOS package ─────────────────────────────────────────────────────────
-step "2/8  Building macOS package"
+step "2/9  Building macOS package"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DBUILD_EXAMPLES=OFF \
     > /tmp/first-cmake.log 2>&1 || fail "cmake configure failed — see /tmp/first-cmake.log"
 cmake --build build --parallel > /tmp/first-build.log 2>&1 || fail "cmake build failed"
@@ -58,7 +59,7 @@ MAC_PKG="$(ls dist/first-compiler-${VERSION}-Darwin-*.pkg 2>/dev/null | head -1)
 [[ -f "$MAC_TGZ" ]] && pass "macOS tar.gz: $MAC_TGZ" || fail "macOS tar.gz not found"
 
 # ── 3. macOS install verification ────────────────────────────────────────────
-step "3/8  macOS install verification (brew install stable $VERSION)"
+step "3/9  macOS install verification (brew install stable $VERSION)"
 # Update the formula's url/sha256 for the new release before testing
 MAC_SHA256="$(shasum -a 256 "$MAC_TGZ" | awk '{print $1}')"
 sed -i.bak \
@@ -73,7 +74,7 @@ bash docker/test-programs/run-tests.sh || fail "macOS verification failed"
 pass "macOS: 22/22"
 
 # ── 4. Linux x86_64 packages ─────────────────────────────────────────────────
-step "4/8  Building Linux x86_64 packages (Docker)"
+step "4/9  Building Linux x86_64 packages (Docker)"
 ./scripts/package-linux.sh --arch x86_64 > /tmp/first-linux-build.log 2>&1 \
     || fail "Linux Docker build failed — see /tmp/first-linux-build.log"
 LINUX_DEB="dist/first-compiler-${VERSION}-Linux-x86_64.deb"
@@ -85,7 +86,7 @@ LINUX_ZIP="dist/first-compiler-${VERSION}-Linux-x86_64.zip"
 cp "$LINUX_DEB" docker/first-compiler-${VERSION}-Linux-x86_64.deb
 
 # ── 5. Ubuntu 22.04 verification ─────────────────────────────────────────────
-step "5/8  Linux verification: Ubuntu 22.04"
+step "5/9  Linux verification: Ubuntu 22.04"
 docker run --rm --platform linux/amd64 \
   -v "$(pwd)/docker/first-compiler-${VERSION}-Linux-x86_64.deb:/tmp/first.deb" \
   -v "$(pwd)/docker/test-programs:/test-programs" \
@@ -103,7 +104,7 @@ grep "Results:" /tmp/first-ubuntu22-test.log
 pass "Ubuntu 22.04 passed"
 
 # ── 6. Debian 12 verification ─────────────────────────────────────────────────
-step "6/8  Linux verification: Debian 12"
+step "6/9  Linux verification: Debian 12"
 docker run --rm --platform linux/amd64 \
   -v "$(pwd)/docker/first-compiler-${VERSION}-Linux-x86_64.deb:/tmp/first.deb" \
   -v "$(pwd)/docker/test-programs:/test-programs" \
@@ -121,7 +122,7 @@ pass "Debian 12 passed"
 rm -f "docker/first-compiler-${VERSION}-Linux-x86_64.deb"
 
 # ── 7. Commit + tag + push ───────────────────────────────────────────────────
-step "7/8  Committing, tagging, pushing"
+step "7/9  Committing, tagging, pushing"
 git add CMakeLists.txt fir.json homebrew/first-compiler.rb src/main.cpp scripts/install-linux.sh 2>/dev/null || true
 git diff --cached --quiet && echo "  (no version changes to commit)" || \
     git commit -m "Bump version to ${VERSION}"
@@ -131,7 +132,7 @@ git push origin "v${VERSION}"
 pass "Pushed main + tag v${VERSION}"
 
 # ── 8. GitHub release ────────────────────────────────────────────────────────
-step "8/8  Creating GitHub release v${VERSION}"
+step "8/9  Creating GitHub release v${VERSION}"
 NOTES_FILE="$(mktemp)"
 # Pull release notes from CHANGELOG.md if present
 if grep -q "## \[${VERSION}\]" CHANGELOG.md 2>/dev/null; then
@@ -159,6 +160,25 @@ gh release upload "v${VERSION}" \
 
 rm -f "$NOTES_FILE"
 pass "Release published: https://github.com/akkeshavan/first/releases/tag/v${VERSION}"
+
+# ── 9. Push Homebrew tap ──────────────────────────────────────────────────────
+step "9/9  Pushing Homebrew formula to akkeshavan/homebrew-first"
+TAP_REPO="${HOME}/homebrew-first"
+if [[ ! -d "$TAP_REPO/.git" ]]; then
+    fail "Homebrew tap repo not found at $TAP_REPO — clone it first:
+  git clone git@github.com:akkeshavan/homebrew-first.git ~/homebrew-first"
+fi
+cp homebrew/first-compiler.rb "$TAP_REPO/first-compiler.rb"
+cd "$TAP_REPO"
+git add first-compiler.rb
+if git diff --cached --quiet; then
+    echo "  (formula already up to date)"
+else
+    git commit -m "Release v${VERSION}: update url and sha256 for pre-built binary"
+    git push origin main
+    pass "Pushed formula to akkeshavan/homebrew-first"
+fi
+cd "$PROJECT"
 
 echo ""
 echo "══════════════════════════════════════════════"
