@@ -449,9 +449,12 @@
                         } else if (cname == "Prop") {
                             p.kind = ast::GenericParamKind::PropSort;
                         } else if (cname == "Type") {
-                            // T: Type u — optional universe level; treated as unconstrained T
+                            // T: Type u — optional universe level; store for consistency checks
                             if (current().kind == TokenKind::Identifier ||
-                                current().kind == TokenKind::IntLiteral) advance();
+                                current().kind == TokenKind::IntLiteral) {
+                                p.universeLevel = current().lexeme;
+                                advance();
+                            }
                         } else {
                             p.constraint = cname;
                         }
@@ -944,9 +947,12 @@
                     } else if (cname == "Prop") {
                         p.kind = ast::GenericParamKind::PropSort;
                     } else if (cname == "Type") {
-                        // T: Type u — optional universe level; treated as unconstrained T
+                        // T: Type u — optional universe level; store for consistency checks
                         if (current().kind == TokenKind::Identifier ||
-                            current().kind == TokenKind::IntLiteral) advance();
+                            current().kind == TokenKind::IntLiteral) {
+                            p.universeLevel = current().lexeme;
+                            advance();
+                        }
                     } else {
                         p.constraint = cname;
                     }

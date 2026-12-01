@@ -28,7 +28,8 @@ enum class GenericParamKind {
 // Generic parameter with optional interface constraint (e.g. T : Eq) or Scala-like kind (e.g. F<_>, F<_, _>)
 struct GenericParam {
     std::string name;
-    std::string constraint;  // interface name when kind is Star; empty when higher-kinded or Univ
+    std::string constraint;    // interface name when kind is Star; empty when higher-kinded or Univ
+    std::string universeLevel; // numeric level or variable name when T: Type N (empty = unconstrained)
     GenericParamKind kind = GenericParamKind::Star;
     // For higher-kinded params: number of type arguments (F<_> => 1, F<_, _> => 2). Default 1.
     int kindArity = 1;
