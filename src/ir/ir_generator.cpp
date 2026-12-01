@@ -22,10 +22,20 @@
 #include <llvm/IR/DataLayout.h>
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/raw_ostream.h>
+#include <llvm/Config/llvm-config.h>
 #include <iostream>
 
 namespace first {
 namespace ir {
+
+// hasTerminator() was added in LLVM 16; on LLVM 15 getTerminator() returns nullptr for empty blocks.
+static inline bool bbHasTerminator(llvm::BasicBlock* bb) {
+#if LLVM_VERSION_MAJOR >= 16
+    return bb->hasTerminator();
+#else
+    return bb->getTerminator() != nullptr;
+#endif
+}
 
 // Keep this in sync with FIRST_ARRAY_MAGIC in runtime/stdlib.cpp
 static constexpr int64_t kFirstArrayMagic = 0x4652535441525259LL; // "FRSTARRY"
@@ -4136,7 +4146,7 @@ void IRGenerator::generateIfStmt(ast::IfStmt* stmt) {
     builder_->SetInsertPoint(thenBB);
     generateStatement(stmt->getThenBranch());
     // If then branch doesn't terminate (no return), branch to merge
-    if (!thenBB->hasTerminator()) {
+    if (!bbHasTerminator(thenBB)) {
         builder_->CreateBr(mergeBB);
     }
 
@@ -4145,7 +4155,7 @@ void IRGenerator::generateIfStmt(ast::IfStmt* stmt) {
         builder_->SetInsertPoint(elseBB);
         generateStatement(stmt->getElseBranch());
         // If else branch doesn't terminate, branch to merge
-        if (!elseBB->hasTerminator()) {
+        if (!bbHasTerminator(elseBB)) {
             builder_->CreateBr(mergeBB);
         }
     }
@@ -4938,7 +4948,7 @@ llvm::Value* IRGenerator::evaluateIfExpr(ast::IfExpr* expr) {
     if (!thenVal) return nullptr;
     // then branch may contain nested control flow that changes the insert block
     llvm::BasicBlock* thenSourceBB = builder_->GetInsertBlock();
-    if (!thenSourceBB->hasTerminator()) {
+    if (!bbHasTerminator(thenSourceBB)) {
         builder_->CreateBr(mergeBB);
     }
     builder_->SetInsertPoint(elseBB);
@@ -4947,7 +4957,7 @@ llvm::Value* IRGenerator::evaluateIfExpr(ast::IfExpr* expr) {
     // When else branch is another if (else-if), the insert point is the inner merge block,
     // not elseBB. The phi must get the else value from the block that actually flows to mergeBB.
     llvm::BasicBlock* elseSourceBB = builder_->GetInsertBlock();
-    if (!elseSourceBB->hasTerminator()) {
+    if (!bbHasTerminator(elseSourceBB)) {
         builder_->CreateBr(mergeBB);
     }
     builder_->SetInsertPoint(mergeBB);
@@ -5953,7 +5963,7 @@ llvm::Function* IRGenerator::generateClosureFunction(ast::LambdaExpr* expr,
     // Add default return if function is non-void and no return statement
     if (!returnType->isVoidTy()) {
         llvm::BasicBlock* currentBB = builder_->GetInsertBlock();
-        if (currentBB && !currentBB->hasTerminator()) {
+        if (currentBB && !bbHasTerminator(currentBB)) {
             // No return statement - add default return
             llvm::Value* defaultRet = getDefaultValue(returnType);
             builder_->CreateRet(defaultRet);
@@ -6698,7 +6708,7 @@ void IRGenerator::generateSelectStmt(ast::SelectStmt* stmt) {
         builder_->CreateCondBr(isNeg, elseBB, dispatchBB);
         builder_->SetInsertPoint(elseBB);
         if (elseBranch->getStatement()) generateStatement(elseBranch->getStatement());
-        if (!builder_->GetInsertBlock()->hasTerminator()) builder_->CreateBr(doneBB);
+        if (!bbHasTerminator(builder_->GetInsertBlock())) builder_->CreateBr(doneBB);
     } else {
         builder_->CreateBr(dispatchBB);
     }
@@ -6734,7 +6744,7 @@ void IRGenerator::generateSelectStmt(ast::SelectStmt* stmt) {
             builder_->CreateAlignedStore(val, existing, llvm::Align(8));
         }
         if (branch->getStatement()) generateStatement(branch->getStatement());
-        if (!builder_->GetInsertBlock()->hasTerminator()) builder_->CreateBr(doneBB);
+        if (!bbHasTerminator(builder_->GetInsertBlock())) builder_->CreateBr(doneBB);
     }
 
     builder_->SetInsertPoint(doneBB);
@@ -6753,12 +6763,12 @@ void IRGenerator::generateLoopStmt(ast::LoopStmt* stmt) {
     for (const auto& s : stmt->getBody()) {
         generateStatement(s.get());
         // If the last statement terminated the block (e.g. break), stop.
-        if (builder_->GetInsertBlock()->hasTerminator()) break;
+        if (bbHasTerminator(builder_->GetInsertBlock())) break;
     }
     loopExitBlocks_.pop_back();
 
     // If the body didn't terminate (no break), branch back to header.
-    if (!builder_->GetInsertBlock()->hasTerminator()) {
+    if (!bbHasTerminator(builder_->GetInsertBlock())) {
         builder_->CreateBr(headerBB);
     }
 
@@ -7272,12 +7282,16 @@ void IRGenerator::visitImportDecl(ast::ImportDecl* node) {
         if (importedModule) {
             // Generate external declarations based on import kind
             if (kind == ast::ImportDecl::ImportKind::All) {
-                // Import all: declare every function and interaction so calls (e.g. optionMap, some) resolve
+                // Only create ExternalLinkage declarations for exported symbols.
+                // Non-exported helpers have InternalLinkage in their module's IR; creating
+                // an ExternalLinkage declaration here would leave the symbol unresolved after
+                // llvm::Linker::linkInModule merges the module (internal symbols can't satisfy
+                // external references in the destination module).
                 for (const auto& func : importedModule->getFunctions()) {
-                    if (func) generateExternalDeclaration(func->getName(), moduleName);
+                    if (func && func->isExported()) generateExternalDeclaration(func->getName(), moduleName);
                 }
                 for (const auto& interaction : importedModule->getInteractions()) {
-                    if (interaction) generateExternalDeclaration(interaction->getName(), moduleName);
+                    if (interaction && interaction->isExported()) generateExternalDeclaration(interaction->getName(), moduleName);
                 }
             } else if (kind == ast::ImportDecl::ImportKind::Specific) {
                 // Import specific symbols
