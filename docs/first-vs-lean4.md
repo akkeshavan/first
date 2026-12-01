@@ -295,6 +295,22 @@ Both languages share many tactic names (a consequence of First borrowing from Le
 
 ---
 
+## Classical logic axioms
+
+Both languages provide non-constructive axioms beyond the core type theory. In First, import `lib/Classical.first`:
+
+| Axiom | First | Lean 4 |
+|-------|-------|--------|
+| Excluded middle | `classical_em<P>() -> Or<P, Not<P>>` | `Classical.em : ∀ p, p ∨ ¬p` |
+| Double negation | `by_contradiction<P>(h: Not<Not<P>>) -> P` | `Classical.byContradiction` |
+| Function extensionality | `funext<A,B>(f, g, h: function(A)->Bool) -> Eq(f, g)` | `funext : (∀ x, f x = g x) → f = g` |
+| Propositional extensionality | `propext<P,Q>(h: Iff<P,Q>) -> Eq(P, Q)` | `propext : (p ↔ q) → p = q` |
+| Choice | `classical_choice<A>(h: Nonempty<A>) -> A` | `Classical.choice` |
+
+**Limitation:** First's `funext` takes `function(A)->Bool` as the pointwise-equality proof, because First lacks value-level `∀` as a type. Lean 4's `funext` takes `∀ x, f x = g x` — a dependent function type. The semantic intent is the same; First's encoding is less precise.
+
+---
+
 ## Standard library
 
 | Area | First (`lib/`) | Lean 4 (Mathlib) |
@@ -360,7 +376,8 @@ Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting
 4. **Refinement types**: `{x: T | predicate}` with call-site checking — Lean uses subtypes `{x : T // P x}` which require explicit proofs.
 5. **`interaction` for effects**: instead of monadic `do`-notation, side-effecting code is a different declaration kind.
 6. **Simpler universe system**: no universe variables in user code; `Univ` is an internal kind.
-7. **`fir` package manager**: JSON-based manifest, no DSL.
+7. **`decreasing` termination annotation**: `total function f(n: Int) -> T { decreasing(n); ... }` — Lean 4 uses `termination_by n`. First's annotation is explicit and numeric; Lean 4's supports arbitrary `WellFoundedRelation` and automatic structural termination.
+8. **`fir` package manager**: JSON-based manifest, no DSL.
 8. **User-defined tactics as tactic sequences**: `tactic Name { body; }` declarations that are exported/imported via the module system. Simpler than Lean 4's macro system but covers the main use case of reusable, community-extensible tactics.
 9. **Compile-time macros written in First**: `macro name($x) -> Syntax { body }` declarations let users write compile-time code transformations in ordinary First. The `Syntax` ADT (`SAtom | SInt | SNode(tag, children) | …`) is a First type; `quote { }` / `$splice` are the quasiquote operators. Macros run before type-checking and splice back AST fragments. Simpler than Lean 4's elaborator extension but covers syntactic macro use cases without requiring a meta-language.
 
