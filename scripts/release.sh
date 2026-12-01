@@ -7,13 +7,13 @@
 # What it does (in order):
 #   1. Bump version in CMakeLists.txt, fir.json, homebrew formula, src/main.cpp
 #   2. Build macOS package (cpack on current build/)
-#   3. Run macOS install verification (brew uninstall + reinstall from HEAD + test)
+#   3. Patch Homebrew formula url + sha256 for new release
 #   4. Build Linux x86_64 packages via Docker
 #   5. Run Linux install verification on Ubuntu 22.04 (Docker)
 #   6. Run Linux install verification on Debian 12 (Docker)
 #   7. Commit version bump + push + tag
 #   8. Create GitHub release with all packages
-#   9. Push updated formula to akkeshavan/homebrew-first tap on GitHub
+#   9. macOS install verification (brew install stable) + push Homebrew tap
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -58,20 +58,15 @@ MAC_ZIP="$(ls dist/first-compiler-${VERSION}-Darwin-*.zip 2>/dev/null | head -1)
 MAC_PKG="$(ls dist/first-compiler-${VERSION}-Darwin-*.pkg 2>/dev/null | head -1)"
 [[ -f "$MAC_TGZ" ]] && pass "macOS tar.gz: $MAC_TGZ" || fail "macOS tar.gz not found"
 
-# ── 3. macOS install verification ────────────────────────────────────────────
-step "3/9  macOS install verification (brew install stable $VERSION)"
-# Update the formula's url/sha256 for the new release before testing
+# ── 3. Patch Homebrew formula ─────────────────────────────────────────────────
+step "3/9  Patching Homebrew formula url + sha256"
+# Compute sha256 of the macOS tarball we just built
 MAC_SHA256="$(shasum -a 256 "$MAC_TGZ" | awk '{print $1}')"
 sed -i.bak \
   -e "s|releases/download/v[0-9.]*/first-compiler-[0-9.]*-Darwin-arm64.tar.gz|releases/download/v${VERSION}/first-compiler-${VERSION}-Darwin-arm64.tar.gz|g" \
   -e "s/sha256 \"[a-f0-9]\{64\}\"/sha256 \"${MAC_SHA256}\"/" \
   homebrew/first-compiler.rb && rm homebrew/first-compiler.rb.bak
-cp homebrew/first-compiler.rb \
-  "$(brew --repo akkeshavan/first)/Formula/first-compiler.rb" 2>/dev/null || true
-brew uninstall first-compiler 2>/dev/null || true
-brew install akkeshavan/first/first-compiler > /tmp/first-brew.log 2>&1 || fail "brew install failed"
-bash docker/test-programs/run-tests.sh || fail "macOS verification failed"
-pass "macOS: 22/22"
+pass "Formula url → v${VERSION}, sha256 → ${MAC_SHA256:0:16}…"
 
 # ── 4. Linux x86_64 packages ─────────────────────────────────────────────────
 step "4/9  Building Linux x86_64 packages (Docker)"
@@ -161,8 +156,18 @@ gh release upload "v${VERSION}" \
 rm -f "$NOTES_FILE"
 pass "Release published: https://github.com/akkeshavan/first/releases/tag/v${VERSION}"
 
-# ── 9. Push Homebrew tap ──────────────────────────────────────────────────────
-step "9/9  Pushing Homebrew formula to akkeshavan/homebrew-first"
+# ── 9. macOS install verification + push Homebrew tap ────────────────────────
+step "9/9  macOS install verification + pushing Homebrew tap"
+# Now the GitHub release exists — brew install can download the tarball
+cp homebrew/first-compiler.rb \
+  "$(brew --repo akkeshavan/first)/Formula/first-compiler.rb" 2>/dev/null || true
+brew uninstall --force first-compiler 2>/dev/null || true
+brew install akkeshavan/first/first-compiler > /tmp/first-brew.log 2>&1 \
+    || { cat /tmp/first-brew.log; fail "brew install failed"; }
+bash docker/test-programs/run-tests.sh || fail "macOS verification failed"
+pass "macOS install verified"
+
+# Push updated formula to the tap repo on GitHub
 TAP_REPO="${HOME}/homebrew-first"
 if [[ ! -d "$TAP_REPO/.git" ]]; then
     fail "Homebrew tap repo not found at $TAP_REPO — clone it first:
