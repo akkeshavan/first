@@ -976,6 +976,36 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                 "Duplicate variable declaration: " + varDecl->getName()
             );
         }
+    } else if (auto* sigma = dynamic_cast<ast::SigmaDestructStmt*>(stmt)) {
+        // let (a, b) = pair_expr  →  a: fst-type, b: snd-type
+        ast::Type* initType = inferType(sigma->getInitializer());
+        auto* depPair = initType ? dynamic_cast<ast::DependentPairType*>(initType) : nullptr;
+        if (!depPair) {
+            errorReporter_.error(sigma->getLocation(),
+                "sigma destructuring requires a dependent pair type, got: " +
+                (initType ? typeToString(initType) : "unknown"));
+            return;
+        }
+        // Bind first component
+        auto fstType = copyType(depPair->getVarType());
+        if (fstType) {
+            auto fstSym = std::make_unique<VariableSymbol>(
+                sigma->getFstName(), sigma->getLocation(),
+                std::move(fstType), false);
+            if (!symbolTable_.insert(std::move(fstSym)))
+                errorReporter_.error(sigma->getLocation(),
+                    "Duplicate variable: " + sigma->getFstName());
+        }
+        // Bind second component
+        auto sndType = copyType(depPair->getBodyType());
+        if (sndType) {
+            auto sndSym = std::make_unique<VariableSymbol>(
+                sigma->getSndName(), sigma->getLocation(),
+                std::move(sndType), false);
+            if (!symbolTable_.insert(std::move(sndSym)))
+                errorReporter_.error(sigma->getLocation(),
+                    "Duplicate variable: " + sigma->getSndName());
+        }
     } else if (auto* retStmt = dynamic_cast<ast::ReturnStmt*>(stmt)) {
         if (retStmt->getValue()) {
             ast::Type* valueType = inferType(retStmt->getValue());
@@ -4921,7 +4951,7 @@ std::unique_ptr<ast::Type> TypeChecker::resolveParameterizedType(ast::Parameteri
         return nullptr;
     }
     // Type-level function expansion: typefun Foo<n: Int> = SomeType<n>
-    // Expand Foo<5> → SomeType<5> by substituting nat arguments into body.
+    // Expand Foo<5> → SomeType<5> (concrete) or Foo<m> → SomeType<m> (symbolic).
     {
         auto tfit = typeFunDecls_.find(baseName);
         if (tfit != typeFunDecls_.end()) {
@@ -4929,17 +4959,34 @@ std::unique_ptr<ast::Type> TypeChecker::resolveParameterizedType(ast::Parameteri
             ast::Type* body = tfit->second.body;
             if (body) {
                 std::map<std::string, int64_t> natSubst;
+                std::map<std::string, std::string> symSubst;
                 for (size_t i = 0; i < natParams.size() && i < typeArgs.size(); ++i) {
                     if (typeArgs[i]) {
                         auto* g = dynamic_cast<ast::GenericType*>(typeArgs[i].get());
                         if (g) {
                             int64_t v = evalNat(g->getName(), {});
-                            if (v >= 0) natSubst[natParams[i]] = v;
+                            if (v >= 0) {
+                                natSubst[natParams[i]] = v;
+                            } else {
+                                // Symbolic: nat variable or expression — substitute by name
+                                const std::string& gname = g->getName();
+                                if (gname.size() >= 9 &&
+                                    (gname.substr(0, 9) == "$nat_var:" ||
+                                     gname.substr(0, 9) == "$nat_ref:")) {
+                                    symSubst[natParams[i]] = gname.substr(9);
+                                }
+                            }
                         }
                     }
                 }
-                auto expanded = applyNatSubst(body, natSubst);
-                if (expanded) return expanded;
+                if (!natSubst.empty()) {
+                    auto expanded = applyNatSubst(body, natSubst);
+                    if (expanded) return expanded;
+                }
+                if (!symSubst.empty()) {
+                    auto expanded = applySymbolicNatSubst(body, symSubst);
+                    if (expanded) return expanded;
+                }
                 return copyType(body);
             }
         }

@@ -1,0 +1,9 @@
+import * "Vec"
+import * "Prelude"
+import * "Array"
+
+function sigmaLetDestruct() -> Int {
+  let p = mkSigma(42, "hello");
+  let (n, s) = p;
+  return n;
+}

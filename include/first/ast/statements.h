@@ -206,6 +206,32 @@ public:
     std::string getNodeType() const override { return "BreakStmt"; }
 };
 
+// Sigma type destructuring: let (a, b) = pair_expr
+// Desugars to: let a = projFst(pair); let b = projSnd(pair)
+class SigmaDestructStmt : public Stmt {
+public:
+    SigmaDestructStmt(const SourceLocation& location,
+                      const std::string& fstName,
+                      const std::string& sndName,
+                      std::unique_ptr<Expr> initializer)
+        : Stmt(location), fstName_(fstName), sndName_(sndName),
+          initializer_(std::move(initializer)) {}
+
+    const std::string& getFstName() const { return fstName_; }
+    const std::string& getSndName() const { return sndName_; }
+    Expr* getInitializer() const { return initializer_.get(); }
+
+    void accept(ASTVisitor& visitor) override {
+        visitor.visitSigmaDestructStmt(this);
+    }
+    std::string getNodeType() const override { return "SigmaDestructStmt"; }
+
+private:
+    std::string fstName_;
+    std::string sndName_;
+    std::unique_ptr<Expr> initializer_;
+};
+
 // decreasing(expr) — termination measure for 'total function'
 class DecreasingStmt : public Stmt {
 public:

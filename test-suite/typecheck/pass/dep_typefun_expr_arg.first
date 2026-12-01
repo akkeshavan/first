@@ -1,0 +1,14 @@
+import * "Vec"
+import * "Prelude"
+import * "Array"
+
+typefun Buf<n> = Vec<Int, n>;
+
+function allocBuf(size: Int) -> Buf<size> {
+  return replicate(size, 0);
+}
+
+function test() -> Int {
+  let b: Buf<3> = allocBuf(3);
+  return arrayLength(b);
+}

@@ -95,6 +95,7 @@ public:
     virtual void visitEqType(class EqType* node) {}
 
     // Statement nodes
+    virtual void visitSigmaDestructStmt(class SigmaDestructStmt* node) { (void)node; }
     virtual void visitVariableDecl(VariableDecl* node) {}
     virtual void visitReturnStmt(ReturnStmt* node) {}
     virtual void visitExprStmt(ExprStmt* node) {}

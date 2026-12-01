@@ -2925,6 +2925,27 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
         return builder_->CreateCall(flen, {args[0], zero}, "arraylen");
     }
 
+    // Sigma type intrinsics: mkSigma(a, b) → struct{A,B}; projFst(p) → p.0; projSnd(p) → p.1
+    if (funcName == "mkSigma" && args.size() == 2) {
+        llvm::Value* fst = args[0];
+        llvm::Value* snd = args[1];
+        llvm::StructType* sty = llvm::StructType::get(context_, {fst->getType(), snd->getType()});
+        llvm::Value* s = llvm::UndefValue::get(sty);
+        s = builder_->CreateInsertValue(s, fst, {0u}, "sigma.fst");
+        s = builder_->CreateInsertValue(s, snd, {1u}, "sigma.snd");
+        return s;
+    }
+    if (funcName == "projFst" && args.size() == 1) {
+        llvm::Value* p = args[0];
+        if (!p || !p->getType()->isAggregateType()) return p;
+        return builder_->CreateExtractValue(p, {0u}, "proj.fst");
+    }
+    if (funcName == "projSnd" && args.size() == 1) {
+        llvm::Value* p = args[0];
+        if (!p || !p->getType()->isAggregateType()) return p;
+        return builder_->CreateExtractValue(p, {1u}, "proj.snd");
+    }
+
     // Helper to resolve array metadata from an array value (e.g. args[0])
     auto resolveArrayMetadata = [this](llvm::Value* arrayVal) -> std::pair<llvm::AllocaInst*, int64_t> {
         auto it = arrayMetadata_.find(arrayVal);
@@ -3740,7 +3761,25 @@ void IRGenerator::generateStatement(ast::Stmt* stmt) {
         generateLoopStmt(loopStmt);
     } else if (auto* breakStmt = dynamic_cast<ast::BreakStmt*>(stmt)) {
         generateBreakStmt(breakStmt);
+    } else if (auto* sigmaDestruct = dynamic_cast<ast::SigmaDestructStmt*>(stmt)) {
+        generateSigmaDestructStmt(sigmaDestruct);
     }
+}
+
+void IRGenerator::generateSigmaDestructStmt(ast::SigmaDestructStmt* stmt) {
+    llvm::Value* pairVal = evaluateExpr(stmt->getInitializer());
+    if (!pairVal || !pairVal->getType()->isAggregateType()) return;
+    // The pair is a struct { A; B }; extract each field via ExtractValue.
+    llvm::Value* fstVal = builder_->CreateExtractValue(pairVal, {0u}, "sigma.fst");
+    llvm::Value* sndVal = builder_->CreateExtractValue(pairVal, {1u}, "sigma.snd");
+    llvm::AllocaInst* fstAlloca = builder_->CreateAlloca(
+        fstVal->getType(), nullptr, stmt->getFstName());
+    builder_->CreateStore(fstVal, fstAlloca);
+    setVariable(stmt->getFstName(), fstAlloca, fstVal->getType());
+    llvm::AllocaInst* sndAlloca = builder_->CreateAlloca(
+        sndVal->getType(), nullptr, stmt->getSndName());
+    builder_->CreateStore(sndVal, sndAlloca);
+    setVariable(stmt->getSndName(), sndAlloca, sndVal->getType());
 }
 
 void IRGenerator::generateVariableDecl(ast::VariableDecl* stmt) {

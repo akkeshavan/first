@@ -104,6 +104,7 @@
 
      // Statements
      std::unique_ptr<ast::Stmt> parseStatement();
+     std::unique_ptr<ast::Stmt> parseSigmaDestructStmt();
      std::unique_ptr<ast::ForInStmt> parseForInStmt();
      std::unique_ptr<ast::VariableDecl> parseVarDecl();
      std::unique_ptr<ast::ReturnStmt> parseReturnStmt();

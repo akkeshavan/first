@@ -2119,8 +2119,14 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
      case TokenKind::KwFor:
          return parseForInStmt();
      case TokenKind::KwLet:
-     case TokenKind::KwVar:
+     case TokenKind::KwVar: {
+         // Peek: `let (ident, ident) = expr` → sigma destructuring
+         if (current().kind == TokenKind::KwLet &&
+             tokens_.lookahead(1).kind == TokenKind::LParen) {
+             return parseSigmaDestructStmt();
+         }
          return parseVarDecl();
+     }
      case TokenKind::KwReturn:
          return parseReturnStmt();
      case TokenKind::KwLoop:  // reserved; also handled as contextual identifier below
@@ -2232,6 +2238,48 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
         return nullptr;
     }
      }
+ }
+
+ std::unique_ptr<ast::Stmt> FirstParser::parseSigmaDestructStmt() {
+     // Syntax: let (fst, snd) = expr;
+     SourceLocation loc = current().loc;
+     advance(); // consume 'let'
+     advance(); // consume '('
+     if (current().kind != TokenKind::Identifier) {
+         reportSyntaxError("expected identifier in sigma destructuring");
+         return nullptr;
+     }
+     std::string fstName = current().lexeme;
+     advance();
+     if (current().kind != TokenKind::Comma) {
+         reportSyntaxError("expected ',' in sigma destructuring");
+         return nullptr;
+     }
+     advance(); // consume ','
+     if (current().kind != TokenKind::Identifier) {
+         reportSyntaxError("expected identifier in sigma destructuring");
+         return nullptr;
+     }
+     std::string sndName = current().lexeme;
+     advance();
+     if (current().kind != TokenKind::RParen) {
+         reportSyntaxError("expected ')' in sigma destructuring");
+         return nullptr;
+     }
+     advance(); // consume ')'
+     if (current().kind != TokenKind::OpAssign) {
+         reportSyntaxError("expected '=' in sigma destructuring");
+         return nullptr;
+     }
+     advance(); // consume '='
+     auto init = parseExpression();
+     if (!init) {
+         reportSyntaxError("expected expression in sigma destructuring");
+         return nullptr;
+     }
+     if (current().kind == TokenKind::Semicolon) advance();
+     return std::make_unique<ast::SigmaDestructStmt>(
+         loc, fstName, sndName, std::move(init));
  }
 
  std::unique_ptr<ast::VariableDecl> FirstParser::parseVarDecl() {

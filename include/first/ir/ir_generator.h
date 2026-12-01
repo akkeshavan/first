@@ -209,6 +209,7 @@ private:
 
     // Statement generation helpers
     void generateStatement(ast::Stmt* stmt);
+    void generateSigmaDestructStmt(ast::SigmaDestructStmt* stmt);
     void generateVariableDecl(ast::VariableDecl* stmt);
     void generateReturnStmt(ast::ReturnStmt* stmt);
     void generateExprStmt(ast::ExprStmt* stmt);
