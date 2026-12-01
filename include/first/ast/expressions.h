@@ -601,7 +601,41 @@ struct TacticNode {
         Polyrith,     // polyrith — polynomial arithmetic via Groebner basis oracle
         FunProp,      // fun_prop — function property oracle (continuity, measurability, etc.)
         GCongr,       // gcongr — generalized congruence oracle
-        UserDefined   // user-defined tactic: names[0] = tactic name, resolved at type-check time
+        UserDefined,  // user-defined tactic: names[0] = tactic name, resolved at type-check time
+        // Hypothesis management
+        Clear,        // clear h — remove hypothesis from context
+        Revert,       // revert x — move hypothesis/variable back into goal
+        Generalize,   // generalize h : e = x — replace expression with fresh variable
+        Subst,        // subst h — substitute variable equality from hypothesis
+        RenameI,      // rename_i x — rename auto-generated inaccessible hypothesis
+        Replace,      // replace h with : T := e — replace hypothesis with new type
+        // Rewriting control
+        RwAt,         // rw [h] at hyp / rw [h] at * — rewrite inside a hypothesis
+        SimpOnly,     // simp only [h1, h2] — simp restricted to explicit lemma list
+        SimpAt,       // simp at h / simp at * — simp targeting specific hypothesis
+        SimpAll,      // simp_all — simp goal + all hypotheses simultaneously
+        Unfold,       // unfold f — unfold definition of f in the goal
+        Delta,        // delta f — delta reduction (unfold by definition)
+        Change,       // change T — change goal to definitionally equal type T
+        Conv,         // conv => { ... } — focused rewriting inside a subterm
+        // Pattern matching
+        RCases,       // rcases h with (a, b) — deep nested pattern matching on hypothesis
+        RIntro,       // rintro (a, b) — intro with immediate destructuring
+        // Goal management
+        AllGoals,     // all_goals { t } — apply tactic to every open goal
+        AnyGoals,     // any_goals { t } — apply tactic to any goal that accepts it
+        Case,         // case name => { t } — select a named subgoal by name
+        Done,         // done — assert all goals are closed (error if any remain)
+        Skip,         // skip — no-op tactic (useful in combinators)
+        // Numeric / cast tactics
+        Zify,         // zify — convert Nat goals to Int
+        PushCast,     // push_cast — push coercions inward
+        PullCast,     // pull_cast — pull coercions outward
+        ModCast,      // mod_cast — simplify goals with modular casts
+        LinearComb,   // linear_combination e — close with explicit linear combination certificate
+        FinCases,     // fin_cases x — enumerate all cases of a Fin n variable
+        IntervalCases,// interval_cases x — case-split over a ≤ x ≤ b
+        NativeDecide  // native_decide — decide via native compiled code (fast path)
     };
     Kind kind = Kind::Refl;
     SourceLocation loc;

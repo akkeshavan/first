@@ -3789,9 +3789,22 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
                 if (current().kind == TokenKind::Comma) advance();
             }
             expect(TokenKind::RBracket, "expected ']' after rewrite lemmas");
-        } else if (current().kind == TokenKind::Identifier) {
+        } else if (current().kind == TokenKind::Identifier &&
+                   current().lexeme != "at") {
             t.rwLemmas.push_back(current().lexeme);
             advance();
+        }
+        // rw [...] at h / rw [...] at *
+        if (current().kind == TokenKind::Identifier && current().lexeme == "at") {
+            advance(); // consume "at"
+            t.kind = ast::TacticNode::Kind::RwAt;
+            if (current().kind == TokenKind::OpMul) {
+                t.bindName = "*";
+                advance();
+            } else if (current().kind == TokenKind::Identifier) {
+                t.bindName = current().lexeme;
+                advance();
+            }
         }
     } else if (name == "have") {
         t.kind = ast::TacticNode::Kind::Have;
@@ -3810,15 +3823,59 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
         t.kind = ast::TacticNode::Kind::Show;
         t.type = parseType();
     } else if (name == "simp") {
-        t.kind = ast::TacticNode::Kind::Simp;
+        // simp [only] [lemmas] [at target]
+        bool only = false;
+        if (current().kind == TokenKind::Identifier && current().lexeme == "only") {
+            only = true;
+            advance(); // consume "only"
+        }
+        std::vector<std::string> lemmas;
         if (current().kind == TokenKind::LBracket) {
             advance(); // '['
+            while (current().kind == TokenKind::Identifier) {
+                lemmas.push_back(current().lexeme);
+                advance();
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            expect(TokenKind::RBracket, "expected ']' in simp");
+        }
+        bool hasAt = (current().kind == TokenKind::Identifier && current().lexeme == "at");
+        std::string atTarget;
+        if (hasAt) {
+            advance(); // consume "at"
+            if (current().kind == TokenKind::OpMul) {
+                atTarget = "*";
+                advance();
+            } else if (current().kind == TokenKind::Identifier) {
+                atTarget = current().lexeme;
+                advance();
+            } else {
+                atTarget = "*";
+            }
+        }
+        if (!hasAt && !only) {
+            t.kind = ast::TacticNode::Kind::Simp;
+            t.names = lemmas;
+        } else if (!hasAt && only) {
+            t.kind = ast::TacticNode::Kind::SimpOnly;
+            t.names = lemmas;
+        } else {
+            // simp [only] [lemmas] at target
+            t.kind = ast::TacticNode::Kind::SimpAt;
+            t.names = lemmas;
+            t.bindName = atTarget;
+            t.rwReverse = only; // repurpose: true = "only" flag for simp at
+        }
+    } else if (name == "simp_all") {
+        t.kind = ast::TacticNode::Kind::SimpAll;
+        if (current().kind == TokenKind::LBracket) {
+            advance();
             while (current().kind == TokenKind::Identifier) {
                 t.names.push_back(current().lexeme);
                 advance();
                 if (current().kind == TokenKind::Comma) advance();
             }
-            expect(TokenKind::RBracket, "expected ']' in simp");
+            expect(TokenKind::RBracket, "expected ']' in simp_all");
         }
     } else if (name == "ring") {
         t.kind = ast::TacticNode::Kind::Ring;
@@ -4020,6 +4077,250 @@ std::optional<ast::TacticNode> FirstParser::parseSingleTactic() {
             if (current().kind == TokenKind::Semicolon) advance();
         }
         if (!expect(TokenKind::RBrace, "expected '}' to close calc block")) return std::nullopt;
+    // ── New gap-closing tactics ───────────────────────────────────────────────
+    } else if (name == "clear") {
+        t.kind = ast::TacticNode::Kind::Clear;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "revert") {
+        t.kind = ast::TacticNode::Kind::Revert;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "generalize") {
+        t.kind = ast::TacticNode::Kind::Generalize;
+        // generalize h : e = x  or  generalize e = x
+        if (current().kind == TokenKind::Identifier &&
+            tokens_.lookahead(1).kind == TokenKind::Colon) {
+            t.bindName = current().lexeme;
+            advance(); // name
+            advance(); // ':'
+        }
+        t.term = parseExpression();
+        if (current().kind == TokenKind::OpAssign) {
+            advance(); // '='
+            if (current().kind == TokenKind::Identifier) {
+                t.names.push_back(current().lexeme);
+                advance();
+            }
+        }
+    } else if (name == "subst") {
+        t.kind = ast::TacticNode::Kind::Subst;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "subst_vars") {
+        t.kind = ast::TacticNode::Kind::Subst; // treat as subst with no args
+    } else if (name == "rename_i") {
+        t.kind = ast::TacticNode::Kind::RenameI;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "replace") {
+        t.kind = ast::TacticNode::Kind::Replace;
+        // replace h with : T := e   or   replace h : T := e
+        if (current().kind == TokenKind::Identifier) {
+            t.bindName = current().lexeme;
+            advance();
+            // skip optional "with"
+            if (current().kind == TokenKind::Identifier && current().lexeme == "with")
+                advance();
+        }
+        if (current().kind == TokenKind::Colon) {
+            advance();
+            t.type = parseType();
+        }
+        if (current().kind == TokenKind::OpAssign) {
+            advance();
+            t.term = parseExpression();
+        }
+    } else if (name == "unfold") {
+        t.kind = ast::TacticNode::Kind::Unfold;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+            if (current().kind == TokenKind::Comma) advance();
+        }
+    } else if (name == "delta") {
+        t.kind = ast::TacticNode::Kind::Delta;
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+            if (current().kind == TokenKind::Comma) advance();
+        }
+    } else if (name == "change") {
+        t.kind = ast::TacticNode::Kind::Change;
+        t.type = parseType();
+    } else if (name == "conv") {
+        t.kind = ast::TacticNode::Kind::Conv;
+        // conv => { ... }  or  conv { ... }
+        if (current().kind == TokenKind::OpFatArrow) advance(); // consume '=>'
+        if (current().kind == TokenKind::LBrace) {
+            advance();
+            while (current().kind != TokenKind::RBrace &&
+                   current().kind != TokenKind::EndOfFile) {
+                auto inner = parseSingleTactic();
+                if (!inner) { advance(); continue; }
+                t.subTactics.push_back(std::move(*inner));
+                if (current().kind == TokenKind::Semicolon) advance();
+            }
+            expect(TokenKind::RBrace, "expected '}' to close conv block");
+        }
+    } else if (name == "rcases") {
+        t.kind = ast::TacticNode::Kind::RCases;
+        // rcases h with (a, b, ...)  or  rcases h with a b
+        if (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme); // source hypothesis
+            advance();
+        }
+        if (current().kind == TokenKind::Identifier && current().lexeme == "with")
+            advance(); // consume "with"
+        if (current().kind == TokenKind::LParen) {
+            advance();
+            while (current().kind != TokenKind::RParen &&
+                   current().kind != TokenKind::EndOfFile) {
+                if (current().kind == TokenKind::Identifier) {
+                    t.names.push_back(current().lexeme);
+                    advance();
+                }
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            if (current().kind == TokenKind::RParen) advance();
+        } else {
+            while (current().kind == TokenKind::Identifier) {
+                t.names.push_back(current().lexeme);
+                advance();
+            }
+        }
+    } else if (name == "rintro" || name == "rintros") {
+        t.kind = ast::TacticNode::Kind::RIntro;
+        // rintro (a, b, ...)  or  rintro a b
+        if (current().kind == TokenKind::LParen) {
+            advance();
+            while (current().kind != TokenKind::RParen &&
+                   current().kind != TokenKind::EndOfFile) {
+                if (current().kind == TokenKind::Identifier) {
+                    t.names.push_back(current().lexeme);
+                    advance();
+                }
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            if (current().kind == TokenKind::RParen) advance();
+        } else {
+            while (current().kind == TokenKind::Identifier) {
+                t.names.push_back(current().lexeme);
+                advance();
+            }
+        }
+    } else if (name == "all_goals") {
+        t.kind = ast::TacticNode::Kind::AllGoals;
+        if (current().kind == TokenKind::LBrace) {
+            advance();
+            while (current().kind != TokenKind::RBrace &&
+                   current().kind != TokenKind::EndOfFile) {
+                auto inner = parseSingleTactic();
+                if (!inner) { advance(); continue; }
+                t.subTactics.push_back(std::move(*inner));
+                if (current().kind == TokenKind::Semicolon) advance();
+            }
+            expect(TokenKind::RBrace, "expected '}' to close all_goals block");
+        } else {
+            // all_goals without braces: single tactic
+            auto inner = parseSingleTactic();
+            if (inner) t.subTactics.push_back(std::move(*inner));
+        }
+    } else if (name == "any_goals") {
+        t.kind = ast::TacticNode::Kind::AnyGoals;
+        if (current().kind == TokenKind::LBrace) {
+            advance();
+            while (current().kind != TokenKind::RBrace &&
+                   current().kind != TokenKind::EndOfFile) {
+                auto inner = parseSingleTactic();
+                if (!inner) { advance(); continue; }
+                t.subTactics.push_back(std::move(*inner));
+                if (current().kind == TokenKind::Semicolon) advance();
+            }
+            expect(TokenKind::RBrace, "expected '}' to close any_goals block");
+        } else {
+            auto inner = parseSingleTactic();
+            if (inner) t.subTactics.push_back(std::move(*inner));
+        }
+    } else if (name == "case") {
+        t.kind = ast::TacticNode::Kind::Case;
+        // case name => { tactics }
+        while (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+            if (current().kind != TokenKind::Identifier) break;
+        }
+        if (current().kind == TokenKind::OpFatArrow) advance(); // consume '=>'
+        if (current().kind == TokenKind::LBrace) {
+            advance();
+            while (current().kind != TokenKind::RBrace &&
+                   current().kind != TokenKind::EndOfFile) {
+                auto inner = parseSingleTactic();
+                if (!inner) { advance(); continue; }
+                t.subTactics.push_back(std::move(*inner));
+                if (current().kind == TokenKind::Semicolon) advance();
+            }
+            expect(TokenKind::RBrace, "expected '}' to close case block");
+        }
+    } else if (name == "done") {
+        t.kind = ast::TacticNode::Kind::Done;
+    } else if (name == "skip") {
+        t.kind = ast::TacticNode::Kind::Skip;
+    } else if (name == "zify") {
+        t.kind = ast::TacticNode::Kind::Zify;
+        if (current().kind == TokenKind::LBracket) {
+            advance();
+            while (current().kind == TokenKind::Identifier) {
+                t.names.push_back(current().lexeme);
+                advance();
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            expect(TokenKind::RBracket, "expected ']' in zify");
+        }
+    } else if (name == "push_cast") {
+        t.kind = ast::TacticNode::Kind::PushCast;
+        if (current().kind == TokenKind::LBracket) {
+            advance();
+            while (current().kind == TokenKind::Identifier) {
+                t.names.push_back(current().lexeme);
+                advance();
+                if (current().kind == TokenKind::Comma) advance();
+            }
+            expect(TokenKind::RBracket, "expected ']' in push_cast");
+        }
+    } else if (name == "pull_cast") {
+        t.kind = ast::TacticNode::Kind::PullCast;
+    } else if (name == "mod_cast") {
+        t.kind = ast::TacticNode::Kind::ModCast;
+    } else if (name == "linear_combination") {
+        t.kind = ast::TacticNode::Kind::LinearComb;
+        if (current().kind != TokenKind::Semicolon &&
+            current().kind != TokenKind::RBrace &&
+            current().kind != TokenKind::EndOfFile) {
+            t.term = parseExpression();
+        }
+    } else if (name == "fin_cases") {
+        t.kind = ast::TacticNode::Kind::FinCases;
+        if (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "interval_cases") {
+        t.kind = ast::TacticNode::Kind::IntervalCases;
+        if (current().kind == TokenKind::Identifier) {
+            t.names.push_back(current().lexeme);
+            advance();
+        }
+    } else if (name == "native_decide") {
+        t.kind = ast::TacticNode::Kind::NativeDecide;
     } else {
         // Unknown name — treat as user-defined tactic; type checker will resolve
         advance(); // consume the name

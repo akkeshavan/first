@@ -501,6 +501,153 @@ std::string PrettyPrinter::formatTactic(const TacticNode& t) {
             return "calc { /* ... */ }";
         case K::UserDefined:
             return t.names.empty() ? "?" : t.names[0];
+        // Hypothesis management
+        case K::Clear: {
+            std::string s = "clear";
+            for (auto& n : t.names) s += " " + n;
+            return s;
+        }
+        case K::Revert: {
+            std::string s = "revert";
+            for (auto& n : t.names) s += " " + n;
+            return s;
+        }
+        case K::Generalize: {
+            std::string s = "generalize";
+            if (!t.bindName.empty()) s += " " + t.bindName + " :";
+            if (t.term) s += " " + formatExpr(t.term.get());
+            if (!t.names.empty()) s += " = " + t.names[0];
+            return s;
+        }
+        case K::Subst: {
+            std::string s = "subst";
+            for (auto& n : t.names) s += " " + n;
+            return s;
+        }
+        case K::RenameI: {
+            std::string s = "rename_i";
+            for (auto& n : t.names) s += " " + n;
+            return s;
+        }
+        case K::Replace: {
+            std::string s = "replace " + t.bindName;
+            if (t.type) s += " : " + formatType(t.type.get());
+            return s;
+        }
+        // Rewriting control
+        case K::RwAt: {
+            std::string s = "rw ";
+            if (t.rwReverse) s += "← ";
+            for (size_t i = 0; i < t.rwLemmas.size(); ++i) {
+                if (i) s += ", ";
+                s += t.rwLemmas[i];
+            }
+            if (!t.bindName.empty()) s += " at " + t.bindName;
+            return s;
+        }
+        case K::SimpOnly: {
+            std::string s = "simp only [";
+            for (size_t i = 0; i < t.names.size(); ++i) {
+                if (i) s += ", ";
+                s += t.names[i];
+            }
+            return s + "]";
+        }
+        case K::SimpAt: {
+            std::string s = t.rwReverse ? "simp only" : "simp";
+            if (!t.names.empty()) {
+                s += " [";
+                for (size_t i = 0; i < t.names.size(); ++i) {
+                    if (i) s += ", ";
+                    s += t.names[i];
+                }
+                s += "]";
+            }
+            s += " at " + (t.bindName.empty() ? "*" : t.bindName);
+            return s;
+        }
+        case K::SimpAll:
+            return "simp_all";
+        case K::Unfold: {
+            std::string s = "unfold";
+            for (auto& n : t.names) s += " " + n;
+            return s;
+        }
+        case K::Delta: {
+            std::string s = "delta";
+            for (auto& n : t.names) s += " " + n;
+            return s;
+        }
+        case K::Change:
+            return "change " + (t.type ? formatType(t.type.get()) : "?");
+        case K::Conv: {
+            std::string inner;
+            for (size_t i = 0; i < t.subTactics.size(); ++i) {
+                if (i) inner += "; ";
+                inner += formatTactic(t.subTactics[i]);
+            }
+            return "conv => { " + inner + " }";
+        }
+        // Pattern matching
+        case K::RCases: {
+            std::string s = "rcases";
+            if (!t.names.empty()) s += " " + t.names[0] + " with (";
+            for (size_t i = 1; i < t.names.size(); ++i) {
+                if (i > 1) s += ", ";
+                s += t.names[i];
+            }
+            if (!t.names.empty()) s += ")";
+            return s;
+        }
+        case K::RIntro: {
+            std::string s = "rintro (";
+            for (size_t i = 0; i < t.names.size(); ++i) {
+                if (i) s += ", ";
+                s += t.names[i];
+            }
+            return s + ")";
+        }
+        // Goal management
+        case K::AllGoals: {
+            std::string inner;
+            for (size_t i = 0; i < t.subTactics.size(); ++i) {
+                if (i) inner += "; ";
+                inner += formatTactic(t.subTactics[i]);
+            }
+            return "all_goals { " + inner + " }";
+        }
+        case K::AnyGoals: {
+            std::string inner;
+            for (size_t i = 0; i < t.subTactics.size(); ++i) {
+                if (i) inner += "; ";
+                inner += formatTactic(t.subTactics[i]);
+            }
+            return "any_goals { " + inner + " }";
+        }
+        case K::Case: {
+            std::string s = "case";
+            for (auto& n : t.names) s += " " + n;
+            s += " => {";
+            for (size_t i = 0; i < t.subTactics.size(); ++i) {
+                s += " " + formatTactic(t.subTactics[i]) + ";";
+            }
+            return s + " }";
+        }
+        case K::Done:        return "done";
+        case K::Skip:        return "skip";
+        // Numeric / cast
+        case K::Zify:        return "zify";
+        case K::PushCast:    return "push_cast";
+        case K::PullCast:    return "pull_cast";
+        case K::ModCast:     return "mod_cast";
+        case K::LinearComb:
+            return "linear_combination" +
+                   (t.term ? " " + formatExpr(t.term.get()) : "");
+        case K::FinCases:
+            return "fin_cases" + (t.names.empty() ? "" : " " + t.names[0]);
+        case K::IntervalCases:
+            return "interval_cases" + (t.names.empty() ? "" : " " + t.names[0]);
+        case K::NativeDecide: return "native_decide";
     }
     return "?";
 }
