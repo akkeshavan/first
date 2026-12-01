@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verifies a First 0.2.0 install: compiler version, stdlib presence, and
+# Verifies a First install: compiler version, stdlib presence, and
 # compilation + execution of programs that exercise core features.
 set -e
 
@@ -26,19 +26,24 @@ fi
 # ── 2. Version string ────────────────────────────────────────────────────────
 echo "[2] Version"
 VERSION_OUT="$(firstc --version 2>&1 || true)"
-if echo "$VERSION_OUT" | grep -q "0.2.0"; then
-    pass "firstc reports version 0.2.0"
+if echo "$VERSION_OUT" | grep -qE "firstc version [0-9]+\.[0-9]+\.[0-9]+"; then
+    pass "firstc reports version: $VERSION_OUT"
 else
     fail "unexpected version output: $VERSION_OUT"
 fi
 
 # ── 3. Stdlib directory present ──────────────────────────────────────────────
 echo "[3] Stdlib directory"
-# deb installs to /usr/lib/first (prefix=/usr); tarball+script installs to /usr/local/lib/first
+# Discover stdlib by asking firstc where it is, or probe common prefixes.
 LIB_DIR=""
-for candidate in /usr/lib/first /usr/local/lib/first; do
-    if [[ -d "$candidate" ]]; then LIB_DIR="$candidate"; break; fi
-done
+FIRSTC_PATH="$(command -v firstc 2>/dev/null)"
+if [[ -n "$FIRSTC_PATH" ]]; then
+    # Walk up: bin/firstc -> ../lib/first
+    _prefix="$(cd "$(dirname "$FIRSTC_PATH")/.." && pwd)"
+    for candidate in "${_prefix}/lib/first" /usr/lib/first /usr/local/lib/first; do
+        if [[ -d "$candidate" ]]; then LIB_DIR="$candidate"; break; fi
+    done
+fi
 if [[ -n "$LIB_DIR" ]]; then
     COUNT="$(ls "$LIB_DIR"/*.first 2>/dev/null | wc -l)"
     pass "stdlib directory exists with $COUNT .first files"
@@ -61,8 +66,9 @@ done
 echo "[5] Compilation tests"
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-for src in /test-programs/*.first; do
+for src in "$SCRIPT_DIR"/*.first; do
     name="$(basename "$src" .first)"
     out="$TMPDIR/$name"
     if firstc "$src" -o "$out" 2>/tmp/firstc_err; then

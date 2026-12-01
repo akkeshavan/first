@@ -1,4 +1,4 @@
 // Test 1: basic hello world — no imports, proves firstc runs at all
 export interaction main() -> Unit {
-    println("Hello from First 0.2.0!");
+    println("Hello from First 0.3.0!");
 }
