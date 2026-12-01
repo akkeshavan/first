@@ -2445,3 +2445,48 @@ firstc main.first --lib-path ./extra-libs --lib-path /opt/first/libs
 ```
 
 The search order is: current directory → `lib/` → install prefix → `--lib-path` entries → `$FIRST_LIB_PATH`. 
+---
+
+## 23. Custom Infix Notation
+
+First lets you register any identifier as an infix binary operator using `infixl` or `infixr`:
+
+```first
+infixl N opName := funcName;
+infixr N opName := funcName;
+```
+
+- **N** — integer precedence (higher binds tighter)
+- **opName** — the identifier used as the infix operator in expressions
+- **funcName** — the 2-argument function called when the operator appears
+
+### 23.1 Example
+
+```first
+function strConcat(a: String, b: String) -> String { return a + b; }
+function intMul(a: Int, b: Int) -> Int { return a * b; }
+function intAdd(a: Int, b: Int) -> Int { return a + b; }
+
+infixl 60 times := intMul;
+infixl 50 plus  := intAdd;
+infixl 50 cat   := strConcat;
+
+let x = 1 plus 2 times 3;   // 7: times binds tighter (prec 60 > 50)
+let s = "hi" cat " " cat "!"; // "hi !": left-assoc
+```
+
+The operator desugars to a function call: `a op b` → `funcName(a, b)`.
+
+### 23.2 Precedence and associativity
+
+- `infixl` — left-associative: `a op b op c` = `op(op(a,b), c)`
+- `infixr` — right-associative: `a op b op c` = `op(a, op(b,c))`
+- Numeric precedence controls ordering **among user-defined operators only**. All built-in operators (`+`, `*`, `==`, `&&`, etc.) bind tighter than any user infix operator.
+
+### 23.3 Scope
+
+`infixl`/`infixr` declarations are file-scoped and not exported. If you want infix notation across modules, repeat the declaration in each file (or place it in a shared header module that is imported).
+
+### 23.4 Comparison with Lean 4
+
+Lean 4 supports arbitrary Unicode symbol operators (`++`, `∘`, etc.) with full precedence integration. First uses plain identifier names as infix operators (`append`, `compose`, etc.) — no lexer changes are needed and the semantics are the same.

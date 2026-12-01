@@ -378,8 +378,9 @@ Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting
 6. **Simpler universe system**: no universe variables in user code; `Univ` is an internal kind.
 7. **`decreasing` termination annotation**: `total function f(n: Int) -> T { decreasing(n); ... }` — Lean 4 uses `termination_by n`. First's annotation is explicit and numeric; Lean 4's supports arbitrary `WellFoundedRelation` and automatic structural termination.
 8. **`fir` package manager**: JSON-based manifest, no DSL.
-8. **User-defined tactics as tactic sequences**: `tactic Name { body; }` declarations that are exported/imported via the module system. Simpler than Lean 4's macro system but covers the main use case of reusable, community-extensible tactics.
-9. **Compile-time macros written in First**: `macro name($x) -> Syntax { body }` declarations let users write compile-time code transformations in ordinary First. The `Syntax` ADT (`SAtom | SInt | SNode(tag, children) | …`) is a First type; `quote { }` / `$splice` are the quasiquote operators. Macros run before type-checking and splice back AST fragments. Simpler than Lean 4's elaborator extension but covers syntactic macro use cases without requiring a meta-language.
+9. **User-defined tactics as tactic sequences**: `tactic Name { body; }` declarations that are exported/imported via the module system. Simpler than Lean 4's macro system but covers the main use case of reusable, community-extensible tactics.
+10. **Compile-time macros written in First**: `macro name($x) -> Syntax { body }` declarations let users write compile-time code transformations in ordinary First. The `Syntax` ADT (`SAtom | SInt | SNode(tag, children) | …`) is a First type; `quote { }` / `$splice` are the quasiquote operators. Macros run before type-checking and splice back AST fragments. Simpler than Lean 4's elaborator extension but covers syntactic macro use cases without requiring a meta-language.
+11. **Identifier-based custom infix operators**: `infixl 65 append := listAppend` / `infixr 55 cons := listCons` register an identifier as an infix operator with numeric precedence (higher = tighter). Usage: `xs append ys`. Lean 4 supports arbitrary Unicode operator symbols; First uses plain identifiers as infix names (no symbol lexer extension needed).
 
 ---
 
@@ -404,3 +405,20 @@ Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting
 ## Summary
 
 First is a **programmer's proof assistant**: it prioritizes familiar syntax, a strict function/interaction split, and zero-cost proofs in native binaries. Lean 4 is a **mathematician's proof assistant**: it prioritizes expressive type theory, proof-relevance, universe polymorphism, and the enormous Mathlib ecosystem. First borrows Lean 4's tactic language and proof discipline, then embeds them in a language designed to be approachable for software engineers building real systems.
+
+---
+
+## Lean 4 parity gap tracker
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| `funext`, `propext`, `Classical.em`, `Classical.choice` | ✅ Done | `lib/Classical.first`; funext uses `function(A)->Bool` encoding |
+| Custom infix notation (`infixl`/`infixr`) | ✅ Done | Identifier-based: `infixl 65 append := f`; Pratt precedence among user ops |
+| `decreasing` termination annotation docs | ✅ Done | `first-book/chapter-24-termination.md` |
+| Typeclass inheritance (`extends`) | 📋 Planned | Parser keyword `extends` exists; resolver inheritance not wired |
+| Universe consistency enforcement | 📋 Planned | Prevent `Type u : Type u`; universe unification not checked |
+| `mutual theorem` blocks | 📋 Planned | `mutual { ... }` block exists for functions; theorems not yet |
+| Proof kernel (CIC) | 🔭 Future | Months of work; requires dependent type theory kernel |
+| Quotient types | 🔭 Future | Needs proof-relevant code; blocked on proof kernel |
+| Coinduction / `codata` | 🔭 Future | Needs productivity checker |
+| Refinement ↔ theorem bridge | 🔭 Future | Auto-lift `{x:T | P}` proofs into `theorem` context |

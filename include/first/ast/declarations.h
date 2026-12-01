@@ -367,14 +367,20 @@ public:
               const std::string& name,
               std::vector<std::string> typeParams,
               std::vector<std::unique_ptr<FunctionDecl>> methods,
-              bool isExported = false)
+              bool isExported = false,
+              std::string parentClass = "",
+              std::vector<std::string> parentTypeArgs = {})
         : ASTNode(location), name_(name), typeParams_(std::move(typeParams)),
-          methods_(std::move(methods)), isExported_(isExported) {}
+          methods_(std::move(methods)), isExported_(isExported),
+          parentClass_(std::move(parentClass)), parentTypeArgs_(std::move(parentTypeArgs)) {}
 
     const std::string& getName() const { return name_; }
     const std::vector<std::string>& getTypeParams() const { return typeParams_; }
     const std::vector<std::unique_ptr<FunctionDecl>>& getMethods() const { return methods_; }
     bool isExported() const { return isExported_; }
+    const std::string& getParentClass() const { return parentClass_; }
+    const std::vector<std::string>& getParentTypeArgs() const { return parentTypeArgs_; }
+    bool hasParent() const { return !parentClass_.empty(); }
 
     FunctionDecl* getMethod(const std::string& n) const {
         for (const auto& m : methods_) if (m && m->getName() == n) return m.get();
@@ -389,6 +395,8 @@ private:
     std::vector<std::string> typeParams_;
     std::vector<std::unique_ptr<FunctionDecl>> methods_;
     bool isExported_;
+    std::string parentClass_;
+    std::vector<std::string> parentTypeArgs_;
 };
 
 // Type class instance: instance ClassName<ConcreteType> { function methods { body; } }

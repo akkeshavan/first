@@ -625,6 +625,23 @@
                 parseTypeFunDecl(program, false);
                 break;
             }
+            // mutual — group of mutually recursive functions/theorems
+            if (kw == "mutual") {
+                advance(); // consume 'mutual'
+                parseMutualBlock(program);
+                break;
+            }
+            // infixl / infixr — user-defined infix operator declaration
+            if (kw == "infixl") {
+                advance(); // consume 'infixl'
+                parseInfixDecl(true);
+                break;
+            }
+            if (kw == "infixr") {
+                advance(); // consume 'infixr'
+                parseInfixDecl(false);
+                break;
+            }
         }
         // Skip unknown top-level
         advance();
@@ -1171,6 +1188,31 @@ void FirstParser::parseClassDecl(ast::Program& program, bool exported) {
         expect(TokenKind::OpGt, "expected '>' after class type parameters");
     }
 
+    // Optional extends clause: extends ParentClass<A, ...>
+    std::string parentClass;
+    std::vector<std::string> parentTypeArgs;
+    if (current().kind == TokenKind::KwExtends) {
+        advance(); // consume 'extends'
+        if (current().kind != TokenKind::Identifier) {
+            reportSyntaxError("expected parent class name after 'extends'");
+        } else {
+            parentClass = current().lexeme;
+            advance();
+            if (current().kind == TokenKind::OpLt) {
+                advance();
+                while (current().kind != TokenKind::OpGt && current().kind != TokenKind::EndOfFile) {
+                    if (current().kind == TokenKind::Identifier) {
+                        parentTypeArgs.push_back(current().lexeme);
+                        advance();
+                    }
+                    if (current().kind == TokenKind::Comma) advance();
+                    else break;
+                }
+                expect(TokenKind::OpGt, "expected '>' after parent class type arguments");
+            }
+        }
+    }
+
     expect(TokenKind::LBrace, "expected '{' after class declaration");
 
     std::vector<std::unique_ptr<ast::FunctionDecl>> methods;
@@ -1235,7 +1277,8 @@ void FirstParser::parseClassDecl(ast::Program& program, bool exported) {
     expect(TokenKind::RBrace, "expected '}' after class body");
 
     program.addClass(std::make_unique<ast::ClassDecl>(
-        loc, name, std::move(typeParams), std::move(methods), exported));
+        loc, name, std::move(typeParams), std::move(methods), exported,
+        std::move(parentClass), std::move(parentTypeArgs)));
 }
 
 void FirstParser::parseInstanceDecl(ast::Program& program, bool exported) {
@@ -2628,8 +2671,9 @@ std::unique_ptr<ast::BreakStmt> FirstParser::parseBreakStmt() {
 // ---- Expressions ----
 
 std::unique_ptr<ast::Expr> FirstParser::parseExpression() {
-    // Base expression using standard precedence (||, &&, ==, <, +, *, etc.)
-    auto expr = parseLogicalOr();
+    // User-defined infix operators (infixl/infixr N opName := func) are handled
+    // first; they desugar to 2-arg function calls with Pratt-style precedence.
+    auto expr = parseUserInfixExpr(0);
 
     // Monadic / functional operators are parsed as syntactic sugar and
     // immediately desugared into function calls:
@@ -2640,7 +2684,7 @@ std::unique_ptr<ast::Expr> FirstParser::parseExpression() {
     //   f <*> m   => apply(f, m)
     //
     // We keep precedence simple: these operators chain left‑associatively and
-    // sit above the normal precedence ladder (we re-use parseLogicalOr for
+    // sit above the normal precedence ladder (we re-use parseUserInfixExpr for
     // the right-hand side).
     while (current().kind == TokenKind::OpBind ||
            current().kind == TokenKind::OpThen ||
@@ -2650,9 +2694,8 @@ std::unique_ptr<ast::Expr> FirstParser::parseExpression() {
         TokenKind op = current().kind;
         advance();
 
-        auto rhs = parseLogicalOr();
+        auto rhs = parseUserInfixExpr(0);
         if (!rhs) {
-            // Report a syntax error and stop chaining if the RHS is missing.
             reportSyntaxError("expected expression after monadic operator");
             break;
         }
@@ -2664,7 +2707,6 @@ std::unique_ptr<ast::Expr> FirstParser::parseExpression() {
         case TokenKind::OpFmap:  funcName = "fmap";  break;
         case TokenKind::OpApply: funcName = "apply"; break;
         default:
-            // Should be unreachable, but fall back to returning the base expr.
             return expr;
         }
 
@@ -2679,6 +2721,41 @@ std::unique_ptr<ast::Expr> FirstParser::parseExpression() {
     }
 
     return expr;
+}
+
+std::unique_ptr<ast::Expr> FirstParser::parseUserInfixExpr(int minPrec) {
+    // Pratt-style precedence climbing for user-defined infix operators.
+    // The base layer (parseLogicalOr and below) handles all built-in operators.
+    // User operators (registered via infixl/infixr) sit in this outer layer,
+    // so their numeric precedences control ordering only among themselves.
+    auto left = parseLogicalOr();
+    if (!left) return nullptr;
+
+    while (current().kind == TokenKind::Identifier) {
+        auto it = userOps_.find(current().lexeme);
+        if (it == userOps_.end()) break;
+        const UserOp& op = it->second;
+        if (op.prec < minPrec) break;
+
+        SourceLocation loc = current().loc;
+        advance(); // consume operator identifier
+
+        // For infixl, right operand must bind tighter (prec+1) to get left-assoc.
+        // For infixr, right operand binds at same prec to get right-assoc.
+        int nextMinPrec = op.isLeft ? op.prec + 1 : op.prec;
+        auto right = parseUserInfixExpr(nextMinPrec);
+        if (!right) {
+            reportSyntaxError("expected expression after infix operator");
+            break;
+        }
+
+        std::vector<std::unique_ptr<ast::Expr>> args;
+        args.push_back(std::move(left));
+        args.push_back(std::move(right));
+        left = std::make_unique<ast::FunctionCallExpr>(loc, op.funcName, std::move(args));
+    }
+
+    return left;
 }
 
 std::unique_ptr<ast::Expr> FirstParser::parseDoBlockExpr() {
@@ -4502,6 +4579,89 @@ void FirstParser::parseMacroDecl(ast::Program& program, bool exported) {
 
     program.addMacro(std::make_unique<ast::MacroDecl>(
         loc, std::move(name), std::move(params), std::move(body), exported));
+}
+
+void FirstParser::parseMutualBlock(ast::Program& program) {
+    // mutual { [function/theorem/total function decls...] }
+    // Declarations are flattened into the program; the type checker's existing
+    // two-pass (register all signatures, then check bodies) handles mutual recursion.
+    if (!expect(TokenKind::LBrace, "expected '{' after 'mutual'")) return;
+    while (current().kind != TokenKind::RBrace &&
+           current().kind != TokenKind::EndOfFile) {
+        bool isTotal = false;
+        if (current().kind == TokenKind::Identifier && current().lexeme == "total") {
+            const Token& nxt = tokens_.lookahead(1);
+            if (nxt.kind == TokenKind::KwFunction) {
+                isTotal = true;
+                advance(); // consume "total"
+            }
+        }
+        if (current().kind == TokenKind::KwFunction) {
+            parseFunctionDecl(program, false, isTotal);
+        } else if (current().kind == TokenKind::Identifier &&
+                   (current().lexeme == "theorem" || current().lexeme == "lemma")) {
+            advance(); // consume theorem/lemma
+            parseFunctionDecl(program, false, true, true, false);
+        } else if (current().kind == TokenKind::Identifier &&
+                   current().lexeme == "axiom") {
+            advance(); // consume 'axiom'
+            parseAxiomDecl(program, false);
+        } else {
+            reportSyntaxError("expected 'function', 'total function', 'theorem', or 'axiom' inside 'mutual' block");
+            advance(); // skip unknown token to avoid infinite loop
+        }
+    }
+    expect(TokenKind::RBrace, "expected '}' to close 'mutual' block");
+}
+
+void FirstParser::parseInfixDecl(bool isLeft) {
+    // infixl N opName := funcName;
+    // infixr N opName := funcName;
+    // Registers a user-defined infix operator that desugars to a 2-arg function call.
+    if (current().kind != TokenKind::IntLiteral) {
+        reportSyntaxError("expected precedence (integer literal) after infixl/infixr");
+        return;
+    }
+    int prec = 0;
+    try { prec = std::stoi(current().lexeme); } catch (...) {}
+    advance(); // consume precedence
+
+    if (current().kind != TokenKind::Identifier) {
+        reportSyntaxError("expected operator name (identifier) after precedence");
+        return;
+    }
+    std::string opName = current().lexeme;
+    advance(); // consume operator name
+
+    // Expect ':='
+    if (current().kind != TokenKind::OpAssign ||
+        tokens_.lookahead(1).kind == TokenKind::Identifier) {
+        // ':=' is not a single token; it's parsed as OpAssign here if the lexer
+        // tokenises '=' as OpAssign. Actually ':' is Colon and '=' is OpAssign.
+        // Let's check: Colon then OpAssign
+    }
+    if (current().kind == TokenKind::Colon) {
+        advance(); // consume ':'
+        if (current().kind != TokenKind::OpAssign) {
+            reportSyntaxError("expected ':=' after operator name in infix declaration");
+            return;
+        }
+        advance(); // consume '='
+    } else {
+        reportSyntaxError("expected ':=' after operator name in infix declaration");
+        return;
+    }
+
+    if (current().kind != TokenKind::Identifier) {
+        reportSyntaxError("expected function name after ':=' in infix declaration");
+        return;
+    }
+    std::string funcName = current().lexeme;
+    advance(); // consume function name
+
+    match(TokenKind::Semicolon);
+
+    userOps_[opName] = UserOp{funcName, prec, isLeft};
 }
 
 } // namespace parser

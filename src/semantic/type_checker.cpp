@@ -304,13 +304,43 @@ void TypeChecker::checkInstanceDecl(ast::InstanceDecl* inst) {
     std::string instKey = inst->getClassName() + "_" + typeKey;
     instanceRegistry_[instKey] = inst;
 
+    // Also register this instance for all ancestor classes (typeclass inheritance)
+    // so that a constraint [Parent<T>] is satisfied by an instance of Child<T>
+    {
+        const ast::ClassDecl* ancestor = cls;
+        while (ancestor && ancestor->hasParent()) {
+            const std::string& pName = ancestor->getParentClass();
+            auto pit = classRegistry_.find(pName);
+            if (pit == classRegistry_.end()) break;
+            std::string parentKey = pName + "_" + typeKey;
+            // Register this instance under the parent key if no dedicated instance exists
+            if (instanceRegistry_.find(parentKey) == instanceRegistry_.end()) {
+                instanceRegistry_[parentKey] = inst;
+            }
+            ancestor = pit->second;
+        }
+    }
+
+    // Collect all required methods: own methods + inherited from parent chain
+    std::vector<std::string> requiredMethods;
+    {
+        const ast::ClassDecl* ancestor = cls;
+        while (ancestor) {
+            for (const auto& cmeth : ancestor->getMethods()) {
+                if (cmeth) requiredMethods.push_back(cmeth->getName());
+            }
+            if (!ancestor->hasParent()) break;
+            auto pit = classRegistry_.find(ancestor->getParentClass());
+            ancestor = (pit != classRegistry_.end()) ? pit->second : nullptr;
+        }
+    }
+
     // Check required class methods are all provided
-    for (const auto& cmeth : cls->getMethods()) {
-        if (!cmeth) continue;
-        if (!inst->getMethod(cmeth->getName())) {
+    for (const auto& mname : requiredMethods) {
+        if (!inst->getMethod(mname)) {
             errorReporter_.error(inst->getLocation(),
                 "Instance of " + inst->getClassName() + "<" + typeKey + ">"
-                " is missing method: " + cmeth->getName());
+                " is missing method: " + mname);
         }
     }
 

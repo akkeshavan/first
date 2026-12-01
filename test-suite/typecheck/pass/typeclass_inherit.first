@@ -1,0 +1,30 @@
+import * "Prelude"
+
+// Semigroup: has an associative binary operation
+class Semigroup<A> {
+    function mappend(a: A, b: A) -> A;
+}
+
+// Monoid extends Semigroup: adds identity element
+class Monoid<A> extends Semigroup<A> {
+    function mempty() -> A;
+}
+
+// Implement Monoid<Int> (which must also provide mappend from Semigroup)
+instance Semigroup<Int> {
+    function mappend(x: Int, y: Int) -> Int { return x + y; }
+}
+
+instance Monoid<Int> {
+    function mappend(x: Int, y: Int) -> Int { return x + y; }
+    function mempty() -> Int { return 0; }
+}
+
+// A function requiring Monoid also gets Semigroup for free via inheritance
+function combineInts(a: Int, b: Int) -> Int {
+    return mappend(a, b);
+}
+
+function test() -> Int {
+    return combineInts(2, 3);
+}

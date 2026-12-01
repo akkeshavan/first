@@ -1,0 +1,48 @@
+// Custom infix notation: infixl/infixr N opName := funcName
+// opName is used as an infix identifier between two expressions,
+// desugared to funcName(lhs, rhs).
+
+// Helper functions used as operators
+function intAdd(a: Int, b: Int) -> Int { return a + b; }
+function intMul(a: Int, b: Int) -> Int { return a * b; }
+function strConcat(a: String, b: String) -> String { return a + b; }
+function intMax(a: Int, b: Int) -> Int { return if (a >= b) { a } else { b }; }
+function cons<A>(h: A, t: Array<A>) -> Array<A> { return [h]; }
+
+// Declare infix operators
+infixl 50 plus := intAdd;
+infixl 60 times := intMul;
+infixl 50 cat := strConcat;
+infixl 40 vmax := intMax;
+infixr 55 prepend := cons;
+
+// Test left-associativity: (1 plus 2) plus 3 = 6
+function testLeftAssoc() -> Int {
+  let x = 1 plus 2 plus 3;
+  return x;
+}
+
+// Test precedence: 1 plus 2 times 3 = 1 + (2*3) = 7
+// (times has higher prec than plus, so: 1 plus (2 times 3))
+function testPrec() -> Int {
+  let x = 1 plus 2 times 3;
+  return x;
+}
+
+// Test string concat
+function testStrConcat() -> String {
+  let s = "hello" cat " " cat "world";
+  return s;
+}
+
+// Test right-associativity: 1 prepend (2 prepend arr)
+function testRightAssoc(arr: Array<Int>) -> Array<Int> {
+  let result = 1 prepend 2 prepend arr;
+  return result;
+}
+
+// Test mixed: vmax has lowest prec
+function testMixed() -> Int {
+  let x = 2 times 3 vmax 1 plus 4;
+  return x;
+}

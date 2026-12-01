@@ -11,6 +11,7 @@
  #include "first/parser/token.h"
  #include <memory>
  #include <optional>
+ #include <unordered_map>
  #include <vector>
 
  namespace antlr4 {
@@ -70,6 +71,14 @@
      std::string filename_;
      std::vector<std::string> pendingAttrs_;  // @[attr, ...] buffered before next decl
 
+     // User-defined infix operators: infixl/infixr N opName := funcName
+     struct UserOp {
+         std::string funcName;
+         int prec;
+         bool isLeft; // true = infixl, false = infixr
+     };
+     std::unordered_map<std::string, UserOp> userOps_;
+
      // Utility
      const Token& current() const { return tokens_.current(); }
      void advance() { tokens_.advance(); }
@@ -96,6 +105,8 @@
     void parseImplementationDecl(ast::Program& program);
     void parseTypeDecl(ast::Program& program, const std::vector<std::string>& derivedInterfaces = {}, bool isExported = false);
     void parseTypeFunDecl(ast::Program& program, bool isExported = false);
+    void parseMutualBlock(ast::Program& program);
+    void parseInfixDecl(bool isLeft);
 
      // Types
      std::unique_ptr<ast::Type> parseType();
@@ -116,6 +127,7 @@
 
      // Expressions (Pratt / precedence climbing)
      std::unique_ptr<ast::Expr> parseExpression();
+     std::unique_ptr<ast::Expr> parseUserInfixExpr(int minPrec);
      std::unique_ptr<ast::Expr> parseLogicalOr();
      std::unique_ptr<ast::Expr> parseLogicalAnd();
      std::unique_ptr<ast::Expr> parseEquality();
