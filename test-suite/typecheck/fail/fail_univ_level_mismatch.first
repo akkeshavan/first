@@ -1,0 +1,16 @@
+// Universe consistency: Type N : Type (N+1), NOT Type N : Type N
+// A function constrained to T: Type 0 (small types: Int, Bool, etc.)
+// cannot be instantiated with T = Type 0, because Type 0 : Type 1 (level 1 > 0)
+
+function level0<T: Type 0>(x: T) -> T { return x; }
+
+// This axiom says there exists some type (a value of kind Type 0).
+// Its return type is Type 0, so the return value has type Type 0.
+axiom getUniverse() -> Type 0;
+
+// FAIL: level0(getUniverse()) infers T = Type 0
+// but Type 0 lives at universe level 1 (Type 0 : Type 1), violating T: Type 0
+function bad() -> Int {
+  let _ = level0(getUniverse());
+  return 42;
+}

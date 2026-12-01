@@ -56,6 +56,10 @@ public:
     
     // Type copying helper (creates a deep copy of a type) - public for testing
     std::unique_ptr<ast::Type> copyType(ast::Type* type);
+
+    // Returns the numeric universe level of a type for consistency checks.
+    // Primitive types → 0; Type N → N+1; unknown/variable → -1.
+    static int getUniverseLevelOf(ast::Type* type);
     
     // Function signature matching - public for testing
     bool matchFunctionSignature(ast::FunctionDecl* func, const std::vector<ast::Type*>& argTypes);

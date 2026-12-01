@@ -365,6 +365,7 @@ fail typecheck fail_vec_length_mismatch
 fail typecheck fail_pure_calls_interaction
 fail typecheck fail_return_wrong_type_generic
 fail typecheck fail_refinement_violated
+fail typecheck fail_univ_level_mismatch
 
 pass typecheck macro_basic
 pass typecheck macro_node

@@ -3702,15 +3702,37 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         collectSubst(params[i]->getType(), argTypes[i]);
     }
     for (const auto& gp : matchedFunc->getGenericParams()) {
-        if (gp.constraint.empty()) continue;
         auto it = subst.find(gp.name);
-        if (it == subst.end()) continue;
-        if (!typeImplementsInterface(it->second, gp.constraint)) {
-            errorReporter_.error(
-                expr->getLocation(),
-                "Type argument for '" + gp.name + "' does not implement " + gp.constraint
-            );
-            return nullptr;
+        // Interface constraint check
+        if (!gp.constraint.empty()) {
+            if (it != subst.end() && !typeImplementsInterface(it->second, gp.constraint)) {
+                errorReporter_.error(
+                    expr->getLocation(),
+                    "Type argument for '" + gp.name + "' does not implement " + gp.constraint
+                );
+                return nullptr;
+            }
+        }
+        // Universe level consistency: T: Type N — the actual type must be at level ≤ N.
+        // Type M lives at level M+1 (Type M : Type (M+1)), so Type M violates T: Type N when M+1 > N.
+        if (!gp.universeLevel.empty() && it != subst.end()) {
+            bool isNumericLevel = std::all_of(gp.universeLevel.begin(), gp.universeLevel.end(), ::isdigit);
+            if (isNumericLevel) {
+                int requiredLevel = std::stoi(gp.universeLevel);
+                int actualLevel   = getUniverseLevelOf(it->second);
+                if (actualLevel > requiredLevel) {
+                    errorReporter_.error(
+                        expr->getLocation(),
+                        "Universe level mismatch for type argument '" + gp.name +
+                        "': constraint requires Type " + gp.universeLevel +
+                        " (level ≤ " + gp.universeLevel + ") but inferred type '" +
+                        typeToString(it->second) + "' is at level " + std::to_string(actualLevel) +
+                        " (Type " + std::to_string(actualLevel) +
+                        " : Type " + std::to_string(actualLevel + 1) + ")"
+                    );
+                    return nullptr;
+                }
+            }
         }
     }
     // Check class constraints [ClassName<TypeParam>]
@@ -8522,6 +8544,26 @@ void TypeChecker::checkDependentRecordLiteral(
             try { fieldNatSubst[f.name] = std::stoll(intLit->getValue()); } catch (...) {}
         }
     }
+}
+
+// Universe level of a type for consistency enforcement.
+// Primitives and concrete types live at level 0.
+// Type N (a universe itself) lives at level N+1 (since Type N : Type (N+1)).
+// Returns -1 for universe variables or any unknown level.
+int TypeChecker::getUniverseLevelOf(ast::Type* type) {
+    if (!type) return 0;
+    if (auto* uni = dynamic_cast<ast::UniverseType*>(type)) {
+        const std::string& lvl = uni->getLevel();
+        if (lvl.empty()) return 1; // bare "Type" = Type 0, lives in Type 1
+        bool isNumeric = !lvl.empty() && std::all_of(lvl.begin(), lvl.end(), ::isdigit);
+        if (isNumeric) {
+            try { return std::stoi(lvl) + 1; } catch (...) {}
+        }
+        return -1; // variable universe level
+    }
+    if (dynamic_cast<ast::PropType*>(type)) return -1; // Prop is impredicative
+    // All concrete types (Int, Bool, String, ADT, record, function, array, …) live at level 0.
+    return 0;
 }
 
 } // namespace semantic
