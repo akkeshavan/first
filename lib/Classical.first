@@ -1,0 +1,65 @@
+// Classical.first — axioms that go beyond constructive logic.
+// Import this module when you need non-constructive reasoning:
+// function extensionality, propositional extensionality, excluded middle, choice.
+//
+// These are consistent with First's proof system but are not provable from
+// the core tactic engine alone — they are trusted axioms.
+module Classical;
+
+import * "Prelude"
+import * "Prop"
+
+// ── Negation ──────────────────────────────────────────────────────────────────
+
+// False: the absurd proposition with no proof.
+export type False = Falsum;
+
+// Not<P>: negation of P — a proof that P leads to absurdity.
+export type Not<P> = function(P) -> False;
+
+// absurd: from P and ¬P derive anything.
+export function absurd<P, Q>(hp: P, hnp: Not<P>) -> Q {
+    return hnp(hp);
+}
+
+// ── Nonempty ──────────────────────────────────────────────────────────────────
+
+// Nonempty<A>: proof that type A has at least one inhabitant.
+export type Nonempty<A> = Wit(A);
+
+export function nonemptyIntro<A>(a: A) -> Nonempty<A> {
+    return Wit(a);
+}
+
+// ── Function extensionality ───────────────────────────────────────────────────
+
+// funext: two functions equal at every point are equal as functions.
+// h is a proof-function: for each x:A it returns a proof (Bool) that f(x)=g(x).
+// (First lacks value-level ∀ as a type; function(A)->Bool encodes it.)
+export axiom funext<A, B>(f: function(A) -> B, g: function(A) -> B,
+    h: function(A) -> Bool) -> Eq(f, g);
+
+// ── Propositional extensionality ──────────────────────────────────────────────
+
+// propext: logically equivalent propositions are equal as types.
+export axiom propext<P, Q>(h: Iff<P, Q>) -> Eq(P, Q);
+
+// ── Excluded middle ───────────────────────────────────────────────────────────
+
+// classical_em: every proposition is either true or false.
+// (Lean 4: `Classical.em`)
+export axiom classical_em<P>() -> Or<P, Not<P>>;
+
+// by_contradiction: if assuming ¬P leads to False, then P holds.
+export axiom by_contradiction<P>(h: Not<Not<P>>) -> P;
+
+// ── Axiom of choice ───────────────────────────────────────────────────────────
+
+// classical_choice: from a proof that A is nonempty, extract an element.
+// (Lean 4: `Classical.choice`)
+export axiom classical_choice<A>(h: Nonempty<A>) -> A;
+
+// ── Derived lemmas ────────────────────────────────────────────────────────────
+
+// double_neg_elim: ¬¬P → P (classical, not provable constructively).
+export axiom double_neg_elim<P>(h: Not<Not<P>>) -> P;

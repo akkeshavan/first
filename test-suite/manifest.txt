@@ -336,6 +336,7 @@ pass typecheck dep_fin_safe_index
 pass typecheck dep_sigma_unpack
 pass typecheck dep_sigma_let_destruct
 pass typecheck dep_typefun_expr_arg
+pass typecheck classical_axioms
 pass typecheck dep_pi_multiple_args
 pass typecheck dep_indexed_longer
 

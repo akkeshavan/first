@@ -1,0 +1,29 @@
+// Classical logic axioms — define logic types locally to avoid Prop.first IR issue
+// (0-arg constructors in imported modules have a known IR generation limitation)
+
+type False = Falsum;
+type Not<P> = function(P) -> False;
+type Nonempty<A> = Wit(A);
+type Or<P, Q> = OrLeft(P) | OrRight(Q);
+type Iff<P, Q> = IffIntro(function(P) -> Q, function(Q) -> P);
+
+// funext: proof-function h produces pointwise equality proof for each x
+axiom funext<A, B>(f: function(A) -> B, g: function(A) -> B,
+    h: function(A) -> Bool) -> Eq(f, g);
+
+// propext: Iff implies Eq on propositions
+axiom propext<P, Q>(h: Iff<P, Q>) -> Eq(P, Q);
+
+// excluded middle: P or not-P
+axiom classical_em<P>() -> Or<P, Not<P>>;
+
+// double negation elimination
+axiom classical_dne<P>(h: Not<Not<P>>) -> P;
+
+// choice: extract witness from nonemptiness
+axiom classical_choice<A>(h: Nonempty<A>) -> A;
+
+// test: use em
+function checkEm<P>() -> Or<P, Not<P>> {
+  return classical_em();
+}
