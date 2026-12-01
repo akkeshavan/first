@@ -58,10 +58,17 @@ MAC_PKG="$(ls dist/first-compiler-${VERSION}-Darwin-*.pkg 2>/dev/null | head -1)
 [[ -f "$MAC_TGZ" ]] && pass "macOS tar.gz: $MAC_TGZ" || fail "macOS tar.gz not found"
 
 # ── 3. macOS install verification ────────────────────────────────────────────
-step "3/8  macOS install verification (brew uninstall + reinstall HEAD)"
+step "3/8  macOS install verification (brew install stable $VERSION)"
+# Update the formula's url/sha256 for the new release before testing
+MAC_SHA256="$(shasum -a 256 "$MAC_TGZ" | awk '{print $1}')"
+sed -i.bak \
+  -e "s|releases/download/v[0-9.]*/first-compiler-[0-9.]*-Darwin-arm64.tar.gz|releases/download/v${VERSION}/first-compiler-${VERSION}-Darwin-arm64.tar.gz|g" \
+  -e "s/sha256 \"[a-f0-9]\{64\}\"/sha256 \"${MAC_SHA256}\"/" \
+  homebrew/first-compiler.rb && rm homebrew/first-compiler.rb.bak
+cp homebrew/first-compiler.rb \
+  "$(brew --repo akkeshavan/first)/Formula/first-compiler.rb" 2>/dev/null || true
 brew uninstall first-compiler 2>/dev/null || true
-brew trust akkeshavan/first 2>/dev/null || true
-brew install --HEAD first-compiler > /tmp/first-brew.log 2>&1 || fail "brew install failed"
+brew install akkeshavan/first/first-compiler > /tmp/first-brew.log 2>&1 || fail "brew install failed"
 bash docker/test-programs/run-tests.sh || fail "macOS verification failed"
 pass "macOS: 22/22"
 
