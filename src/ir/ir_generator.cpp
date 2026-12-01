@@ -4136,16 +4136,16 @@ void IRGenerator::generateIfStmt(ast::IfStmt* stmt) {
     builder_->SetInsertPoint(thenBB);
     generateStatement(stmt->getThenBranch());
     // If then branch doesn't terminate (no return), branch to merge
-    if (!thenBB->getTerminator()) {
+    if (!thenBB->hasTerminator()) {
         builder_->CreateBr(mergeBB);
     }
-    
+
     // Generate else branch if present
     if (elseBB) {
         builder_->SetInsertPoint(elseBB);
         generateStatement(stmt->getElseBranch());
         // If else branch doesn't terminate, branch to merge
-        if (!elseBB->getTerminator()) {
+        if (!elseBB->hasTerminator()) {
             builder_->CreateBr(mergeBB);
         }
     }
@@ -4938,7 +4938,7 @@ llvm::Value* IRGenerator::evaluateIfExpr(ast::IfExpr* expr) {
     if (!thenVal) return nullptr;
     // then branch may contain nested control flow that changes the insert block
     llvm::BasicBlock* thenSourceBB = builder_->GetInsertBlock();
-    if (!thenSourceBB->getTerminator()) {
+    if (!thenSourceBB->hasTerminator()) {
         builder_->CreateBr(mergeBB);
     }
     builder_->SetInsertPoint(elseBB);
@@ -4947,7 +4947,7 @@ llvm::Value* IRGenerator::evaluateIfExpr(ast::IfExpr* expr) {
     // When else branch is another if (else-if), the insert point is the inner merge block,
     // not elseBB. The phi must get the else value from the block that actually flows to mergeBB.
     llvm::BasicBlock* elseSourceBB = builder_->GetInsertBlock();
-    if (!elseSourceBB->getTerminator()) {
+    if (!elseSourceBB->hasTerminator()) {
         builder_->CreateBr(mergeBB);
     }
     builder_->SetInsertPoint(mergeBB);
@@ -5953,7 +5953,7 @@ llvm::Function* IRGenerator::generateClosureFunction(ast::LambdaExpr* expr,
     // Add default return if function is non-void and no return statement
     if (!returnType->isVoidTy()) {
         llvm::BasicBlock* currentBB = builder_->GetInsertBlock();
-        if (currentBB && !currentBB->getTerminator()) {
+        if (currentBB && !currentBB->hasTerminator()) {
             // No return statement - add default return
             llvm::Value* defaultRet = getDefaultValue(returnType);
             builder_->CreateRet(defaultRet);
@@ -6698,7 +6698,7 @@ void IRGenerator::generateSelectStmt(ast::SelectStmt* stmt) {
         builder_->CreateCondBr(isNeg, elseBB, dispatchBB);
         builder_->SetInsertPoint(elseBB);
         if (elseBranch->getStatement()) generateStatement(elseBranch->getStatement());
-        if (!builder_->GetInsertBlock()->getTerminator()) builder_->CreateBr(doneBB);
+        if (!builder_->GetInsertBlock()->hasTerminator()) builder_->CreateBr(doneBB);
     } else {
         builder_->CreateBr(dispatchBB);
     }
@@ -6734,7 +6734,7 @@ void IRGenerator::generateSelectStmt(ast::SelectStmt* stmt) {
             builder_->CreateAlignedStore(val, existing, llvm::Align(8));
         }
         if (branch->getStatement()) generateStatement(branch->getStatement());
-        if (!builder_->GetInsertBlock()->getTerminator()) builder_->CreateBr(doneBB);
+        if (!builder_->GetInsertBlock()->hasTerminator()) builder_->CreateBr(doneBB);
     }
 
     builder_->SetInsertPoint(doneBB);
@@ -6753,12 +6753,12 @@ void IRGenerator::generateLoopStmt(ast::LoopStmt* stmt) {
     for (const auto& s : stmt->getBody()) {
         generateStatement(s.get());
         // If the last statement terminated the block (e.g. break), stop.
-        if (builder_->GetInsertBlock()->getTerminator()) break;
+        if (builder_->GetInsertBlock()->hasTerminator()) break;
     }
     loopExitBlocks_.pop_back();
 
     // If the body didn't terminate (no break), branch back to header.
-    if (!builder_->GetInsertBlock()->getTerminator()) {
+    if (!builder_->GetInsertBlock()->hasTerminator()) {
         builder_->CreateBr(headerBB);
     }
 
