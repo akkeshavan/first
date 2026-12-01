@@ -165,6 +165,17 @@ function test() -> Int {
 
 **When to use Sigma types:** When you need to return a value together with a proof or witness about it, or when you want to existentially quantify over a length. `(n: Int) * Vec<Int, n>` says "there exists some n and a Vec of that length".
 
+### Destructuring with `let`
+
+Instead of `projFst`/`projSnd`, you can destructure a sigma pair with `let`:
+
+```first
+let p = mkSigma(3, v);    // type: (n: Int) * Vec<Int, n>
+let (n, w) = p;            // n: Int, w: Vec<Int, n>
+```
+
+This is syntactic sugar for two separate `projFst`/`projSnd` calls and is the preferred style.
+
 ---
 
 ## Dependent pattern matching
@@ -263,7 +274,7 @@ typefun Sized<n> = Vec<Int, n>;  // Vec<Int, n> for any n
 
 ### Limitations (experimental)
 
-- Nat arguments must be **concrete integer literals** at the call site (e.g. `Buf<3>`, not `Buf<n+1>`).
+- Nat arguments may be **concrete integer literals** (`Buf<3>`) or **nat variables and expressions** (`Buf<n>`, `Buf<n+1>`) from the enclosing function scope.
 - Type arguments (non-nat) are not yet supported — only nat parameters.
 - Recursive `typefun` definitions are not permitted.
 
