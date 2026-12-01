@@ -12,7 +12,7 @@
 class FirstCompiler < Formula
   desc "First programming language compiler (LLVM-based)"
   homepage "https://github.com/akkeshavan/first"
-  version "0.3.1"
+  version "0.3.2"
 
   head "https://github.com/akkeshavan/first.git", branch: "main"
 
