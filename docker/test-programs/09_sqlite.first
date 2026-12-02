@@ -1,0 +1,32 @@
+// Tests --link-obj + --link-lib sqlite3 (compiled by run-tests.sh alongside the C wrapper).
+import * "Prelude";
+
+interaction sqliteOpen(path: String) -> Int;
+interaction sqliteClose(h: Int) -> Unit;
+interaction sqliteExec(h: Int, sql: String) -> Int;
+interaction sqliteQuery(h: Int, sql: String) -> String;
+interaction sqliteLastRowid(h: Int) -> Int;
+
+interaction check(cond: Bool, msg: String) -> Unit {
+    if (cond) { println("OK: " + msg); } else { println("FAIL: " + msg); exitProgram(1); };
+}
+
+interaction main() -> Unit {
+    let h = sqliteOpen(":memory:");
+    check(h > 0, "open :memory:");
+
+    check(sqliteExec(h, "CREATE TABLE t (n INTEGER, s TEXT)") == 1, "CREATE TABLE");
+    check(sqliteExec(h, "INSERT INTO t VALUES (1, 'hello')") == 1, "INSERT 1");
+    check(sqliteExec(h, "INSERT INTO t VALUES (2, 'world')") == 1, "INSERT 2");
+    check(sqliteLastRowid(h) == 2, "lastRowid = 2");
+
+    let raw = sqliteQuery(h, "SELECT n, s FROM t ORDER BY n");
+    let rows = strSplit(raw, "\n");
+    check(arrayLength(rows) == 2, "2 rows returned");
+
+    let joined = strJoin(rows, " | ");
+    check(joined == "1|hello | 2|world", "joined rows match");
+
+    sqliteClose(h);
+    println("sqlite: open/create/insert/query/close OK (" + joined + ")");
+}

@@ -1,0 +1,14 @@
+// Tests --link-obj: calls a C function (cAdd) compiled from 08_ffi_add.c.
+import * "Prelude";
+
+interaction cAdd(a: Int, b: Int) -> Int;
+
+interaction main() -> Unit {
+    let r = cAdd(21, 21);
+    if (r == 42) {
+        println("cAdd(21,21) = " + toString(r));
+    } else {
+        println("FAIL: expected 42 got " + toString(r));
+        exitProgram(1);
+    };
+}

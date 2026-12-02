@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Test Linux build, install, and optionally a pre-built tarball in Docker.
+# Test Linux build, install, and binary packages in Docker.
 # Usage:
-#   ./scripts/test-linux-docker.sh                   # build from source
-#   ./scripts/test-linux-docker.sh --tarball dist/first-compiler-*.tar.gz
+#   ./scripts/test-linux-docker.sh                      # amd64 build from source
 #   ./scripts/test-linux-docker.sh --platform linux/arm64
+#   ./scripts/test-linux-docker.sh --tarball dist/first-compiler-*.tar.gz
+#   ./scripts/test-linux-docker.sh --both               # amd64 + arm64 sequentially
 
 set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,94 +18,113 @@ fi
 
 PLATFORM="linux/amd64"
 TARBALL=""
+BOTH=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --platform) PLATFORM="$2"; shift 2 ;;
         --tarball)  TARBALL="$2";  shift 2 ;;
+        --both)     BOTH=true; shift ;;
         *) echo "Unknown arg: $1"; exit 1 ;;
     esac
 done
 
-echo "Building Docker image for ${PLATFORM}..."
-docker build --platform "${PLATFORM}" \
-    -f docker/Dockerfile.linux-test \
-    -t first-linux-test .
+run_for_platform() {
+    local plat="$1"
+    local arch="${plat##*/}"   # amd64 or arm64
+    local image="first-linux-test-${arch}"
 
-if [[ -n "${TARBALL}" ]]; then
-    # Test that the tarball installs and runs correctly
-    TARBALL_ABS="$(cd "$(dirname "${TARBALL}")" && pwd)/$(basename "${TARBALL}")"
     echo ""
-    echo "=== Testing pre-built tarball: ${TARBALL_ABS} ==="
-    docker run --rm --platform "${PLATFORM}" \
-        -v "${PROJECT_DIR}:/first" \
-        -v "${TARBALL_ABS}:/tmp/first.tar.gz" \
-        first-linux-test bash -c '
+    echo "╔══════════════════════════════════════════════╗"
+    echo "║  Platform: ${plat}"
+    echo "╚══════════════════════════════════════════════╝"
+    echo ""
+
+    echo "Building Docker image ${image} ..."
+    docker build --platform "${plat}" \
+        -f docker/Dockerfile.linux-test \
+        -t "${image}" . 2>&1 | tail -3
+
+    if [[ -n "${TARBALL}" ]]; then
+        run_tarball_test "${plat}" "${image}"
+    else
+        run_source_test "${plat}" "${image}"
+    fi
+}
+
+run_tarball_test() {
+    local plat="$1"
+    local image="$2"
+    local tarball_abs
+    tarball_abs="$(cd "$(dirname "${TARBALL}")" && pwd)/$(basename "${TARBALL}")"
+
+    echo "=== Testing pre-built tarball: ${tarball_abs} ==="
+    docker run --rm --platform "${plat}" \
+        -v "${PROJECT_DIR}:/first:ro" \
+        -v "${tarball_abs}:/tmp/first.tar.gz:ro" \
+        "${image}" bash -c '
 set -e
 echo "1. Extract tarball..."
 mkdir -p /opt/first-install
 tar -xzf /tmp/first.tar.gz -C /opt/first-install --strip-components=1
 
-echo ""
-echo "2. Verify firstc..."
 export PATH=/opt/first-install/bin:$PATH
-firstc --help | head -5
 
-echo ""
-echo "3. Compile and run hello..."
-export FIRST_LIB_PATH=/opt/first-install/lib/first
-export LIBRARY_PATH=/opt/first-install/lib
-cd /first
-firstc examples/chapter-01-hello/src/main.first -o /tmp/hello
-/tmp/hello
+echo "2. Run install verification suite..."
+bash /first/docker/test-programs/run-tests.sh
 
 echo ""
 echo "=== Tarball install test: PASS ==="
 '
-else
-    # Build from source inside the container
-    echo ""
-    echo "=== Testing build from source (${PLATFORM}) ==="
-    docker run --rm --platform "${PLATFORM}" \
+}
+
+run_source_test() {
+    local plat="$1"
+    local image="$2"
+
+    echo "=== Building from source (${plat}) ==="
+    docker run --rm --platform "${plat}" \
         -v "${PROJECT_DIR}:/first" \
-        first-linux-test bash -c '
+        "${image}" bash -c '
 set -e
 cd /first
 
-# Remove host build dir to avoid CMakeCache path mismatch
-rm -rf build
-
 echo "1. Configure..."
-mkdir -p build && cd build
+# Use a platform-specific build dir so parallel platform runs don'\''t clash.
+BDIR="build-docker-$(uname -m)"
+rm -rf "${BDIR}"
+mkdir -p "${BDIR}" && cd "${BDIR}"
 cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
     -DLLVM_DIR=/usr/lib/llvm-15/lib/cmake/llvm \
     -DFIRST_USE_GC=OFF -DBUILD_TESTS=ON -DBUILD_RUNTIME_TESTS=OFF -DBUILD_EXAMPLES=OFF
 
 echo ""
-echo "2. Build..."
+echo "2. Build ($(nproc) cores)..."
 cmake --build . -j$(nproc)
 
 echo ""
-echo "3. Run tests..."
-ctest --output-on-failure
+echo "3. Run compiler unit tests..."
+ctest --output-on-failure -j$(nproc)
 
 echo ""
-echo "4. Install..."
-cmake --install . --component first
+echo "4. Install to /usr/local..."
+cmake --install .
 
 echo ""
-echo "5. Verify firstc..."
-firstc --help | head -5
+echo "5. Run install verification suite (firstc + fir + FFI + sqlite)..."
+bash /first/docker/test-programs/run-tests.sh
 
 echo ""
-echo "6. Compile and run hello..."
-cd /first
-export FIRST_LIB_PATH=/usr/local/lib/first
-export LIBRARY_PATH=/usr/local/lib
-firstc examples/chapter-01-hello/src/main.first -o /tmp/hello
-/tmp/hello
-
-echo ""
-echo "=== Linux build and install: PASS ==="
+echo "=== Linux build, install, and verification: PASS ==="
 '
+}
+
+if $BOTH; then
+    run_for_platform "linux/amd64"
+    run_for_platform "linux/arm64"
+else
+    run_for_platform "${PLATFORM}"
 fi
+
+echo ""
+echo "All Docker tests passed."

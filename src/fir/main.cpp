@@ -16,6 +16,9 @@
 #include <unistd.h>
 #include <limits.h>
 #endif
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -455,7 +458,15 @@ static ParsedDep parseDepArg(const std::string& arg) {
 // Git operations
 // ═══════════════════════════════════════════════════════════════════════════════
 
-static int runCmd(const std::string& cmd) { return std::system(cmd.c_str()); }
+static int runCmd(const std::string& cmd) {
+    int status = std::system(cmd.c_str());
+    if (status == -1) return 1;
+#if defined(_WIN32)
+    return status;
+#else
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+#endif
+}
 
 static std::string capture(const std::string& cmd) {
     FILE* p = popen(cmd.c_str(), "r");

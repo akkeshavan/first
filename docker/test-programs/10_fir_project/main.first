@@ -1,0 +1,11 @@
+import * "Prelude";
+interaction main() -> Unit {
+    let xs = [1, 2, 3, 4, 5];
+    let total = arrayReduceIntSum(xs);
+    if (total == 15) {
+        println("fir-test: sum=" + toString(total));
+    } else {
+        println("FAIL: unexpected sum " + toString(total));
+        exitProgram(1);
+    };
+}
