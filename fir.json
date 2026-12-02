@@ -1,6 +1,6 @@
 {
   "name": "first-compiler",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "The First programming language compiler, standard library, and package manager",
   "author": "Anand Kumar Keshavan",
   "license": "MIT",
