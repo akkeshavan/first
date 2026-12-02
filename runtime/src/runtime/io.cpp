@@ -242,7 +242,7 @@ extern "C" void __first_refinement_fail(const char* message) {
     std::abort();
 }
 
-extern "C" void first_sleep(int64_t ms) {
+extern "C" void sleepMs(int64_t ms) {
     if (ms <= 0) return;
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }

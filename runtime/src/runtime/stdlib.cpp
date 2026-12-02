@@ -654,34 +654,13 @@ void first_delete_file(const char* path) {
     if (path) std::remove(path);
 }
 
-char* first_read_file(const char* path) {
-    if (!path) return strdup_heap("");
-    std::ifstream f(path);
-    if (!f.is_open()) return strdup_heap("");
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    return strdup_heap(ss.str().c_str());
-}
-
-void first_write_file(const char* path, const char* content) {
-    if (!path || !content) return;
-    std::ofstream f(path);
-    if (f.is_open()) f << content;
-}
-
-char* first_read_line() {
-    std::string line;
-    if (!std::getline(std::cin, line)) return strdup_heap("");
-    return strdup_heap(line.c_str());
-}
-
-char* first_get_cwd() {
+char* getCwd() {
     char buf[4096];
     if (getcwd(buf, sizeof(buf))) return strdup_heap(buf);
     return strdup_heap("");
 }
 
-int64_t first_mkdir(const char* path) {
+int64_t makeDir(const char* path) {
     if (!path) return 0;
 #ifndef _WIN32
     return mkdir(path, 0755) == 0 ? 1 : 0;
@@ -690,7 +669,7 @@ int64_t first_mkdir(const char* path) {
 #endif
 }
 
-int64_t first_getpid() {
+int64_t getPid() {
 #ifndef _WIN32
     return static_cast<int64_t>(getpid());
 #else
