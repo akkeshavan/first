@@ -2590,6 +2590,10 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
         if (n == "unitToString") return {"first_unit_to_string", llvm::FunctionType::get(i8ptr, {i64}, false)};
         if (n == "strCharAt") return {"first_string_char_at", llvm::FunctionType::get(i64, {i8ptr, i64}, false)};
         if (n == "strCodePointAt") return {"first_string_code_point_at", llvm::FunctionType::get(i64, {i8ptr, i64}, false)};
+        if (n == "strFromCharCode") return {"first_string_from_char_code", llvm::FunctionType::get(i8ptr, {i64}, false)};
+        if (n == "sha256") return {"first_sha256", llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "base64EncodeStr") return {"first_base64_encode_str", llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "base64DecodeStr") return {"first_base64_decode_str", llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
         if (n == "strIndexOf") return {"first_string_index_of", llvm::FunctionType::get(i64, {i8ptr, i8ptr, i64}, false)};
         if (n == "strLastIndexOf") return {"first_string_last_index_of", llvm::FunctionType::get(i64, {i8ptr, i8ptr, i64}, false)};
         if (n == "strIncludes") return {"first_string_includes", llvm::FunctionType::get(i64, {i8ptr, i8ptr, i64}, false)};

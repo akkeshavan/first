@@ -2384,6 +2384,21 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         if (!arg(0) || !arg(1)) return nullptr;
         return createIntType().release();
     }
+    if (name == "strFromCharCode") {
+        if (n != 1) return err("strFromCharCode(code) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createStringType().release();
+    }
+    if (name == "sha256") {
+        if (n != 1) return err("sha256(s) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createStringType().release();
+    }
+    if (name == "base64EncodeStr" || name == "base64DecodeStr") {
+        if (n != 1) return err(name + "(s) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createStringType().release();
+    }
     if (name == "toInt") {
         if (n != 1) return err("toInt(c) expects 1 argument");
         if (!arg(0)) return nullptr;

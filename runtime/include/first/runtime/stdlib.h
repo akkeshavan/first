@@ -47,6 +47,7 @@ char* first_unit_to_string(int64_t);    // ignores arg, returns "()"; caller mus
 // JS-like string functions (caller must free returned char*)
 int64_t first_string_char_at(const char* s, int64_t index);   // byte at index (0-255) or -1
 int64_t first_string_code_point_at(const char* s, int64_t index);  // Unicode code point or -1
+char* first_string_from_char_code(int64_t code);  // UTF-8 string from Unicode code point
 int64_t first_string_index_of(const char* s, const char* search, int64_t from);
 int64_t first_string_last_index_of(const char* s, const char* search, int64_t from);
 int64_t first_string_includes(const char* s, const char* search, int64_t position);  // 1/0
@@ -133,6 +134,9 @@ void* first_read_file_bytes(const char* path);      // returns arraybuf (empty o
 void first_write_file_bytes(const char* path, void* buf);   // writes buf's data to file
 char* first_base64_encode(void* buf);               // caller must free
 void* first_base64_decode(const char* s);           // returns arraybuf (empty on error); caller/GC frees
+char* first_base64_encode_str(const char* s);       // base64-encode a string; caller must free
+char* first_base64_decode_str(const char* s);       // base64-decode to string; caller must free
+char* first_sha256(const char* s);                  // SHA-256 hex digest (64 chars); caller must free
 char* first_arraybuf_to_string(void* buf);         // "<ArrayBuf length=N>"; caller must free
 
 #ifdef __cplusplus
