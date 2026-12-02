@@ -17,7 +17,8 @@ set -e
 FIR_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$FIR_DIR")" && pwd)"
 
-FIR_REGISTRY="${FIR_REGISTRY:-https://registry.firstlang.dev}"
+FIR_INDEX="${FIR_INDEX:-https://raw.githubusercontent.com/akkeshavan/first-packages/main/packages.json}"
+FIR_INDEX_REPO="${FIR_INDEX_REPO:-akkeshavan/first-packages}"
 FIR_CACHE="${FIR_CACHE:-$HOME/.fir/cache}"
 
 cmd="${1:-}"
@@ -264,40 +265,78 @@ open(f,'w').write(json.dumps(d,indent=2)+'\n')
 PY
 }
 
-# ── registry helpers ─────────────────────────────────────────────────────────
+# ── GitHub index helpers ──────────────────────────────────────────────────────
 
-registry_get() {
-  local path="$1"
+# Fetch and cache the full packages.json index (TTL: 5 min)
+INDEX_CACHE_FILE="$FIR_CACHE/.index_cache"
+INDEX_CACHE_TTL=300  # seconds
+
+fetch_index() {
+  local now; now="$(date +%s)"
+  if [[ -f "$INDEX_CACHE_FILE" ]]; then
+    local mtime; mtime="$(python3 -c "import os; print(int(os.path.getmtime('$INDEX_CACHE_FILE')))" 2>/dev/null || echo 0)"
+    if (( now - mtime < INDEX_CACHE_TTL )); then
+      cat "$INDEX_CACHE_FILE"; return
+    fi
+  fi
+  mkdir -p "$FIR_CACHE"
+  local data
   if command -v curl >/dev/null 2>&1; then
-    curl -sf --max-time 10 "$FIR_REGISTRY/$path" 2>/dev/null || echo ""
+    data="$(curl -sf --max-time 10 "$FIR_INDEX" 2>/dev/null || echo "")"
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO- --timeout=10 "$FIR_REGISTRY/$path" 2>/dev/null || echo ""
-  else
-    echo ""
+    data="$(wget -qO- --timeout=10 "$FIR_INDEX" 2>/dev/null || echo "")"
+  fi
+  if [[ -n "$data" ]]; then
+    echo "$data" > "$INDEX_CACHE_FILE"
+    echo "$data"
+  elif [[ -f "$INDEX_CACHE_FILE" ]]; then
+    cat "$INDEX_CACHE_FILE"  # stale cache beats nothing
   fi
 }
 
-registry_post() {
-  local path="$1" token="$2" tarball="$3"
-  if command -v curl >/dev/null 2>&1; then
-    curl -sf --max-time 30 -X POST \
-      -H "Authorization: Bearer $token" \
-      -F "package=@$tarball" \
-      "$FIR_REGISTRY/$path" 2>/dev/null || echo ""
-  else
-    echo ""
-  fi
+# Returns JSON for one package entry, or ""
+index_get_package() {
+  local name="$1"
+  local idx; idx="$(fetch_index)"
+  [[ -z "$idx" ]] && { echo ""; return; }
+  py3 - "$idx" "$name" <<'PY'
+import json, sys
+try:
+  d = json.loads(sys.argv[1])
+  pkg = d.get("packages", {}).get(sys.argv[2])
+  print(json.dumps(pkg) if pkg else "")
+except: pass
+PY
+}
+
+# Returns the resolved {version, url, sha256} for name@req, or ""
+resolve_package() {
+  local name="$1" req="$2"
+  local pkg; pkg="$(index_get_package "$name")"
+  [[ -z "$pkg" ]] && { echo ""; return; }
+  py3 - "$pkg" "$req" <<'PY'
+import json, sys
+try:
+  pkg  = json.loads(sys.argv[1])
+  req  = sys.argv[2]
+  vers = pkg.get("versions", {})
+  if req in ("latest", "*", ""):
+    ver = pkg.get("latest", "")
+  else:
+    ver = req.lstrip("^~")
+  if ver not in vers: ver = pkg.get("latest", "")
+  if ver not in vers: sys.exit(0)
+  entry = vers[ver]
+  print(json.dumps({"version": ver, "url": entry.get("url",""), "sha256": entry.get("sha256",""), "deps": entry.get("deps",{})}))
+except: pass
+PY
 }
 
 resolve_version() {
   local name="$1" req="$2"
-  if [[ "$req" == "latest" ]] || [[ "$req" == "*" ]]; then
-    local resp; resp="$(registry_get "pkg/$name/latest")"
-    [[ -z "$resp" ]] && { echo ""; return; }
-    json_get_raw "$resp" "version"
-  else
-    echo "${req#^}" | sed 's/[^0-9.]//g'
-  fi
+  local info; info="$(resolve_package "$name" "$req")"
+  [[ -z "$info" ]] && { echo ""; return; }
+  json_get_raw "$info" "version"
 }
 
 # ── build with deps ──────────────────────────────────────────────────────────
@@ -452,6 +491,29 @@ cmd_test() {
   [[ $fail -gt 0 ]] && exit 1 || exit 0
 }
 
+download_and_cache() {
+  local name="$1" ver="$2" url="$3" expected_sha="$4"
+  local cache_dir="$FIR_CACHE/$name/$ver"
+  if [[ -d "$cache_dir/.done" ]]; then echo "  already cached"; return 0; fi
+  mkdir -p "$cache_dir"
+  local tarball; tarball="$(mktemp /tmp/fir_pkg_XXXXXX.tar.gz)"
+  echo "  Downloading $url..."
+  curl -sfL --max-time 60 "$url" -o "$tarball" 2>/dev/null \
+    || wget -qO "$tarball" --timeout=60 "$url" 2>/dev/null \
+    || { echo "  error: download failed"; rm -f "$tarball"; return 1; }
+  if [[ -n "$expected_sha" ]]; then
+    local got_sha; got_sha="$(shasum -a 256 "$tarball" | awk '{print $1}')"
+    if [[ "$got_sha" != "$expected_sha" ]]; then
+      echo "  error: sha256 mismatch (expected $expected_sha, got $got_sha)"
+      rm -f "$tarball"; rm -rf "$cache_dir"; return 1
+    fi
+  fi
+  tar -xzf "$tarball" -C "$cache_dir" --strip-components=1 2>/dev/null || true
+  rm -f "$tarball"
+  touch "$cache_dir/.done"
+  echo "  Cached to $cache_dir"
+}
+
 cmd_add() {
   local dir; dir="$(require_project_dir)"
   local spec="$arg"
@@ -464,50 +526,22 @@ cmd_add() {
     name="$spec"; version="latest"
   fi
 
-  echo "Fetching $name@$version from registry..."
-  local resp
-  if [[ "$version" == "latest" ]]; then
-    resp="$(registry_get "pkg/$name/latest")"
-  else
-    resp="$(registry_get "pkg/$name/$version")"
+  echo "Looking up $name in package index..."
+  local info; info="$(resolve_package "$name" "$version")"
+  if [[ -z "$info" ]]; then
+    echo "fir: package '$name' not found in index (${FIR_INDEX})"
+    echo "     Check the package name or browse packages at https://home.first-pl.in/#packages"
+    exit 1
   fi
 
-  if [[ -z "$resp" ]]; then
-    echo "fir: registry unavailable or package '$name' not found."
-    echo "     Set FIR_REGISTRY to a local registry URL for testing."
-    echo "     Adding $name@$version to fir.json without downloading."
-    [[ "$version" == "latest" ]] && version="0.0.0"
-    json_set_nested "$dir/fir.json" "dependencies" "$name" "\"^$version\""
-    echo "Added $name@^$version to fir.json (not cached — install when registry is available)"
-    return 0
-  fi
+  local resolved_version url sha256
+  resolved_version="$(json_get_raw "$info" "version")"
+  url="$(json_get_raw "$info" "url")"
+  sha256="$(json_get_raw "$info" "sha256")"
 
-  local resolved_version; resolved_version="$(json_get_raw "$resp" "version")"
-  local resolved_url; resolved_url="$(json_get_raw "$resp" "resolved")"
-  local integrity; integrity="$(json_get_raw "$resp" "integrity")"
-  [[ -z "$resolved_version" ]] && resolved_version="$version"
-
-  local cache_dir="$FIR_CACHE/$name/$resolved_version"
-  if [[ ! -d "$cache_dir" ]]; then
-    mkdir -p "$cache_dir"
-    if [[ -n "$resolved_url" ]]; then
-      echo "Downloading $resolved_url..."
-      local tarball; tarball="$(mktemp /tmp/fir_pkg_XXXXXX.tar.gz)"
-      if command -v curl >/dev/null 2>&1; then
-        curl -sfL --max-time 60 "$resolved_url" -o "$tarball" 2>/dev/null || true
-      fi
-      if [[ -s "$tarball" ]]; then
-        tar -xzf "$tarball" -C "$cache_dir" --strip-components=1 2>/dev/null || true
-        echo "Cached to $cache_dir"
-      fi
-      rm -f "$tarball"
-    fi
-  else
-    echo "Already cached: $cache_dir"
-  fi
-
+  download_and_cache "$name" "$resolved_version" "$url" "$sha256" || exit 1
   json_set_nested "$dir/fir.json" "dependencies" "$name" "\"^$resolved_version\""
-  lock_write_entry "$dir/fir.lock" "$name" "$resolved_version" "${resolved_url:-}" "${integrity:-}"
+  lock_write_entry "$dir/fir.lock" "$name" "$resolved_version" "$url" "$sha256"
   echo "Added $name@^$resolved_version"
 }
 
@@ -529,33 +563,33 @@ cmd_install() {
     [[ -z "$name" ]] && continue
     local req; req="$(py3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d.get(sys.argv[2],''))" "$deps_json" "$name")"
 
+    # Prefer lock file version; fall back to resolving from index
     local ver; ver="$(lock_read_version "$lock" "$name")"
+    local url="" sha256=""
     if [[ -z "$ver" ]]; then
-      ver="$(resolve_version "$name" "$req")"
-    fi
-    if [[ -z "$ver" ]]; then
-      echo "  $name: cannot resolve version (registry unavailable)"
-      continue
+      local info; info="$(resolve_package "$name" "$req")"
+      if [[ -z "$info" ]]; then
+        echo "  $name: not found in package index — skipping"
+        continue
+      fi
+      ver="$(json_get_raw "$info" "version")"
+      url="$(json_get_raw "$info" "url")"
+      sha256="$(json_get_raw "$info" "sha256")"
+    else
+      # Read url/sha from lock
+      url="$(py3 - "$lock" "$name" <<'PY'
+import json,sys
+try:
+  d=json.load(open(sys.argv[1]))
+  print(d.get('packages',{}).get(sys.argv[2],{}).get('resolved',''))
+except: pass
+PY
+)"
     fi
 
-    local cache_dir="$FIR_CACHE/$name/$ver"
-    if [[ -d "$cache_dir" ]]; then
-      echo "  $name@$ver: already cached"
-    else
-      echo "  $name@$ver: downloading..."
-      mkdir -p "$cache_dir"
-      local tarball_url="$FIR_REGISTRY/pkg/$name/$ver/$name-$ver.tar.gz"
-      local tarball; tarball="$(mktemp /tmp/fir_pkg_XXXXXX.tar.gz)"
-      command -v curl >/dev/null 2>&1 && curl -sfL --max-time 60 "$tarball_url" -o "$tarball" 2>/dev/null || true
-      if [[ -s "$tarball" ]]; then
-        tar -xzf "$tarball" -C "$cache_dir" --strip-components=1 2>/dev/null || true
-        echo "    cached to $cache_dir"
-      else
-        echo "    warning: could not download $name@$ver (registry unavailable)"
-      fi
-      rm -f "$tarball"
-    fi
-    lock_write_entry "$lock" "$name" "$ver" "$FIR_REGISTRY/pkg/$name/$ver/$name-$ver.tar.gz" ""
+    echo "  $name@$ver:"
+    download_and_cache "$name" "$ver" "$url" "$sha256" || continue
+    lock_write_entry "$lock" "$name" "$ver" "$url" "$sha256"
     installed=$((installed+1))
   done <<< "$names"
   echo "Done. $installed package(s) processed."
@@ -574,73 +608,132 @@ cmd_update() {
   local dir; dir="$(require_project_dir)"
   local json_file="$dir/fir.json"
   local lock="$dir/fir.lock"
-  local target="$arg"  # empty = all
+  local target="$arg"
 
   local deps_json; deps_json="$(json_get "$json_file" "dependencies")"
   [[ -z "$deps_json" ]] || [[ "$deps_json" == "{}" ]] && { echo "No dependencies."; return 0; }
 
+  # Invalidate index cache so we get fresh data
+  rm -f "$FIR_CACHE/.index_cache"
+
   local names
-  if [[ -n "$target" ]]; then
-    names="$target"
-  else
-    names="$(py3 -c "import json,sys; d=json.loads(sys.argv[1]); [print(k) for k in d]" "$deps_json")"
+  if [[ -n "$target" ]]; then names="$target"
+  else names="$(py3 -c "import json,sys; d=json.loads(sys.argv[1]); [print(k) for k in d]" "$deps_json")"
   fi
 
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
     echo -n "  $name: checking latest... "
-    local resp; resp="$(registry_get "pkg/$name/latest")"
-    if [[ -z "$resp" ]]; then echo "skipped (registry unavailable)"; continue; fi
-    local latest; latest="$(json_get_raw "$resp" "version")"
-    local resolved; resolved="$(json_get_raw "$resp" "resolved")"
-    local integrity; integrity="$(json_get_raw "$resp" "integrity")"
+    local info; info="$(resolve_package "$name" "latest")"
+    if [[ -z "$info" ]]; then echo "not found in index — skipping"; continue; fi
+    local latest url sha256
+    latest="$(json_get_raw "$info" "version")"
+    url="$(json_get_raw "$info" "url")"
+    sha256="$(json_get_raw "$info" "sha256")"
     echo "$latest"
-
-    local cache_dir="$FIR_CACHE/$name/$latest"
-    if [[ ! -d "$cache_dir" ]]; then
-      mkdir -p "$cache_dir"
-      local tarball; tarball="$(mktemp /tmp/fir_pkg_XXXXXX.tar.gz)"
-      [[ -n "$resolved" ]] && command -v curl >/dev/null && curl -sfL --max-time 60 "$resolved" -o "$tarball" 2>/dev/null || true
-      [[ -s "$tarball" ]] && tar -xzf "$tarball" -C "$cache_dir" --strip-components=1 2>/dev/null || true
-      rm -f "$tarball"
-    fi
-    lock_write_entry "$lock" "$name" "$latest" "${resolved:-}" "${integrity:-}"
+    download_and_cache "$name" "$latest" "$url" "$sha256" || continue
+    json_set_nested "$json_file" "dependencies" "$name" "\"^$latest\""
+    lock_write_entry "$lock" "$name" "$latest" "$url" "$sha256"
   done <<< "$names"
   echo "Update complete."
 }
 
 cmd_publish() {
   local dir; dir="$(require_project_dir)"
-  local token="${FIR_TOKEN:-}"
-  if [[ -z "$token" ]] && [[ -f "$HOME/.fir/token" ]]; then
-    token="$(cat "$HOME/.fir/token")"
-  fi
-  if [[ -z "$token" ]]; then
-    echo "fir: publish requires FIR_TOKEN env var or ~/.fir/token"
+
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "fir: publish requires the GitHub CLI (gh). Install from https://cli.github.com"
     exit 1
   fi
 
   local json_file="$dir/fir.json"
   local name; name="$(json_get "$json_file" "name")"
   local version; version="$(json_get "$json_file" "version")"
-  [[ -z "$name" ]] && { echo "fir: fir.json missing 'name'"; exit 1; }
+  local description; description="$(json_get "$json_file" "description")"
+  local author; author="$(json_get "$json_file" "author")"
+  local license; license="$(json_get "$json_file" "license")"
+  local repo_field; repo_field="$(json_get "$json_file" "repo")"
+
+  [[ -z "$name" ]]    && { echo "fir: fir.json missing 'name'";    exit 1; }
   [[ -z "$version" ]] && { echo "fir: fir.json missing 'version'"; exit 1; }
 
-  local tarball; tarball="$(mktemp /tmp/fir_publish_XXXXXX.tar.gz)"
+  # Determine GitHub repo (from fir.json "repo" or git remote)
+  local gh_repo
+  if [[ -n "$repo_field" ]]; then
+    gh_repo="$repo_field"
+  else
+    local remote_url; remote_url="$(git -C "$dir" remote get-url origin 2>/dev/null || echo "")"
+    gh_repo="$(echo "$remote_url" | sed -E 's|.*github\.com[:/]||;s|\.git$||')"
+  fi
+  if [[ -z "$gh_repo" ]]; then
+    echo "fir: cannot determine GitHub repo. Add a 'repo' field to fir.json (e.g. \"akkeshavan/first-json\")"
+    exit 1
+  fi
+
+  local tarball_name="$name-$version.tar.gz"
+  local tarball="/tmp/$tarball_name"
   echo "Packing $name@$version..."
   (cd "$dir" && tar -czf "$tarball" \
     --exclude='.git' --exclude='build' --exclude='.fir' --exclude='*.o' \
-    .) 2>/dev/null
+    .) || { echo "fir: pack failed"; exit 1; }
 
-  echo "Publishing to $FIR_REGISTRY..."
-  local resp; resp="$(registry_post "publish" "$token" "$tarball")"
+  local sha256; sha256="$(shasum -a 256 "$tarball" | awk '{print $1}')"
+  local tag="v$version"
+  local release_url="https://github.com/$gh_repo/releases/download/$tag/$tarball_name"
+
+  # Create GitHub release (or upload to existing one)
+  echo "Creating GitHub release $tag on $gh_repo..."
+  gh release create "$tag" "$tarball" \
+    --repo "$gh_repo" \
+    --title "$name $version" \
+    --notes "Release $version of $name" \
+    2>/dev/null || \
+  gh release upload "$tag" "$tarball" --repo "$gh_repo" --clobber 2>/dev/null || {
+    echo "fir: GitHub release failed. Create a release manually and re-run fir publish."
+    rm -f "$tarball"; exit 1
+  }
   rm -f "$tarball"
-  if [[ -z "$resp" ]]; then
-    echo "fir: publish failed (registry unavailable or auth error)"
-    exit 1
-  fi
+  echo "  Release: https://github.com/$gh_repo/releases/tag/$tag"
+
+  # Clone first-packages index, update packages.json, open a PR
+  local tmp_index; tmp_index="$(mktemp -d /tmp/fir_index_XXXXXX)"
+  echo "Opening PR to $FIR_INDEX_REPO..."
+  gh repo clone "$FIR_INDEX_REPO" "$tmp_index" -- --quiet 2>/dev/null
+  local idx_file="$tmp_index/packages.json"
+
+  py3 - "$idx_file" "$name" "$version" "$release_url" "$sha256" \
+      "$description" "$author" "$license" "$gh_repo" <<'PY'
+import json, sys
+f, pkg_name, ver, url, sha, desc, auth, lic, repo = sys.argv[1:10]
+d = json.load(open(f))
+pkgs = d.setdefault("packages", {})
+entry = pkgs.setdefault(pkg_name, {
+  "description": desc, "author": auth, "repo": repo, "license": lic, "latest": ver, "versions": {}
+})
+entry["latest"] = ver
+entry["versions"][ver] = {"url": url, "sha256": sha, "deps": {}}
+# update metadata if provided
+for k, v in [("description", desc), ("author", auth), ("license", lic), ("repo", repo)]:
+  if v: entry[k] = v
+open(f, 'w').write(json.dumps(d, indent=2) + '\n')
+PY
+
+  local branch="add-$name-$version"
+  (cd "$tmp_index" && \
+    git checkout -b "$branch" && \
+    git add packages.json && \
+    git commit -m "Add $name@$version" && \
+    git push origin "$branch" && \
+    gh pr create \
+      --repo "$FIR_INDEX_REPO" \
+      --title "Add $name@$version" \
+      --body "Published by \`fir publish\` from https://github.com/$gh_repo/releases/tag/$tag" \
+      --base main --head "$branch"
+  ) 2>&1
+  rm -rf "$tmp_index"
+  echo ""
   echo "Published $name@$version"
-  echo "$resp"
+  echo "PR opened on $FIR_INDEX_REPO — merge it to make the package installable."
 }
 
 # ── dispatch ─────────────────────────────────────────────────────────────────
@@ -672,9 +765,8 @@ case "$cmd" in
     echo "  publish               Pack and publish to registry"
     echo ""
     echo "Environment:"
-    echo "  FIR_REGISTRY   Registry URL (default: https://registry.firstlang.dev)"
+    echo "  FIR_INDEX      Package index URL (default: GitHub akkeshavan/first-packages)"
     echo "  FIR_CACHE      Cache directory (default: ~/.fir/cache)"
-    echo "  FIR_TOKEN      Auth token for fir publish"
     exit 0
     ;;
 esac
