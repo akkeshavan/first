@@ -48,6 +48,20 @@ function optionMap<A, B>(opt: Option<A>, f: function(A) -> B) -> Option<B> {
   };
 }
 
+function optionBind<A, B>(opt: Option<A>, f: function(A) -> Option<B>) -> Option<B> {
+  return match opt {
+    Some(v) => f(v),
+    None    => None()
+  };
+}
+
+function optionAp<A, B>(optF: Option<function(A) -> B>, optA: Option<A>) -> Option<B> {
+  return match optF {
+    Some(f) => optionMap(optA, f),
+    None    => None()
+  };
+}
+
 // Result<T, E>: Ok(value) or Err(error). Used for operations that may fail.
 type Result<T, E> = Ok(T) | Err(E);
 
@@ -93,6 +107,13 @@ function andThen<T, U, E>(r: Result<T, E>, f: function(T) -> Result<U, E>) -> Re
   };
 }
 
+function resultAp<A, B, E>(rF: Result<function(A) -> B, E>, rA: Result<A, E>) -> Result<B, E> {
+  return match rF {
+    Ok(f)  => mapResult(rA, f),
+    Err(e) => Err(e)
+  };
+}
+
 interface ToString<T> {
     toString: function(T) -> String;
 }
@@ -109,3 +130,41 @@ interface Iterator<T> {
     hasNext: function(Iterator<T>) -> Bool;
     next: function(Iterator<T>) -> T;
 }
+
+// Higher-kinded interfaces: Functor, Applicative, Monad.
+// F<_> / M<_> denotes a type constructor (e.g. Option, Result).
+// Method call syntax: container.map(f), container.bind(f), container.ap(other).
+// pure / return_ have no container receiver and are called as plain functions (some, ok, etc.).
+
+interface Functor<F<_>> {
+    map: function(F<A>, function(A) -> B) -> F<B>;
+}
+
+interface Applicative<F<_>> {
+    pure: function(A) -> F<A>;
+    ap:   function(F<function(A) -> B>, F<A>) -> F<B>;
+}
+
+interface Monad<M<_>> {
+    return_: function(A) -> M<A>;
+    bind:    function(M<A>, function(A) -> M<B>) -> M<B>;
+}
+
+implementation Functor<Option> {
+    map = optionMap;
+}
+
+implementation Applicative<Option> {
+    pure    = some;
+    ap      = optionAp;
+}
+
+implementation Monad<Option> {
+    return_ = some;
+    bind    = optionBind;
+}
+
+// Note: Result<T, E> is a 2-param type constructor. HKT dispatch via method call
+// (r.map / r.bind) is not yet supported because the error type E cannot be inferred
+// from F<_> substitution alone (requires partial type application: Result<_, E>).
+// Use mapResult(r, f) and andThen(r, f) directly instead.

@@ -747,28 +747,6 @@ bool TypeChecker::typeImplementsInterface(ast::Type* type, const std::string& in
     ast::InterfaceDecl* iface = findInterface(interfaceName);
     const bool hktInterface = iface && iface->getGenericParams().size() == 1 &&
                               iface->getGenericParams()[0].isHigherKinded();
-    // HKT: Option<T> implements Functor when an impl Functor<Option> exists (in current program or loaded module)
-    if (interfaceName == "Functor" && getTypeConstructorName(type) == "Option") {
-        auto hasOptionImpl = [this, &interfaceName](ast::Program* program) {
-            if (!program) return false;
-            for (const auto& impl : program->getImplementations()) {
-                if (!impl || impl->getInterfaceName() != interfaceName) continue;
-                const auto& typeArgs = impl->getTypeArgs();
-                if (typeArgs.size() != 1) continue;
-                if (getTypeConstructorName(typeArgs[0].get()) == "Option") return true;
-            }
-            return false;
-        };
-        if (currentProgram_ && hasOptionImpl(currentProgram_)) return true;
-        if (moduleResolver_) {
-            for (const std::string& modName : moduleResolver_->getLoadedModuleNames()) {
-                ast::Program* mod = moduleResolver_->getModule(modName);
-                if (mod && hasOptionImpl(mod)) return true;
-            }
-        }
-        // If no impl found in ASTs, still allow Option to implement Functor when interface exists (impl may be in Prelude AST)
-        if (iface) return true;
-    }
     auto checkImpls = [this, type, &interfaceName, hktInterface](ast::Program* program) {
         if (!program) return false;
         for (const auto& impl : program->getImplementations()) {
