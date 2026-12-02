@@ -1418,6 +1418,11 @@ ast::Type* TypeChecker::inferBinary(ast::BinaryExpr* expr) {
                     }
                 }
                 if (!hasEq) {
+                    // Also accept concrete named types that have an implementation Eq<tv>.
+                    ast::GenericType tvType(expr->getLocation(), tv);
+                    hasEq = typeImplementsInterface(&tvType, "Eq");
+                }
+                if (!hasEq) {
                     errorReporter_.error(
                         expr->getLocation(),
                         "Type parameter '" + tv + "' must implement Eq to use == or != (add constraint: " + tv + " : Eq)"

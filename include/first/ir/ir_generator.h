@@ -97,6 +97,7 @@ public:
     void visitBreakStmt(ast::BreakStmt* node) override;
     void visitImportDecl(ast::ImportDecl* node) override;
     void visitTypeDecl(ast::TypeDecl* node) override;
+    void visitImplementationDecl(ast::ImplementationDecl* node) override;
     
     // Type conversion helpers
     llvm::Type* convertType(ast::Type* type);

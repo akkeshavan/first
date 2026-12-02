@@ -212,6 +212,12 @@ void IRGenerator::visitProgram(ast::Program* node) {
         import->accept(*this);
     }
 
+    // Generate named functions for implementation block members FIRST so call sites
+    // use the correct return type (e.g. ptr for String) rather than the i64 default.
+    for (const auto& impl : node->getImplementations()) {
+        if (impl) impl->accept(*this);
+    }
+
     // Generate IR for all declarations in the program
     // Functions and interactions are generated with appropriate linkage
     for (const auto& func : node->getFunctions()) {
@@ -258,6 +264,7 @@ void IRGenerator::visitProgram(ast::Program* node) {
     for (const auto& typeDecl : node->getTypeDecls()) {
         typeDecl->accept(*this);
     }
+
 }
 
 void IRGenerator::visitFunctionDecl(ast::FunctionDecl* node) {
@@ -7553,6 +7560,53 @@ void IRGenerator::visitTypeDecl(ast::TypeDecl* node) {
 
     // For exported types, we may need to generate type metadata
     // For now, type declarations are handled during semantic analysis
+}
+
+void IRGenerator::visitImplementationDecl(ast::ImplementationDecl* node) {
+    if (!node) return;
+    // Extract type name from typeArgs[0].
+    const auto& typeArgs = node->getTypeArgs();
+    if (typeArgs.empty() || !typeArgs[0]) return;
+    ast::Type* typeArg = typeArgs[0].get();
+    std::string typeName;
+    if (auto* gt = dynamic_cast<ast::GenericType*>(typeArg)) {
+        typeName = gt->getName();
+    } else if (auto* pt = dynamic_cast<ast::PrimitiveType*>(typeArg)) {
+        switch (pt->getKind()) {
+            case ast::PrimitiveType::Kind::Int:    typeName = "Int"; break;
+            case ast::PrimitiveType::Kind::Float:  typeName = "Float"; break;
+            case ast::PrimitiveType::Kind::Bool:   typeName = "Bool"; break;
+            case ast::PrimitiveType::Kind::String: typeName = "String"; break;
+            case ast::PrimitiveType::Kind::Char:   typeName = "Char"; break;
+            default: typeName = "Unit"; break;
+        }
+    } else if (auto* pt2 = dynamic_cast<ast::ParameterizedType*>(typeArg)) {
+        typeName = pt2->getBaseName();
+    }
+    if (typeName.empty()) return;
+
+    for (const auto& member : node->getMembers()) {
+        if (!member || !member->getValue()) continue;
+        // Only generate functions for lambda values; VariableExpr members point to
+        // existing named functions that dispatch already resolves via the type checker.
+        auto* lambda = dynamic_cast<ast::LambdaExpr*>(member->getValue());
+        if (!lambda) continue;
+        std::string funcName = member->getName() + "_" + typeName;
+        // Skip if already DEFINED (not just declared) — e.g. from a #derive pass.
+        llvm::Function* existing = module_->getFunction(funcName);
+        if (existing && !existing->isDeclaration()) continue;
+        // Generate as a plain function (no captures for interface methods).
+        llvm::Function* func = generateClosureFunction(lambda, {});
+        if (func) {
+            func->setName(funcName);
+            // If LLVM created an external declaration earlier (from the call site),
+            // replace all uses with the new definition and erase the declaration.
+            if (existing && existing != func) {
+                existing->replaceAllUsesWith(func);
+                existing->eraseFromParent();
+            }
+        }
+    }
 }
 
 void IRGenerator::buildConstructorIndexMap(ast::Program* program) {
