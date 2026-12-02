@@ -28,13 +28,9 @@
 namespace first {
 namespace ir {
 
-// hasTerminator() was added in LLVM 16; on LLVM 15 getTerminator() returns nullptr for empty blocks.
+// hasTerminator() was removed in some LLVM builds; getTerminator() returns nullptr for empty blocks.
 static inline bool bbHasTerminator(llvm::BasicBlock* bb) {
-#if LLVM_VERSION_MAJOR >= 16
-    return bb->hasTerminator();
-#else
     return bb->getTerminator() != nullptr;
-#endif
 }
 
 // Keep this in sync with FIRST_ARRAY_MAGIC in runtime/stdlib.cpp
@@ -1958,6 +1954,14 @@ llvm::Value* IRGenerator::evaluateUnary(ast::UnaryExpr* expr) {
         case ast::UnaryExpr::Op::Not:
             if (operand->getType()->isIntegerTy(1)) {
                 return builder_->CreateNot(operand, "nottmp");
+            } else if (operand->getType()->isIntegerTy()) {
+                // Bool may be held as i64 (e.g. from a closure call that defaulted to i64).
+                // Treat non-zero as true; negate by: icmp eq val, 0 → i1; then zext to i64.
+                llvm::Value* asBool = builder_->CreateICmpEQ(
+                    operand,
+                    llvm::ConstantInt::get(operand->getType(), 0),
+                    "nottmp_cmp");
+                return builder_->CreateZExt(asBool, operand->getType(), "nottmp");
             }
             break;
         default:
@@ -1976,9 +1980,25 @@ llvm::Value* IRGenerator::evaluateVariable(ast::VariableExpr* expr) {
     llvm::AllocaInst* alloca = getVariable(name);
     
     if (!alloca) {
-        // Allow referencing a function/interaction by name as a value (function pointer-like).
+        // Allow referencing a function/interaction by name as a first-class value.
+        // Heap-allocate a { ptr funcptr, ptr null } closure struct so invokeClosure() works
+        // and the closure survives the creating function's stack frame.
         if (llvm::Function* f = module_->getFunction(name)) {
-            return builder_->CreateBitCast(f, llvm::PointerType::get(context_, 0), name + "_fnptr");
+            llvm::StructType* closureType = createStructTypeSafe(context_,
+                {llvm::PointerType::get(context_, 0), llvm::PointerType::get(context_, 0)});
+            const llvm::DataLayout& DL = module_->getDataLayout();
+            uint64_t csz = DL.getTypeAllocSize(closureType);
+            llvm::Value* closureRaw = builder_->CreateCall(
+                getOrCreateFirstAlloc(),
+                {llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), csz)},
+                name + "_closheap");
+            llvm::Value* fptr = builder_->CreateBitCast(f, llvm::PointerType::get(context_, 0),
+                                                        name + "_fptr");
+            builder_->CreateStore(fptr,
+                builder_->CreateStructGEP(closureType, closureRaw, 0, name + "_fpslot"));
+            builder_->CreateStore(llvm::ConstantPointerNull::get(llvm::PointerType::get(context_, 0)),
+                builder_->CreateStructGEP(closureType, closureRaw, 1, name + "_envslot"));
+            return closureRaw;
         }
         // 0-arg ADT constructors (e.g. Zero, Nil, True) are parsed as VariableExpr.
         // Emit a heap-allocated tagged struct with just the discriminant tag.
@@ -2308,6 +2328,10 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
         // that return non-i64 values (e.g. Option<T> represented as ptr).
         llvm::Type* retTy = nullptr;
         auto getVarAstType = [&](const std::string& var) -> ast::Type* {
+            // Check local variable declarations first (covers let bindings)
+            auto itDecl = currentFunctionVarDecls_.find(var);
+            if (itDecl != currentFunctionVarDecls_.end() && itDecl->second)
+                return itDecl->second->getType();
             if (currentFunctionDecl_) {
                 for (const auto& p : currentFunctionDecl_->getParameters()) {
                     if (p && p->getName() == var) return p->getType();
@@ -5846,28 +5870,64 @@ llvm::Value* IRGenerator::evaluateLambda(ast::LambdaExpr* expr) {
 }
 
 std::vector<std::string> IRGenerator::analyzeCaptures(ast::LambdaExpr* expr) {
-    if (!expr) {
-        return {};
-    }
-    
-    // Simple capture analysis: find all variable references in the lambda body
-    // that are not parameters or local variables
-    std::vector<std::string> captures;
+    if (!expr) return {};
+
     std::set<std::string> paramNames;
-    std::set<std::string> localVars;
-    
-    // Collect parameter names
-    for (const auto& param : expr->getParameters()) {
+    for (const auto& param : expr->getParameters())
         paramNames.insert(param->getName());
-    }
-    
-    // TODO: Collect local variable names from body
-    // For now, we'll do a simple analysis by traversing the body
-    
-    // Simple heuristic: any variable reference that's not a parameter
-    // and not defined in the lambda body is a capture
-    // This is a simplified version - full analysis would need symbol table
-    
+
+    std::set<std::string> bodyLocals;   // vars declared inside the lambda
+    std::set<std::string> captureSet;
+    std::vector<std::string> captures;
+
+    std::function<void(ast::Expr*)> scanExpr;
+    std::function<void(ast::Stmt*)> scanStmt;
+
+    scanExpr = [&](ast::Expr* e) {
+        if (!e) return;
+        if (auto* v = dynamic_cast<ast::VariableExpr*>(e)) {
+            const auto& n = v->getName();
+            if (!paramNames.count(n) && !bodyLocals.count(n) && !captureSet.count(n)) {
+                // It's a free variable — check if it lives in the outer scope.
+                // Exclude module-level functions and ADT constructors.
+                if (localVars_.count(n) && !module_->getFunction(n) &&
+                    !constructorIndexMap_.count(n)) {
+                    captureSet.insert(n);
+                    captures.push_back(n);
+                }
+            }
+        } else if (auto* b = dynamic_cast<ast::BinaryExpr*>(e)) {
+            scanExpr(b->getLeft());
+            scanExpr(b->getRight());
+        } else if (auto* u = dynamic_cast<ast::UnaryExpr*>(e)) {
+            scanExpr(u->getOperand());
+        } else if (auto* c = dynamic_cast<ast::FunctionCallExpr*>(e)) {
+            for (const auto& a : c->getArgs()) scanExpr(a.get());
+        } else if (auto* i = dynamic_cast<ast::IfExpr*>(e)) {
+            scanExpr(i->getCondition());
+            scanExpr(i->getThenBranch());
+            scanExpr(i->getElseBranch());
+        } else if (auto* m = dynamic_cast<ast::MatchExpr*>(e)) {
+            scanExpr(m->getMatchedExpr());
+            for (const auto& mc : m->getCases()) scanExpr(mc->getBody());
+        }
+    };
+
+    scanStmt = [&](ast::Stmt* s) {
+        if (!s) return;
+        if (auto* r = dynamic_cast<ast::ReturnStmt*>(s)) {
+            scanExpr(r->getValue());
+        } else if (auto* e = dynamic_cast<ast::ExprStmt*>(s)) {
+            scanExpr(e->getExpr());
+        } else if (auto* v = dynamic_cast<ast::VariableDecl*>(s)) {
+            if (v->getInitializer()) scanExpr(v->getInitializer());
+            bodyLocals.insert(v->getName());
+        }
+    };
+
+    for (const auto& stmt : expr->getBody())
+        scanStmt(stmt.get());
+
     return captures;
 }
 
@@ -5881,26 +5941,26 @@ llvm::Function* IRGenerator::generateClosureFunction(ast::LambdaExpr* expr,
     static size_t closureCounter = 0;
     std::string funcName = "closure_" + std::to_string(closureCounter++);
     
-    // Build function type: (captures..., params...) -> returnType
+    // Build function type.
+    // Capturing closures use env-ptr ABI: (ptr envptr, params...) -> ret
+    // so invokeClosure can pass the env struct pointer as the first arg.
+    // Non-capturing closures use: (params...) -> ret (env is null at call time).
     std::vector<llvm::Type*> paramTypes;
-    
-    // Add captured variable types as parameters
-    for (const auto& captureName : captures) {
-        llvm::Value* capturedValue = getVariable(captureName);
-        if (capturedValue) {
-            // Get type from the captured variable's alloca
-            if (auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(capturedValue)) {
-                paramTypes.push_back(alloca->getAllocatedType());
-            } else {
-                // Default to i64 if we can't determine type
-                paramTypes.push_back(llvm::Type::getInt64Ty(context_));
-            }
-        } else {
-            // Default to i64 if variable not found
-            paramTypes.push_back(llvm::Type::getInt64Ty(context_));
+
+    // Build the env struct type while still in the outer function scope
+    // (localVars_ still contains outer allocas here).
+    std::vector<llvm::Type*> envFieldTypes;
+    if (!captures.empty()) {
+        for (const auto& captureName : captures) {
+            llvm::Value* cv = getVariable(captureName);
+            if (auto* a = llvm::dyn_cast<llvm::AllocaInst>(cv))
+                envFieldTypes.push_back(a->getAllocatedType());
+            else
+                envFieldTypes.push_back(llvm::Type::getInt64Ty(context_));
         }
+        paramTypes.push_back(llvm::PointerType::get(context_, 0)); // env ptr first
     }
-    
+
     // Add lambda parameters
     for (const auto& param : expr->getParameters()) {
         llvm::Type* paramType = convertType(param->getType());
@@ -5938,25 +5998,42 @@ llvm::Function* IRGenerator::generateClosureFunction(ast::LambdaExpr* expr,
     llvm::BasicBlock* entryBB = llvm::BasicBlock::Create(context_, "entry", func);
     builder_->SetInsertPoint(entryBB);
     
-    // Save current function context
+    // Save current function context AND variable scope (outer vars must not bleed in)
     llvm::Function* oldFunction = currentFunction_;
+    auto savedLocalVars = localVars_;
+    auto savedLocalVarTypes = localVarTypes_;
     currentFunction_ = func;
-    
+    localVars_.clear();
+    localVarTypes_.clear();
+
     // Allocate parameters on stack
     size_t paramIndex = 0;
-    
-    // Process captured variables
-    for (const auto& captureName : captures) {
-        llvm::Argument* arg = func->getArg(paramIndex++);
-        arg->setName(captureName);
-        
-        // Allocate space for captured variable
-        llvm::Type* captureType = arg->getType();
-        llvm::AllocaInst* alloca = builder_->CreateAlloca(captureType, nullptr, captureName);
-        builder_->CreateStore(arg, alloca);
-        setVariable(captureName, alloca, captureType);
+
+    // Env-ptr ABI: first arg is a pointer to { capture0, capture1, ... } struct.
+    // Load each capture from the env struct and register in the closure scope.
+    if (!captures.empty()) {
+        llvm::Argument* envArg = func->getArg(paramIndex++);
+        envArg->setName("env");
+        llvm::StructType* envType = nullptr;
+        if (!envFieldTypes.empty())
+            envType = createStructTypeSafe(context_, envFieldTypes);
+        for (size_t i = 0; i < captures.size(); ++i) {
+            llvm::Type* ft = envFieldTypes.empty() ? llvm::Type::getInt64Ty(context_) : envFieldTypes[i];
+            llvm::Value* fieldPtr = nullptr;
+            if (envType)
+                fieldPtr = builder_->CreateStructGEP(envType, envArg,
+                                                     static_cast<unsigned>(i),
+                                                     captures[i] + "_envfield");
+            else
+                fieldPtr = envArg;
+            llvm::Value* capturedVal = builder_->CreateLoad(ft, fieldPtr,
+                                                            captures[i] + "_captval");
+            llvm::AllocaInst* capAlloca = builder_->CreateAlloca(ft, nullptr, captures[i]);
+            builder_->CreateStore(capturedVal, capAlloca);
+            setVariable(captures[i], capAlloca, ft);
+        }
     }
-    
+
     // Process lambda parameters
     for (const auto& param : expr->getParameters()) {
         llvm::Argument* arg = func->getArg(paramIndex++);
@@ -6009,11 +6086,13 @@ llvm::Function* IRGenerator::generateClosureFunction(ast::LambdaExpr* expr,
         }
     }
     
-    // Restore function context and builder insert point (so caller continues in its block)
+    // Restore function context, variable scope, and builder insert point
     currentFunction_ = oldFunction;
+    localVars_ = std::move(savedLocalVars);
+    localVarTypes_ = std::move(savedLocalVarTypes);
     if (savedInsertBlock)
         builder_->SetInsertPoint(savedInsertBlock);
-    
+
     return func;
 }
 
@@ -6055,53 +6134,51 @@ llvm::Value* IRGenerator::allocateClosure(llvm::Function* func,
         llvm::PointerType::get(context_, 0)  // Environment pointer (opaque ptr)
     };
     llvm::StructType* closureType = createStructTypeSafe(context_, closureTypes);
-    
-    // Allocate closure on stack
-    llvm::AllocaInst* closureAlloca = builder_->CreateAlloca(closureType, nullptr, "closure");
-    
-    // Store function pointer (cast function to i8*)
+
+    // Heap-allocate the closure struct so it survives the creating function's stack frame.
+    const llvm::DataLayout& DL = module_->getDataLayout();
+    llvm::Type* i64Ty = llvm::Type::getInt64Ty(context_);
+    uint64_t closureSize = DL.getTypeAllocSize(closureType);
+    llvm::Value* closureRaw = builder_->CreateCall(
+        getOrCreateFirstAlloc(),
+        {llvm::ConstantInt::get(i64Ty, closureSize)},
+        "closureheap");
+
+    // Store function pointer
     llvm::Value* funcPtr = builder_->CreateBitCast(
-        func,
-        llvm::PointerType::get(context_, 0),
-        "funcptr"
-    );
-    
-    llvm::Value* funcPtrPtr = builder_->CreateStructGEP(closureType, closureAlloca, 0, "funcptrptr");
+        func, llvm::PointerType::get(context_, 0), "funcptr");
+    llvm::Value* funcPtrPtr = builder_->CreateStructGEP(closureType, closureRaw, 0, "funcptrptr");
     builder_->CreateStore(funcPtr, funcPtrPtr);
-    
-    // Allocate and store captured environment
+
+    // Build and populate the env struct, or store null if no captures.
     if (!captures.empty()) {
-        llvm::AllocaInst* envAlloca = builder_->CreateAlloca(envType, nullptr, "env");
-        
-        // Store captured values
+        uint64_t envSize = DL.getTypeAllocSize(envType);
+        llvm::Value* envRaw = builder_->CreateCall(
+            getOrCreateFirstAlloc(),
+            {llvm::ConstantInt::get(i64Ty, envSize)},
+            "envheap");
         for (size_t i = 0; i < captures.size(); ++i) {
             llvm::Value* capturedValue = getVariable(captures[i]);
             if (capturedValue) {
-                // Load value if it's an alloca
                 if (auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(capturedValue)) {
-                    llvm::Value* value = builder_->CreateLoad(alloca->getAllocatedType(), alloca, "captval");
-                    
-                    llvm::Value* fieldPtr = builder_->CreateStructGEP(envType, envAlloca, static_cast<unsigned>(i), "fieldptr");
+                    llvm::Value* value = builder_->CreateLoad(alloca->getAllocatedType(), alloca,
+                                                             "captval");
+                    llvm::Value* fieldPtr = builder_->CreateStructGEP(envType, envRaw,
+                                                                      static_cast<unsigned>(i),
+                                                                      "fieldptr");
                     builder_->CreateStore(value, fieldPtr);
                 }
             }
         }
-        
-        // Store environment pointer in closure
-        llvm::Value* envPtrPtr = builder_->CreateStructGEP(closureType, closureAlloca, 1, "envptrptr");
-        builder_->CreateStore(envAlloca, envPtrPtr);
+        llvm::Value* envPtrPtr = builder_->CreateStructGEP(closureType, closureRaw, 1, "envptrptr");
+        builder_->CreateStore(envRaw, envPtrPtr);
     } else {
-        // No captures: store null so invokeClosure uses noenv path and calls with (args...) only
-        llvm::Value* envPtrPtr = builder_->CreateStructGEP(closureType, closureAlloca, 1, "envptrptr");
-        builder_->CreateStore(llvm::ConstantPointerNull::get(llvm::PointerType::get(context_, 0)), envPtrPtr);
+        llvm::Value* envPtrPtr = builder_->CreateStructGEP(closureType, closureRaw, 1, "envptrptr");
+        builder_->CreateStore(llvm::ConstantPointerNull::get(llvm::PointerType::get(context_, 0)),
+                              envPtrPtr);
     }
-    
-    // Return closure pointer (as i8* for compatibility)
-    return builder_->CreateBitCast(
-        closureAlloca,
-        llvm::PointerType::get(context_, 0),
-        "closureptr"
-    );
+
+    return closureRaw;
 }
 
 llvm::Value* IRGenerator::invokeClosure(llvm::Value* closure,
