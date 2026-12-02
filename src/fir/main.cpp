@@ -20,13 +20,15 @@
 namespace fs = std::filesystem;
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Minimal JSON parser — objects and strings only
+// Minimal JSON parser — objects, strings, arrays of strings
 // ═══════════════════════════════════════════════════════════════════════════════
 
 struct JsonNode {
     bool isStr = false;
+    bool isArr = false;
     std::string str;
     std::vector<std::pair<std::string, JsonNode>> fields;
+    std::vector<JsonNode> arr;
 
     std::string get(const std::string& key, const std::string& def = "") const {
         for (const auto& [k, v] : fields)
@@ -35,8 +37,19 @@ struct JsonNode {
     }
     const JsonNode* getObj(const std::string& key) const {
         for (const auto& [k, v] : fields)
-            if (k == key && !v.isStr) return &v;
+            if (k == key && !v.isStr && !v.isArr) return &v;
         return nullptr;
+    }
+    std::vector<std::string> getArr(const std::string& key) const {
+        for (const auto& [k, v] : fields) {
+            if (k == key && v.isArr) {
+                std::vector<std::string> out;
+                for (const auto& e : v.arr)
+                    if (e.isStr) out.push_back(e.str);
+                return out;
+            }
+        }
+        return {};
     }
     void set(const std::string& key, const std::string& value) {
         for (auto& [k, v] : fields)
@@ -100,6 +113,20 @@ static JsonNode parseJsonObject(const std::string& s, size_t& i) {
     return node;
 }
 
+static JsonNode parseJsonArray(const std::string& s, size_t& i) {
+    JsonNode node;
+    node.isArr = true;
+    ++i; // skip '['
+    skipWs(s, i);
+    while (i < s.size() && s[i] != ']') {
+        node.arr.push_back(parseJsonValue(s, i));
+        skipWs(s, i);
+        if (i < s.size() && s[i] == ',') { ++i; skipWs(s, i); }
+    }
+    if (i < s.size()) ++i; // skip ']'
+    return node;
+}
+
 static JsonNode parseJsonValue(const std::string& s, size_t& i) {
     skipWs(s, i);
     if (i >= s.size()) return {};
@@ -107,7 +134,8 @@ static JsonNode parseJsonValue(const std::string& s, size_t& i) {
         JsonNode n; n.isStr = true; n.str = parseJsonString(s, i); return n;
     }
     if (s[i] == '{') return parseJsonObject(s, i);
-    // skip non-object, non-string values (numbers, booleans, null, arrays)
+    if (s[i] == '[') return parseJsonArray(s, i);
+    // skip non-object, non-string, non-array values (numbers, booleans, null)
     while (i < s.size() && s[i]!=',' && s[i]!='}' && s[i]!=']') ++i;
     return {};
 }
@@ -135,6 +163,17 @@ static std::string toJson(const JsonNode& node, int indent = 0) {
     std::string pad(indent * 2, ' ');
     std::string pad2((indent + 1) * 2, ' ');
     if (node.isStr) return "\"" + escapeJson(node.str) + "\"";
+    if (node.isArr) {
+        if (node.arr.empty()) return "[]";
+        std::string r = "[\n";
+        for (size_t i = 0; i < node.arr.size(); ++i) {
+            r += pad2 + toJson(node.arr[i], indent + 1);
+            if (i + 1 < node.arr.size()) r += ",";
+            r += "\n";
+        }
+        r += pad + "]";
+        return r;
+    }
     if (node.fields.empty()) return "{}";
     std::string r = "{\n";
     for (size_t i = 0; i < node.fields.size(); ++i) {
@@ -188,7 +227,10 @@ struct Manifest {
     std::string author;
     std::string description;
     std::string mainFile;
+    std::string subdir;
     std::vector<std::pair<std::string, Dep>> deps;
+    std::vector<std::string> linkLibs;   // e.g. ["sqlite3"] → -lsqlite3
+    std::vector<std::string> cSources;   // e.g. ["c/wrapper.c"] → compiled before firstc
 
     static Manifest fromJson(const JsonNode& root) {
         Manifest m;
@@ -197,6 +239,9 @@ struct Manifest {
         m.author      = root.get("author");
         m.description = root.get("description");
         m.mainFile    = root.get("main");
+        m.subdir      = root.get("subdir");
+        m.linkLibs    = root.getArr("linkLibs");
+        m.cSources    = root.getArr("cSources");
         if (const JsonNode* dn = root.getObj("dependencies"))
             for (const auto& [depName, node] : dn->fields)
                 if (!node.isStr) m.deps.push_back({depName, Dep::fromJson(node)});
@@ -210,6 +255,17 @@ struct Manifest {
         if (!author.empty())      root.set("author", author);
         if (!description.empty()) root.set("description", description);
         if (!mainFile.empty())    root.set("main", mainFile);
+        if (!subdir.empty())      root.set("subdir", subdir);
+        if (!linkLibs.empty()) {
+            JsonNode arr; arr.isArr = true;
+            for (const auto& l : linkLibs) { JsonNode n; n.isStr = true; n.str = l; arr.arr.push_back(n); }
+            root.fields.push_back({"linkLibs", arr});
+        }
+        if (!cSources.empty()) {
+            JsonNode arr; arr.isArr = true;
+            for (const auto& c : cSources) { JsonNode n; n.isStr = true; n.str = c; arr.arr.push_back(n); }
+            root.fields.push_back({"cSources", arr});
+        }
         JsonNode dn;
         for (const auto& [n, d] : deps) dn.setObj(n, d.toJson());
         root.setObj("dependencies", dn);
@@ -275,6 +331,27 @@ static std::string homeDir() {
 
 static std::string firCacheDir() {
     return homeDir() + "/.fir/cache";
+}
+
+// e.g. "darwin-arm64", "linux-x86_64"
+static std::string currentPlatform() {
+#if defined(__APPLE__)
+    #if defined(__aarch64__) || defined(__arm64__)
+        return "darwin-arm64";
+    #else
+        return "darwin-x86_64";
+    #endif
+#elif defined(__linux__)
+    #if defined(__x86_64__)
+        return "linux-x86_64";
+    #elif defined(__aarch64__)
+        return "linux-arm64";
+    #else
+        return "linux";
+    #endif
+#else
+    return "unknown";
+#endif
 }
 
 static std::string getSelfPath(const char* argv0) {
@@ -366,9 +443,10 @@ static ParsedDep parseDepArg(const std::string& arg) {
         }
         pd.name = n; pd.dep.path = arg; pd.valid = true;
     } else {
-        std::cerr << "error: '" << arg << "' is not a git URL or local path\n"
-                  << "  git:   https://github.com/you/lib[@tag|#commit]\n"
-                  << "  local: ./path  ../path  /abs/path\n";
+        std::cerr << "error: '" << arg << "' is not a git URL, local path, or package name\n"
+                  << "  package:  first-sqlite  (from registry)\n"
+                  << "  git:      https://github.com/you/lib[@tag|#commit]\n"
+                  << "  local:    ./path  ../path  /abs/path\n";
     }
     return pd;
 }
@@ -428,28 +506,187 @@ static std::string installGitDep(const std::string& name, Dep& dep,
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Dep resolution → --lib-path arguments for firstc
+// Registry support — install named packages from first-packages
 // ═══════════════════════════════════════════════════════════════════════════════
 
-struct ResolvedDep { std::string name, localPath; };
+static const std::string kRegistryUrl = "https://github.com/akkeshavan/first-packages";
+static const std::string kRegistryName = "akkeshavan/first-packages";
+
+// Ensure the first-packages registry repo is cloned/updated. Returns its local path.
+static std::string ensureRegistry() {
+    fs::path regDir = fs::path(firCacheDir()) / kRegistryName;
+    if (!gitCloneOrFetch(kRegistryUrl, regDir)) {
+        std::cerr << "error: failed to clone registry from " << kRegistryUrl << "\n";
+        return "";
+    }
+    return regDir.string();
+}
+
+// Look up a package in the registry's packages.json. Returns the package's subdir path.
+static std::string lookupPackage(const std::string& regDir, const std::string& pkgName,
+                                  std::string& outVersion) {
+    std::string pkgJson = readFile(regDir + "/packages.json");
+    if (pkgJson.empty()) {
+        std::cerr << "error: packages.json not found in registry\n";
+        return "";
+    }
+    JsonNode root = parseJson(pkgJson);
+    const JsonNode* packages = root.getObj("packages");
+    if (!packages) {
+        std::cerr << "error: malformed packages.json (no 'packages' key)\n";
+        return "";
+    }
+    const JsonNode* pkg = packages->getObj(pkgName);
+    if (!pkg) {
+        std::cerr << "error: package '" << pkgName << "' not found in registry\n";
+        std::cerr << "  Run 'fir registry list' to see available packages\n";
+        return "";
+    }
+    outVersion = pkg->get("version", "0.1.0");
+    std::string subdir = pkg->get("subdir");
+    if (subdir.empty()) subdir = pkgName;
+    return subdir;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Dep resolution — returns lib-paths and manifest metadata for firstc
+// ═══════════════════════════════════════════════════════════════════════════════
+
+struct ResolvedDep {
+    std::string name;
+    std::string rootPath;    // absolute path to dep root
+    std::string libPath;     // path to pass as --lib-path (parent of main .first file)
+    Manifest    manifest;
+};
+
+// Given a dep root dir and its manifest's mainFile, return the directory
+// that should be passed as --lib-path so "import * X" can find X.first.
+static std::string libPathForDep(const std::string& depRoot, const std::string& mainFile) {
+    if (mainFile.empty()) return depRoot;
+    fs::path p = fs::path(depRoot) / mainFile;
+    return p.parent_path().string();
+}
+
+// Recursively collect all deps (direct + transitive), deduplicating by name.
+// `fromRoot` is the directory of the manifest whose deps we're iterating —
+// used to resolve relative paths in that manifest's dependency entries.
+static void collectDepsRecursive(const Manifest& m,
+                                  const std::string& fromRoot,
+                                  std::vector<ResolvedDep>& out,
+                                  std::vector<std::string>& seen) {
+    for (const auto& [depName, dep] : m.deps) {
+        if (std::find(seen.begin(), seen.end(), depName) != seen.end()) continue;
+        seen.push_back(depName);
+
+        ResolvedDep rd;
+        rd.name = depName;
+        std::string rootPath;
+
+        if (dep.isLocal()) {
+            // Resolve relative paths relative to the manifest's own directory
+            fs::path p = fs::path(dep.path);
+            if (p.is_relative())
+                p = fs::path(fromRoot) / p;
+            rootPath = p.lexically_normal().string();
+            if (!fs::exists(rootPath))
+                std::cerr << "warning: local dep '" << depName << "' not found at " << rootPath << "\n";
+        } else if (dep.isGit()) {
+            fs::path cd = fs::path(firCacheDir()) / urlToCachePath(dep.git);
+            if (!fs::exists(cd)) {
+                std::cerr << "error: dep '" << depName << "' not installed (run 'fir install')\n";
+                continue;
+            }
+            rootPath = cd.string();
+        } else {
+            continue;
+        }
+
+        rd.rootPath = rootPath;
+        auto depMf = loadManifest(rootPath);
+        if (depMf) {
+            rd.manifest = *depMf;
+            rd.libPath = libPathForDep(rootPath, depMf->mainFile);
+        } else {
+            rd.libPath = rootPath;
+        }
+        out.push_back(rd);
+
+        // Recurse into this dep's own dependencies
+        if (depMf) collectDepsRecursive(*depMf, rootPath, out, seen);
+    }
+}
 
 static std::vector<ResolvedDep> resolveDepPaths(const Manifest& m,
                                                  const std::unordered_map<std::string, Dep>&) {
     std::vector<ResolvedDep> out;
-    for (const auto& [depName, dep] : m.deps) {
-        if (dep.isLocal()) {
-            if (!fs::exists(dep.path))
-                std::cerr << "warning: local dep '" << depName << "' not found at " << dep.path << "\n";
-            out.push_back({depName, dep.path});
-        } else if (dep.isGit()) {
-            fs::path cd = fs::path(firCacheDir()) / urlToCachePath(dep.git);
-            if (!fs::exists(cd))
-                std::cerr << "error: dep '" << depName << "' not installed (run 'fir install')\n";
-            else
-                out.push_back({depName, cd.string()});
-        }
-    }
+    std::vector<std::string> seen;
+    collectDepsRecursive(m, fs::current_path().string(), out, seen);
     return out;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// C source compilation (for FFI packages)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+// Compile C sources from a dep into the project's build dir.
+// Returns paths to compiled .o files, or empty on failure.
+static std::vector<std::string> compileCSourcesForDep(const ResolvedDep& dep,
+                                                        const std::string& buildDir) {
+    std::vector<std::string> objs;
+    if (dep.manifest.cSources.empty()) return objs;
+
+    // Build dir for this dep
+    fs::path depBuildDir = fs::path(buildDir) / "fir" / dep.name;
+    std::error_code ec;
+    fs::create_directories(depBuildDir, ec);
+    if (ec) {
+        std::cerr << "error: cannot create build dir " << depBuildDir.string() << ": " << ec.message() << "\n";
+        return {};
+    }
+
+    for (const auto& src : dep.manifest.cSources) {
+        fs::path srcPath = fs::path(dep.rootPath) / src;
+        if (!fs::exists(srcPath)) {
+            std::cerr << "error: C source file not found: " << srcPath.string() << "\n";
+            return {};
+        }
+        // Output object file name: replace '/' with '-' and '.c' with '.o'
+        std::string objName = src;
+        for (char& c : objName) if (c == '/' || c == '\\') c = '-';
+        if (objName.size() > 2 && objName.substr(objName.size()-2) == ".c")
+            objName = objName.substr(0, objName.size()-2);
+        else if (objName.size() > 4 && objName.substr(objName.size()-4) == ".cpp")
+            objName = objName.substr(0, objName.size()-4);
+        objName += ".o";
+
+        fs::path objPath = depBuildDir / objName;
+
+        // Find include dirs for system libraries
+        std::string includeDirs;
+#ifdef __APPLE__
+        // Homebrew on macOS puts headers in /opt/homebrew/include
+        if (fs::exists("/opt/homebrew/include")) includeDirs += " -I/opt/homebrew/include";
+        // Also try pkg-config for each linkLib
+        for (const auto& lib : dep.manifest.linkLibs) {
+            std::string cflags = capture("pkg-config --cflags " + lib + " 2>/dev/null");
+            if (!cflags.empty()) includeDirs += " " + cflags;
+        }
+#else
+        for (const auto& lib : dep.manifest.linkLibs) {
+            std::string cflags = capture("pkg-config --cflags " + lib + " 2>/dev/null");
+            if (!cflags.empty()) includeDirs += " " + cflags;
+        }
+#endif
+
+        std::string cmd = "cc -c " + srcPath.string() + includeDirs + " -o " + objPath.string() + " 2>&1";
+        std::cout << "  compiling " << src << " ...\n";
+        if (runCmd(cmd) != 0) {
+            std::cerr << "error: failed to compile " << srcPath.string() << "\n";
+            return {};
+        }
+        objs.push_back(objPath.string());
+    }
+    return objs;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -501,7 +738,54 @@ static int cmdInstall(const std::vector<std::string>& args, const std::string&) 
             }
         }
     } else {
-        ParsedDep pd = parseDepArg(args[0]);
+        const std::string& arg = args[0];
+
+        // If the arg looks like a package name (not a URL or local path), use the registry
+        if (!looksLikeGitUrl(arg) && !looksLikeLocalPath(arg)) {
+            std::cout << "Looking up '" << arg << "' in registry ...\n";
+            std::string regDir = ensureRegistry();
+            if (regDir.empty()) return 1;
+            std::string pkgVersion;
+            std::string subdir = lookupPackage(regDir, arg, pkgVersion);
+            if (subdir.empty()) return 1;
+
+            // The package lives at <registry>/<subdir>
+            fs::path pkgPath = fs::path(regDir) / subdir;
+            if (!fs::exists(pkgPath)) {
+                std::cerr << "error: package dir not found in registry: " << pkgPath.string() << "\n";
+                return 1;
+            }
+
+            // Check for transitive registry deps and install them first
+            auto pkgMf = loadManifest(pkgPath.string());
+            if (pkgMf) {
+                // Install transitive deps if they're package names (not yet paths)
+                for (const auto& [dname, ddep] : pkgMf->deps) {
+                    if (!ddep.isGit() && !ddep.isLocal() && !dname.empty()) {
+                        // string dep value like "^0.1.0" — treat as registry dep
+                        fs::path transPkgPath = fs::path(regDir) / dname;
+                        if (fs::exists(transPkgPath) &&
+                            manifest->deps.end() == std::find_if(manifest->deps.begin(), manifest->deps.end(),
+                                [&](const auto& pr){ return pr.first == dname; })) {
+                            Dep td; td.path = fs::canonical(transPkgPath).string();
+                            manifest->addDep(dname, td);
+                            std::cout << "  + transitive dep: " << dname << " → " << td.path << "\n";
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            Dep d;
+            d.path = fs::canonical(pkgPath).string();
+            manifest->addDep(arg, d);
+            saveManifest(*manifest);
+            std::cout << "  + " << arg << " → " << d.path << "\n";
+            std::cout << "Added '" << arg << "' to fir.json\n";
+            return 0;
+        }
+
+        ParsedDep pd = parseDepArg(arg);
         if (!pd.valid) return 1;
         if (pd.dep.isGit()) {
             std::cout << "Installing " << pd.name << " ...\n";
@@ -537,7 +821,35 @@ static int doBuild(const Manifest& m, const std::unordered_map<std::string, Dep>
     }
     std::string firstc = findFirstc(selfPath);
     std::string cmd = "\"" + firstc + "\" \"" + mainFile + "\"";
-    for (const auto& d : deps) cmd += " --lib-path \"" + d.localPath + "\"";
+    for (const auto& d : deps) cmd += " --lib-path \"" + d.libPath + "\"";
+
+    // Collect linkLibs from all deps
+    std::vector<std::string> allLinkLibs;
+    for (const auto& d : deps)
+        for (const auto& lib : d.manifest.linkLibs)
+            allLinkLibs.push_back(lib);
+
+    // Compile C sources from all deps (into build/fir/<dep-name>/)
+    std::vector<std::string> cObjs;
+    bool hasCDeps = false;
+    for (const auto& d : deps) {
+        if (!d.manifest.cSources.empty()) hasCDeps = true;
+    }
+    if (hasCDeps) {
+        { std::error_code _ec; fs::create_directories("build", _ec); }
+        for (const auto& d : deps) {
+            auto objs = compileCSourcesForDep(d, "build");
+            if (!d.manifest.cSources.empty() && objs.empty()) {
+                std::cerr << "error: failed to compile C sources for dep '" << d.name << "'\n";
+                return 1;
+            }
+            for (const auto& o : objs) cObjs.push_back(o);
+        }
+    }
+
+    for (const auto& obj : cObjs)  cmd += " --link-obj \"" + obj + "\"";
+    for (const auto& lib : allLinkLibs) cmd += " --link-lib \"" + lib + "\"";
+
     std::string out = outputName.empty() ? m.name : outputName;
     if (!out.empty()) cmd += " -o \"" + out + "\"";
     std::cout << "Building " << m.name << " ...\n";
@@ -580,22 +892,140 @@ static int cmdAdd(const std::vector<std::string>& args, const std::string&) {
     return 0;
 }
 
+// ─── fir publish ──────────────────────────────────────────────────────────────
+// Creates a .fpkg archive from the current package directory.
+// Steps:
+//   1. Compile C sources → build/c_wrapper.o  (FFI packages)
+//   2. Compile First source → build/lib.o      (firstc -o build/lib.o)
+//   3. Write build/pkg-manifest.json
+//   4. Bundle into <name>-<version>-<platform>.fpkg via tar
+
+static int cmdPublish(const std::vector<std::string>& args, const std::string& selfPath) {
+    auto m = loadManifest();
+    if (!m) { std::cerr << "error: no fir.json found\n"; return 1; }
+
+    std::string platform = currentPlatform();
+    // Parse --platform override
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--platform" && i + 1 < args.size()) platform = args[++i];
+    }
+
+    { std::error_code _ec; fs::create_directories("build", _ec); }
+
+    // Step 1: Compile C sources
+    std::vector<std::string> cObjs;
+    for (const auto& src : m->cSources) {
+        fs::path srcPath = src;
+        if (!fs::exists(srcPath)) {
+            std::cerr << "error: C source not found: " << src << "\n";
+            return 1;
+        }
+        std::string objName = src;
+        for (char& c : objName) if (c == '/' || c == '\\') c = '-';
+        if (objName.size() > 2 && objName.substr(objName.size()-2) == ".c")
+            objName = objName.substr(0, objName.size()-2) + ".o";
+        else
+            objName += ".o";
+        fs::path objPath = fs::path("build") / objName;
+
+        std::string includeDirs;
+        for (const auto& lib : m->linkLibs) {
+            std::string cflags = capture("pkg-config --cflags " + lib + " 2>/dev/null");
+            if (!cflags.empty()) includeDirs += " " + cflags;
+        }
+#ifdef __APPLE__
+        if (fs::exists("/opt/homebrew/include")) includeDirs += " -I/opt/homebrew/include";
+#endif
+
+        std::string cmd = "cc -c " + srcPath.string() + includeDirs + " -o " + objPath.string() + " 2>&1";
+        std::cout << "  compiling C: " << src << " ...\n";
+        if (runCmd(cmd) != 0) { std::cerr << "error: C compilation failed\n"; return 1; }
+        cObjs.push_back(objPath.string());
+    }
+
+    // Step 2: Compile First source → build/lib.o
+    std::string mainFile = m->mainFile.empty() ? "src/main.first" : m->mainFile;
+    if (!fs::exists(mainFile)) {
+        std::cerr << "error: main file not found: " << mainFile << "\n";
+        return 1;
+    }
+    std::string firstc = findFirstc(selfPath);
+    std::string libObjPath = "build/lib.o";
+    std::string compileCmd = "\"" + firstc + "\" \"" + mainFile + "\" -o " + libObjPath + " 2>&1";
+    std::cout << "  compiling First: " << mainFile << " ...\n";
+    if (runCmd(compileCmd) != 0) { std::cerr << "error: First compilation failed\n"; return 1; }
+
+    // Step 3: Write pkg-manifest.json
+    std::string pkgManifest = "{\n"
+        "  \"name\": \"" + escapeJson(m->name) + "\",\n"
+        "  \"version\": \"" + escapeJson(m->version) + "\",\n"
+        "  \"platform\": \"" + escapeJson(platform) + "\",\n"
+        "  \"linkLibs\": [";
+    for (size_t i = 0; i < m->linkLibs.size(); ++i) {
+        if (i) pkgManifest += ", ";
+        pkgManifest += "\"" + escapeJson(m->linkLibs[i]) + "\"";
+    }
+    pkgManifest += "]\n}\n";
+    writeFile("build/pkg-manifest.json", pkgManifest);
+
+    // Step 4: Bundle into .fpkg
+    std::string pkgFile = m->name + "-" + m->version + "-" + platform + ".fpkg";
+    std::string tarFiles = "build/lib.o build/pkg-manifest.json";
+    for (const auto& obj : cObjs) tarFiles += " " + obj;
+
+    std::string tarCmd = "tar -czf " + pkgFile + " " + tarFiles + " 2>&1";
+    std::cout << "  bundling " << pkgFile << " ...\n";
+    if (runCmd(tarCmd) != 0) { std::cerr << "error: tar failed\n"; return 1; }
+
+    std::cout << "Published: " << pkgFile << "\n";
+    std::cout << "\nNext steps:\n";
+    std::cout << "  gh release create " << m->name << "-" << m->version
+              << " " << pkgFile << " --repo akkeshavan/first-packages\n";
+    std::cout << "  Then update packages.json with the binary URL\n";
+    return 0;
+}
+
+static int cmdRegistryList(const std::vector<std::string>&) {
+    std::cout << "Fetching registry ...\n";
+    std::string regDir = ensureRegistry();
+    if (regDir.empty()) return 1;
+    std::string pkgJson = readFile(regDir + "/packages.json");
+    if (pkgJson.empty()) { std::cerr << "error: packages.json not found\n"; return 1; }
+    JsonNode root = parseJson(pkgJson);
+    const JsonNode* packages = root.getObj("packages");
+    if (!packages) { std::cerr << "error: malformed packages.json\n"; return 1; }
+    std::cout << "\nAvailable packages:\n";
+    for (const auto& [name, node] : packages->fields) {
+        std::string version = node.get("version", "?");
+        std::string desc    = node.get("description", "");
+        std::cout << "  " << name << " (" << version << ")\n";
+        if (!desc.empty()) std::cout << "    " << desc << "\n";
+    }
+    return 0;
+}
+
 static void printHelp() {
     std::cout <<
         "fir - First package manager\n\n"
         "Usage: fir <command> [args]\n\n"
         "Commands:\n"
-        "  new <name>        Create a new First project\n"
-        "  build [-o <out>]  Build the current project\n"
-        "  run               Build and run the current project\n"
-        "  install [<dep>]   Install all deps, or add+install a dep\n"
-        "  add <dep>         Add a dep to fir.json without installing\n\n"
+        "  new <name>              Create a new First project\n"
+        "  build [-o <out>]        Build the current project\n"
+        "  run                     Build and run the current project\n"
+        "  install [<dep>]         Install all deps, or add+install a dep\n"
+        "  add <dep>               Add a dep to fir.json without installing\n"
+        "  publish [--platform X]  Bundle current package into a .fpkg archive\n"
+        "  registry list           List packages available in the official registry\n\n"
         "Dep formats:\n"
+        "  first-sqlite            registry package name\n"
         "  https://github.com/you/lib             git (default branch)\n"
         "  https://github.com/you/lib@v0.1.0      git + tag\n"
         "  https://github.com/you/lib#abc123      git + commit\n"
         "  ./my-lib   ../my-lib   /abs/path       local path\n\n"
-        "Cache: ~/.fir/cache/\n";
+        "Cache: ~/.fir/cache/\n\n"
+        "fir.json fields (FFI packages):\n"
+        "  \"linkLibs\": [\"sqlite3\"]          passed as -lsqlite3 at link time\n"
+        "  \"cSources\": [\"c/wrapper.c\"]      compiled to .o and linked in\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -611,8 +1041,14 @@ int main(int argc, char* argv[]) {
     if (cmd == "run")     return cmdRun(args, self);
     if (cmd == "install") return cmdInstall(args, self);
     if (cmd == "add")     return cmdAdd(args, self);
+    if (cmd == "publish") return cmdPublish(args, self);
+    if (cmd == "registry") {
+        if (!args.empty() && args[0] == "list") return cmdRegistryList({});
+        std::cerr << "fir registry: unknown subcommand '" << (args.empty() ? "" : args[0]) << "'\n";
+        return 1;
+    }
     if (cmd == "--help" || cmd == "-h") { printHelp(); return 0; }
-    if (cmd == "--version" || cmd == "-v") { std::cout << "fir 0.1.0\n"; return 0; }
+    if (cmd == "--version" || cmd == "-v") { std::cout << "fir 0.2.0\n"; return 0; }
 
     std::cerr << "fir: unknown command '" << cmd << "'\n"
               << "run 'fir --help' for usage\n";

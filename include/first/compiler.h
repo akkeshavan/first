@@ -49,6 +49,12 @@ public:
     void addLibPath(const std::string& path) { extraLibPaths_.push_back(path); }
     const std::vector<std::string>& getExtraLibPaths() const { return extraLibPaths_; }
 
+    // Add an extra -l<lib> flag forwarded to the system linker (e.g. "sqlite3").
+    void addLinkLib(const std::string& lib) { extraLinkLibs_.push_back(lib); }
+
+    // Add an extra .o file to include in the final link step (e.g. a compiled C wrapper).
+    void addLinkObj(const std::string& obj) { extraLinkObjs_.push_back(obj); }
+
     // When true, compileFromString runs module resolution, typecheck, and semantic checks
     // (and IR generation). Used by the test suite to exercise typecheck without writing IR.
     void setGenerateIR(bool b) { generateIR_ = b; }
@@ -96,6 +102,8 @@ public:
 private:
     std::string installLibPath_;
     std::vector<std::string> extraLibPaths_;
+    std::vector<std::string> extraLinkLibs_;
+    std::vector<std::string> extraLinkObjs_;
     std::unique_ptr<ErrorReporter> errorReporter_;
     std::unique_ptr<ast::Program> ast_;
     bool generateIR_;

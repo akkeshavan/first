@@ -594,16 +594,20 @@ bool Compiler::linkToExecutable(const std::string& objectPath,
         return "clang++"; // fallback; will produce a clear error
     };
     std::string cxx = findCXX();
-    std::string cmd = cxx + " " + objectPath + " " + libFlag + gcLib + " -o " + outputPath + " 2>&1";
+    std::string extraObjs;
+    for (const auto& obj : extraLinkObjs_) extraObjs += " " + obj;
+    std::string extraLibs;
+    for (const auto& lib : extraLinkLibs_) extraLibs += " -l" + lib;
+    std::string cmd = cxx + " " + objectPath + extraObjs + " " + libFlag + gcLib + extraLibs + " -o " + outputPath + " 2>&1";
     int ret = std::system(cmd.c_str());
     if (ret != 0) {
-        std::string suggest = cxx + " " + objectPath;
+        std::string suggest = cxx + " " + objectPath + extraObjs;
         if (!libDir.empty()) suggest += " -L" + libDir;
         suggest += " -lfirst_runtime";
 #ifdef FIRST_RUNTIME_USES_GC
         suggest += " -lgc";
 #endif
-        suggest += " -o " + outputPath;
+        suggest += extraLibs + " -o " + outputPath;
         errorReporter_->error(
             SourceLocation(1, 1, outputPath),
             "Linking failed (exit code " + std::to_string(ret) + "). Try: " + suggest

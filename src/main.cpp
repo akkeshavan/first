@@ -65,6 +65,8 @@ void printUsage(const char* programName) {
     std::cout << "  --version, -v    Print version information\n";
     std::cout << "  --help, -h       Print this help message\n";
     std::cout << "  --lib-path <dir>  Add a library search path (repeatable)\n";
+    std::cout << "  --link-lib <lib>  Add -l<lib> to the linker command (repeatable)\n";
+    std::cout << "  --link-obj <path> Add an extra .o file to the link step (repeatable)\n";
     std::cout << "  --verbose        Enable verbose output\n";
     std::cout << "  --format         Pretty-print source file to stdout (AST-based formatter)\n";
     std::cout << "  --ai-errors           Use an LLM to add friendly explanations to errors\n";
@@ -111,6 +113,8 @@ int main(int argc, char* argv[]) {
     std::string aiProvider;
     std::string aiModel;
     std::vector<std::string> libPaths;
+    std::vector<std::string> linkLibs;
+    std::vector<std::string> linkObjs;
 
     // Parse command line arguments
     for (int i = 1; i < argc; ++i) {
@@ -136,6 +140,10 @@ int main(int argc, char* argv[]) {
             formatMode = true;
         } else if (arg == "--lib-path" && i + 1 < argc) {
             libPaths.push_back(argv[++i]);
+        } else if (arg == "--link-lib" && i + 1 < argc) {
+            linkLibs.push_back(argv[++i]);
+        } else if (arg == "--link-obj" && i + 1 < argc) {
+            linkObjs.push_back(argv[++i]);
         } else if (arg == "--eval" && i + 1 < argc) {
             evalCode = argv[++i];
         } else if (arg == "--check" && i + 1 < argc) {
@@ -274,6 +282,8 @@ int main(int argc, char* argv[]) {
         if (!installLib.empty()) compiler.setInstallLibPath(installLib);
     }
     for (const auto& p : libPaths) compiler.addLibPath(p);
+    for (const auto& l : linkLibs) compiler.addLinkLib(l);
+    for (const auto& o : linkObjs) compiler.addLinkObj(o);
 
     if (verbose) {
         std::cout << "Compiling: " << sourceFile << "\n";
