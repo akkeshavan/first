@@ -33,10 +33,6 @@ jobs:
             cmake_arch_flag: ""
             cpack_system_name: "Linux-x86_64"
 
-          - os: ubuntu-22.04
-            platform_name: linux-arm64
-            cmake_arch_flag: ""
-            cpack_system_name: "Linux-aarch64"
 
     runs-on: ${{ matrix.os }}
     name: Build ${{ matrix.platform_name }}
@@ -69,57 +65,8 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "ANTLR4_TOOLS_ANTLR_VERSION=4.9.3" >> "$GITHUB_ENV"
 
-      # ── Linux arm64 deps (inside Docker) ─────────────────────────────────────
-      - name: Set up QEMU
-        if: matrix.platform_name == 'linux-arm64'
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
-
-      - name: Build in arm64 Docker container
-        if: matrix.platform_name == 'linux-arm64'
-        run: |
-          TAG="${GITHUB_REF_NAME}"   # e.g. v0.5.4
-          VERSION="${TAG#v}"
-          docker run --rm --platform linux/arm64 \
-            -v "$PWD:/first" \
-            ubuntu:22.04 bash -c "
-              set -e
-              export DEBIAN_FRONTEND=noninteractive
-              apt-get update -qq
-              apt-get install -y build-essential cmake python3 python3-pip \
-                libgc-dev uuid-dev pkg-config default-jre wget curl \
-                lsb-release software-properties-common gnupg
-
-              wget -qO - https://apt.llvm.org/llvm.sh | bash -s 15
-              LLVM_DIR=/usr/lib/llvm-15/lib/cmake/llvm
-
-              add-apt-repository universe -y
-              apt-get update -qq
-              apt-get install -y libantlr4-runtime-dev libz3-dev
-
-              pip3 install antlr4-tools
-              export PATH=\"\$HOME/.local/bin:\$PATH\"
-              export ANTLR4_TOOLS_ANTLR_VERSION=4.9.3
-
-              cd /first
-              cmake -S . -B build-arm64 \
-                -DCMAKE_BUILD_TYPE=Release \
-                -DLLVM_DIR=\"\$LLVM_DIR\" \
-                -DBUILD_TESTS=ON \
-                -DBUILD_EXAMPLES=OFF
-              cmake --build build-arm64 --parallel
-              cd build-arm64 && ./bin/test_compiler
-              cd /first
-              cmake --build build-arm64 --target package -- -C build-arm64
-              # CPack outputs to dist/ (set in CMakeLists.txt)
-              ls dist/
-            "
-          ls dist/
-
-      # ── Configure + Build + Test (macOS + Linux x86_64) ─────────────────────
+      # ── Configure + Build + Test ─────────────────────────────────────────────
       - name: Configure
-        if: matrix.platform_name != 'linux-arm64'
         run: |
           LLVM_FLAG=""
           if [[ "${{ matrix.os }}" == macos* ]]; then
@@ -135,15 +82,12 @@ jobs:
             -DBUILD_EXAMPLES=OFF
 
       - name: Build
-        if: matrix.platform_name != 'linux-arm64'
         run: cmake --build build --parallel
 
       - name: Test
-        if: matrix.platform_name != 'linux-arm64'
         run: cd build && ./bin/test_compiler
 
       - name: Package (CPack)
-        if: matrix.platform_name != 'linux-arm64'
         run: cd build && cpack
 
       # ── Upload artifacts ─────────────────────────────────────────────────────
