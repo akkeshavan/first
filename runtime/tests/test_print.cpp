@@ -51,7 +51,7 @@ void test_formatted_printing() {
     println(makeString(""));
     
     // Test integer formatting
-    printf(makeString("The answer is {}"), 42LL);
+    printf(makeString("The answer is {}"), (int64_t)42);
     println(makeString(""));
     
     // Test float formatting
@@ -63,7 +63,7 @@ void test_formatted_printing() {
     println(makeString(""));
     
     // Test multiple placeholders (simple - only replaces first)
-    printf(makeString("x={}, y={}"), 10LL);
+    printf(makeString("x={}, y={}"), (int64_t)10);
     println(makeString(""));
     
     std::cout << "✓ Formatted printing works\n";

@@ -37,7 +37,7 @@ void test_string_comparison() {
 }
 
 void test_string_conversions() {
-    String s1 = makeString(42LL);
+    String s1 = makeString((int64_t)42);
     assert(s1->toString() == "42");
     
     String s2 = makeString(3.14);
