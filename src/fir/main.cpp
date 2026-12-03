@@ -960,9 +960,12 @@ static int cmdPublish(const std::vector<std::string>& args, const std::string& s
         std::cerr << "error: main file not found: " << mainFile << "\n";
         return 1;
     }
+    auto deps = resolveDepPaths(*m, {});
     std::string firstc = findFirstc(selfPath);
     std::string libObjPath = "build/lib.o";
-    std::string compileCmd = "\"" + firstc + "\" \"" + mainFile + "\" -o " + libObjPath + " 2>&1";
+    std::string compileCmd = "\"" + firstc + "\" \"" + mainFile + "\"";
+    for (const auto& d : deps) compileCmd += " --lib-path \"" + d.libPath + "\"";
+    compileCmd += " -o " + libObjPath + " 2>&1";
     std::cout << "  compiling First: " << mainFile << " ...\n";
     if (runCmd(compileCmd) != 0) { std::cerr << "error: First compilation failed\n"; return 1; }
 
