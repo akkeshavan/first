@@ -19,6 +19,11 @@ jobs:
           brew install cmake llvm antlr4-cpp-runtime bdw-gc z3
           brew install antlr
           pip3 install --break-system-packages antlr4-tools
+          # Sync the ANTLR4 JAR version to match the installed C++ runtime.
+          # The generator and runtime must be the same version or generated
+          # code uses mismatched serialized ATN format (uint16 vs int32).
+          RUNTIME_VER=$(brew list --versions antlr4-cpp-runtime | awk '{print $2}' | head -1)
+          echo "ANTLR4_TOOLS_ANTLR_VERSION=${RUNTIME_VER}" >> "$GITHUB_ENV"
 
       - name: Configure
         run: |

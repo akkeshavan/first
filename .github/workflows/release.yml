@@ -51,6 +51,8 @@ jobs:
           brew install cmake llvm antlr4-cpp-runtime bdw-gc z3
           brew install antlr
           pip3 install --break-system-packages antlr4-tools
+          RUNTIME_VER=$(brew list --versions antlr4-cpp-runtime | awk '{print $2}' | head -1)
+          echo "ANTLR4_TOOLS_ANTLR_VERSION=${RUNTIME_VER}" >> "$GITHUB_ENV"
 
       # ── Linux x86_64 deps ────────────────────────────────────────────────────
       - name: Install dependencies (Linux x86_64)
