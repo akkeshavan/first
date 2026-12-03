@@ -88,7 +88,7 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
               apt-get install -y build-essential cmake python3 python3-pip \
-                libgc-dev uuid-dev pkg-config default-jre wget curl
+                libgc-dev uuid-dev pkg-config default-jre wget curl lsb-release
 
               wget -qO - https://apt.llvm.org/llvm.sh | bash -s 15
               LLVM_DIR=/usr/lib/llvm-15/lib/cmake/llvm
