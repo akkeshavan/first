@@ -48,22 +48,7 @@ jobs:
       - name: Install dependencies (macOS)
         if: startsWith(matrix.os, 'macos')
         run: |
-          brew install cmake llvm bdw-gc z3
-          brew install antlr
-          pip3 install --break-system-packages antlr4-tools
-          echo "ANTLR4_TOOLS_ANTLR_VERSION=4.9.3" >> "$GITHUB_ENV"
-
-      - name: Build ANTLR4 C++ runtime 4.9.3 (macOS)
-        if: startsWith(matrix.os, 'macos')
-        run: |
-          curl -fsSL https://github.com/antlr/antlr4/archive/refs/tags/4.9.3.tar.gz | tar xz
-          cmake -S antlr4-4.9.3/runtime/Cpp -B antlr4-build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=/usr/local \
-            -DANTLR4_INSTALL=ON \
-            -DWITH_DEMO=FALSE \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-          sudo cmake --build antlr4-build --parallel --target install
+          brew install cmake llvm antlr4-cpp-runtime bdw-gc z3 antlr
 
       # ── Linux x86_64 deps ────────────────────────────────────────────────────
       - name: Install dependencies (Linux x86_64)
