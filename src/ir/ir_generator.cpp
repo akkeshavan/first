@@ -30,7 +30,7 @@ namespace ir {
 
 // hasTerminator() was removed in some LLVM builds; getTerminator() returns nullptr for empty blocks.
 static inline bool bbHasTerminator(llvm::BasicBlock* bb) {
-    return bb->getTerminator() != nullptr;
+    return !bb->empty() && bb->back().isTerminator();
 }
 
 // Keep this in sync with FIRST_ARRAY_MAGIC in runtime/stdlib.cpp
