@@ -31,7 +31,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/usr/local \
             -DANTLR4_INSTALL=ON \
-            -DWITH_DEMO=FALSE
+            -DWITH_DEMO=FALSE \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           sudo cmake --build antlr4-build --parallel --target install
 
       - name: Configure
