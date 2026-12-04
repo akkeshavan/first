@@ -76,6 +76,8 @@ jobs:
     name: Publish extension (${{ matrix.target }})
     needs: build-lsp
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # required for OIDC trusted publishing
     strategy:
       fail-fast: false
       matrix:
@@ -123,13 +125,10 @@ jobs:
             --out first-lang-${{ matrix.target }}.vsix
 
       - name: Publish to Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
           cd editors/vscode
           npx @vscode/vsce publish \
             --no-dependencies \
-            --pat "$VSCE_PAT" \
             --packagePath first-lang-${{ matrix.target }}.vsix
 
       - name: Upload .vsix as release asset
