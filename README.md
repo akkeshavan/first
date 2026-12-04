@@ -88,7 +88,7 @@ directory — just pass `--lib-path lib/` so it can find the standard library:
 # System packages + LLVM 15
 sudo apt-get update
 sudo apt-get install -y build-essential cmake python3 python3-pip \
-    software-properties-common default-jre wget
+    software-properties-common default-jre wget zlib1g-dev
 sudo add-apt-repository universe && sudo apt-get update
 sudo apt-get install -y libantlr4-runtime-dev
 wget -qO - https://apt.llvm.org/llvm.sh | sudo bash -s 15
@@ -110,11 +110,15 @@ sudo cmake --install . --component first
 
 This installs `firstc` and `fir` to `/usr/local/bin/` and the standard library (`Prelude.first`, `Vec.first`, etc.) to `/usr/local/lib/first/`. The compiler auto-discovers stdlib relative to its own location — no `--lib-path` flag needed after installation.
 
-**Test in Docker** (requires Docker — builds an Ubuntu 22.04 image end-to-end):
+**Test locally** (builds and tests on Mac + Ubuntu 22.04 + Debian 12 Docker containers):
 
 ```bash
-./scripts/test-linux-docker.sh
+./scripts/test-local.sh           # Mac + Docker Ubuntu + Docker Debian (68 checks each)
+./scripts/test-local.sh --no-docker   # Mac only
+./scripts/test-local.sh --ubuntu-only # Docker Ubuntu only
 ```
+
+The Docker containers build the compiler from source, so this catches build breakage on each distro before it reaches CI. Docker images are built automatically on first run.
 
 ### Windows *(untested — community contributions welcome)*
 
