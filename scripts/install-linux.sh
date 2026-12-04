@@ -20,8 +20,12 @@ BASE_URL="https://github.com/${REPO}/releases/download/v${VERSION}"
 # Detect architecture
 ARCH="$(uname -m)"
 case "$ARCH" in
-    x86_64)        ARCH_TAG="x86_64" ;;
-    aarch64|arm64) ARCH_TAG="aarch64" ;;
+    x86_64) ARCH_TAG="x86_64" ;;
+    aarch64|arm64)
+        echo "Linux arm64/aarch64 is not yet supported."
+        echo "Build from source: https://github.com/${REPO}#linux"
+        exit 1
+        ;;
     *)
         echo "Unsupported architecture: $ARCH"
         echo "Build from source: https://github.com/${REPO}#linux"
