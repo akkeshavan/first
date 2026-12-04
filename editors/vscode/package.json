@@ -2,24 +2,41 @@
   "name": "first-lang",
   "displayName": "First Language",
   "description": "Language support for the First programming language (syntax highlighting, diagnostics, hover, completion, go-to-definition)",
-  "version": "0.1.0",
+  "version": "0.5.7",
   "publisher": "first-lang",
   "license": "MIT",
-  "engines": { "vscode": "^1.75.0" },
-  "categories": ["Programming Languages", "Linters"],
-  "keywords": ["first", "theorem prover", "functional", "proof assistant"],
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "keywords": [
+    "first",
+    "theorem prover",
+    "functional",
+    "proof assistant"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/first-lang/first"
   },
-  "activationEvents": ["onLanguage:first"],
+  "activationEvents": [
+    "onLanguage:first"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "languages": [
       {
         "id": "first",
-        "aliases": ["First", "first"],
-        "extensions": [".first"],
+        "aliases": [
+          "First",
+          "first"
+        ],
+        "extensions": [
+          ".first"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -41,7 +58,11 @@
         "first.trace.server": {
           "type": "string",
           "default": "off",
-          "enum": ["off", "messages", "verbose"],
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
           "description": "Trace communication between VS Code and the First language server."
         }
       }
