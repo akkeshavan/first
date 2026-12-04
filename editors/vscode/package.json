@@ -3,7 +3,7 @@
   "displayName": "First Language",
   "description": "Language support for the First programming language (syntax highlighting, diagnostics, hover, completion, go-to-definition)",
   "version": "0.5.7",
-  "publisher": "first-lang",
+  "publisher": "AnandKumarKeshavan",
   "license": "MIT",
   "engines": {
     "vscode": "^1.75.0"
