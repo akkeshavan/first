@@ -1,0 +1,19 @@
+// Test: multiple type-class constraint blocks [A][B] in axiom / theorem declarations
+// Verifies: parseAxiomDecl + parseFunctionDecl multi-bracket constraint fix
+import "Prelude"
+
+// Single constraint (existing, should still work)
+export axiom single_constraint<A>[Show<A>](x: A) -> Bool;
+
+// Multiple constraints in separate brackets - this was the bug
+export axiom double_constraint<A, B>[Show<A>][Eq<B>](x: A, y: B) -> Bool;
+export axiom triple_constraint<A, B, C>[Show<A>][Eq<B>][Show<C>](x: A, y: B, z: C) -> Bool;
+
+// Multiple constraints on a theorem
+export theorem multi_constr_theorem<A, B>[Show<A>][Eq<B>](x: A, y: B) -> Bool by {
+    decide;
+}
+
+export interaction main() -> Unit {
+    println("PASS: multi-constraint axiom/theorem declarations parsed");
+}

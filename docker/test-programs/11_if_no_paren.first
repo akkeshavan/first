@@ -1,0 +1,46 @@
+// Test: if expressions without parentheses and 'then' separator
+// Verifies: parseIfExpr / parseIfStmt paren-optional fix
+import "Prelude"
+
+function pick(flag: Bool, a: Int, b: Int) -> Int {
+    return if flag then a else b;
+}
+
+function clamp_low(x: Int, lo: Int) -> Int {
+    return if x < lo then lo else x;
+}
+
+export interaction main() -> Unit {
+    // Block form without parens
+    let a = if true { 42 } else { 0 };
+    if a == 42 { println("PASS: if no-paren block (true branch)"); }
+    else { println("FAIL: if no-paren block"); };
+
+    let b = if false { 1 } else { 99 };
+    if b == 99 { println("PASS: if no-paren block (false branch)"); }
+    else { println("FAIL: if no-paren block false"); };
+
+    // `then` separator form
+    let c = pick(true, 7, 3);
+    if c == 7 { println("PASS: if then-else expr (true)"); }
+    else { println("FAIL: if then-else expr (true)"); };
+
+    let d = pick(false, 7, 3);
+    if d == 3 { println("PASS: if then-else expr (false)"); }
+    else { println("FAIL: if then-else expr (false)"); };
+
+    // Nested no-paren ifs
+    let e = if false { 0 } else if true { 7 } else { 99 };
+    if e == 7 { println("PASS: nested if no-paren"); }
+    else { println("FAIL: nested if no-paren"); };
+
+    // No-paren if in statement position
+    let x = 5;
+    if x > 3 { println("PASS: if no-paren stmt"); }
+    else { println("FAIL: if no-paren stmt"); };
+
+    // then-form in function returning clamped value
+    let v = clamp_low(2, 10);
+    if v == 10 { println("PASS: then-form function return"); }
+    else { println("FAIL: then-form function return"); };
+}
