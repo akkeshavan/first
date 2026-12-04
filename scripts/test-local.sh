@@ -5,12 +5,18 @@
 # Always uses BUILD_DIR/bin/firstc (never the installed version).
 #
 # Usage:
-#   ./scripts/test-local.sh                 # Mac + Linux arm64 Docker (default)
-#   ./scripts/test-local.sh --no-build      # skip cmake rebuild
+#   ./scripts/test-local.sh                 # Mac + Docker Ubuntu + Docker Debian
+#   ./scripts/test-local.sh --no-build      # skip cmake rebuild on Mac
 #   ./scripts/test-local.sh --no-mathlib    # skip first-mathlib modules
-#   ./scripts/test-local.sh --no-docker     # Mac only
-#   ./scripts/test-local.sh --amd64         # also run amd64 Docker (slow on Apple Silicon)
-#   ./scripts/test-local.sh --quick         # unit + feature tests only (~2s)
+#   ./scripts/test-local.sh --no-docker     # Mac only (skip all Docker)
+#   ./scripts/test-local.sh --ubuntu-only   # Docker Ubuntu only
+#   ./scripts/test-local.sh --debian-only   # Docker Debian only
+#   ./scripts/test-local.sh --build-images  # rebuild Docker CI images before testing
+#   ./scripts/test-local.sh --quick         # unit + feature tests only (~2s), no Docker
+#
+# Docker runs build the compiler FROM SOURCE inside each container, then run all
+# 5 test suites — this catches build breakage before it hits CI.
+# CI images: docker/Dockerfile.ci-ubuntu (Ubuntu 22.04) and docker/Dockerfile.ci-debian (Debian 12)
 #
 # Environment overrides:
 #   BUILD_DIR        path to build directory (default: $PROJECT/build)
@@ -47,20 +53,26 @@ TEST_PROGRAMS="$PROJECT/docker/test-programs"
 # ── Flags ────────────────────────────────────────────────────────────────────
 BUILD=1
 RUN_MATHLIB=1
-RUN_DOCKER=1       # arm64 Docker on by default
-RUN_AMD64=0
+RUN_DOCKER=1        # Docker tests on by default
+RUN_UBUNTU=1        # Ubuntu CI container
+RUN_DEBIAN=1        # Debian CI container
+BUILD_IMAGES=0      # rebuild Docker CI images
 QUICK=0
-INNER=0            # set when this script is running INSIDE a Docker container
+INNER=0             # set when this script runs INSIDE a Docker container
 for arg in "$@"; do
   case "$arg" in
-    --no-build)   BUILD=0 ;;
-    --no-mathlib) RUN_MATHLIB=0 ;;
-    --no-docker)  RUN_DOCKER=0 ;;
-    --amd64)      RUN_AMD64=1 ;;
-    --quick)      QUICK=1; RUN_DOCKER=0 ;;
-    --inner)      INNER=1; RUN_DOCKER=0 ;;  # don't recurse when inside Docker
+    --no-build)    BUILD=0 ;;
+    --no-mathlib)  RUN_MATHLIB=0 ;;
+    --no-docker)   RUN_DOCKER=0 ;;
+    --ubuntu-only) RUN_DEBIAN=0 ;;
+    --debian-only) RUN_UBUNTU=0 ;;
+    --build-images) BUILD_IMAGES=1 ;;
+    --quick)       QUICK=1; RUN_DOCKER=0 ;;
+    --inner)       INNER=1; RUN_DOCKER=0 ;;  # don't recurse when inside Docker
+    # legacy flags kept for backwards compat
+    --amd64)       ;;  # no-op; amd64 not supported in new distro model
     --help|-h)
-      grep '^#' "$0" | grep -v '^#!/' | sed 's/^# \{0,2\}//' | head -20
+      grep '^#' "$0" | grep -v '^#!/' | sed 's/^# \{0,2\}//' | head -25
       exit 0 ;;
   esac
 done
@@ -168,7 +180,7 @@ if [[ -f "$TEST_PROGRAMS/08_ffi_add.c" ]]; then
 fi
 # 09: sqlite FFI (needs sqlite3.h header)
 if [[ -f "$TEST_PROGRAMS/09_sqlite_wrap.c" ]]; then
-  SDK_INC="$(xcrun --show-sdk-path 2>/dev/null)/usr/include"
+  SDK_INC="$(xcrun --show-sdk-path 2>/dev/null || true)/usr/include"
   if [[ -f "/usr/include/sqlite3.h" || -f "/usr/local/include/sqlite3.h" || \
         -f "$SDK_INC/sqlite3.h" ]] || pkg-config --exists sqlite3 2>/dev/null; then
     SQ_FLAGS="$(pkg-config --cflags sqlite3 2>/dev/null || true)"
@@ -298,42 +310,69 @@ fi
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # DOCKER TESTS  (only on host — INNER runs skip this block)
+#
+# Each distro gets ONE container that:
+#   1. Builds the compiler from source (cmake + make)
+#   2. Runs the full test suite (--inner --no-build)
+# This catches build breakage on each distro before it hits CI.
 # ═══════════════════════════════════════════════════════════════════════════════
-_docker_platform() {
-  local arch="$1"          # arm64 | x86_64
-  local build_img="$2"     # first-linux-build-arm64:latest
-  local test_img="$3"      # first-linux-test:latest
-  local build_dir="$4"     # build-linux-arm64
+_docker_ensure_image() {
+  local tag="$1"      # e.g. first-ci-ubuntu:latest
+  local dfile="$2"    # e.g. docker/Dockerfile.ci-ubuntu
 
-  section "Docker [$arch]"
+  if [[ $BUILD_IMAGES -eq 1 ]] || ! docker image inspect "$tag" &>/dev/null; then
+    echo "  Building image $tag from $dfile..."
+    if docker build -f "$PROJECT/$dfile" -t "$tag" "$PROJECT" \
+         2>&1 | tail -3; then
+      pass "image $tag built"
+    else
+      fail "image $tag build failed"
+      return 1
+    fi
+  fi
+}
+
+_docker_ci_distro() {
+  local distro="$1"   # ubuntu | debian
+  local tag="$2"      # first-ci-ubuntu:latest
+  local dfile="$3"    # docker/Dockerfile.ci-ubuntu
+  local bdir="$4"     # build-ci-ubuntu  (relative to PROJECT)
+
+  section "Docker [$distro]"
 
   if ! command -v docker &>/dev/null || ! docker info &>/dev/null 2>&1; then
-    skip "Docker $arch" "Docker not running"
-    return
-  fi
-  if ! docker image inspect "$build_img" &>/dev/null; then
-    skip "Docker $arch" "image $build_img not found"
-    return
-  fi
-  if ! docker image inspect "$test_img" &>/dev/null; then
-    skip "Docker $arch" "image $test_img not found"
+    skip "Docker $distro" "Docker not running"
     return
   fi
 
-  local abs_build_dir="$PROJECT/$build_dir"
-  local build_log="$TMPDIR/docker_${arch}_build.log"
-  local test_log="$TMPDIR/docker_${arch}_test.log"
+  _docker_ensure_image "$tag" "$dfile" || return
 
-  # ── Step 1: Build Linux binary ──────────────────────────────────────────────
-  echo "  Building Linux $arch binary (output → $build_dir/)..."
+  local abs_bdir="$PROJECT/$bdir"
+  local run_log="$TMPDIR/docker_${distro}.log"
+  local mathlib_flag="--mathlib"
+  [[ $RUN_MATHLIB -eq 0 ]] && mathlib_flag="--no-mathlib"
+
+  local mounts=(-v "$PROJECT:$PROJECT")
+  [[ -d "$PACKAGES_TESTS" ]] && mounts+=(-v "$PACKAGES_TESTS:$PACKAGES_TESTS")
+  [[ -d "$FIRST_EXAMPLES"  ]] && mounts+=(-v "$FIRST_EXAMPLES:$FIRST_EXAMPLES")
+  [[ -d "$FIRST_MATHLIB"   ]] && mounts+=(-v "$FIRST_MATHLIB:$FIRST_MATHLIB")
+  [[ -d "$FIRST_PACKAGES"  ]] && mounts+=(-v "$FIRST_PACKAGES:$FIRST_PACKAGES")
+
+  echo "  Building compiler from source + running full suite in $tag..."
   if docker run --rm \
-       -v "$PROJECT:$PROJECT" \
+       "${mounts[@]}" \
        -w "$PROJECT" \
-       "$build_img" \
+       -e "PACKAGES_TESTS=$PACKAGES_TESTS" \
+       -e "FIRST_EXAMPLES=$FIRST_EXAMPLES" \
+       -e "FIRST_MATHLIB=$FIRST_MATHLIB" \
+       -e "FIRST_PACKAGES=$FIRST_PACKAGES" \
+       "$tag" \
        bash -c "
-         set -e
-         mkdir -p '$abs_build_dir'
-         cd '$abs_build_dir'
+         set -eo pipefail
+         # ── Step 1: build ────────────────────────────────────────────────────
+         # Remove any stale cmake cache from prior runs (different host/distro)
+         rm -rf '$abs_bdir'
+         mkdir -p '$abs_bdir' && cd '$abs_bdir'
          cmake '$PROJECT' \
            -DCMAKE_BUILD_TYPE=Release \
            -DLLVM_DIR=/usr/lib/llvm-15/lib/cmake/llvm \
@@ -342,66 +381,41 @@ _docker_platform() {
            -DBUILD_EXAMPLES=OFF \
            -DBUILD_RUNTIME_TESTS=OFF \
            -DCMAKE_INSTALL_PREFIX=/usr/local \
-           -Wno-dev \
-           -DCMAKE_VERBOSE_MAKEFILE=OFF \
-           2>&1 | tail -3
-         make -j\$(nproc) firstc fir test_compiler 2>&1 | tail -5
-         echo BUILD_DONE
-       " 2>&1 | tee "$build_log" | tail -3
+           -Wno-dev 2>&1 | tail -3
+         # Build all targets — first_runtime must be built or test programs can't link
+         make -j\$(nproc) 2>&1 | tail -5
+         # Install runtime lib so firstc can find it at link time (mirrors CI/homebrew install)
+         install -m 644 runtime/libfirst_runtime.a /usr/local/lib/
+         echo 'BUILD_OK'
+         # ── Step 2: test ─────────────────────────────────────────────────────
+         cd '$PROJECT'
+         BUILD_DIR='$abs_bdir' bash scripts/test-local.sh \
+           --no-build $mathlib_flag --inner
+       " 2>&1 | tee "$run_log"
   then
-    if grep -q "BUILD_DONE" "$build_log"; then
-      pass "Docker $arch: build"
+    local dp=$(grep -c "✓" "$run_log" || true)
+    local df=$(grep -c "✗" "$run_log" || true)
+    if grep -q "BUILD_OK" "$run_log" && [[ $df -eq 0 ]]; then
+      pass "Docker $distro: build + all $dp tests passed"
+    elif ! grep -q "BUILD_OK" "$run_log"; then
+      fail "Docker $distro: BUILD FAILED (compiler did not compile on $distro)"
     else
-      fail "Docker $arch: build did not complete"
-      return
+      fail "Docker $distro: build OK but $df test failures"
     fi
   else
-    fail "Docker $arch: docker build run failed"
-    return
-  fi
-
-  # ── Step 2: Run full test suite inside the test image ───────────────────────
-  echo "  Running full test suite in Docker $arch..."
-  local mounts=()
-  mounts+=(-v "$PROJECT:$PROJECT")
-  [[ -d "$PACKAGES_TESTS" ]] && mounts+=(-v "$PACKAGES_TESTS:$PACKAGES_TESTS")
-  [[ -d "$FIRST_EXAMPLES"  ]] && mounts+=(-v "$FIRST_EXAMPLES:$FIRST_EXAMPLES")
-  [[ -d "$FIRST_MATHLIB"   ]] && mounts+=(-v "$FIRST_MATHLIB:$FIRST_MATHLIB")
-  [[ -d "$FIRST_PACKAGES"  ]] && mounts+=(-v "$FIRST_PACKAGES:$FIRST_PACKAGES")
-
-  local mathlib_flag="--mathlib"
-  [[ $RUN_MATHLIB -eq 0 ]] && mathlib_flag="--no-mathlib"
-
-  if docker run --rm \
-       "${mounts[@]}" \
-       -w "$PROJECT" \
-       -e "BUILD_DIR=$abs_build_dir" \
-       -e "PACKAGES_TESTS=$PACKAGES_TESTS" \
-       -e "FIRST_EXAMPLES=$FIRST_EXAMPLES" \
-       -e "FIRST_MATHLIB=$FIRST_MATHLIB" \
-       -e "FIRST_PACKAGES=$FIRST_PACKAGES" \
-       "$test_img" \
-       bash "$PROJECT/scripts/test-local.sh" --no-build "$mathlib_flag" --inner \
-       2>&1 | tee "$test_log"
-  then
-    local dp=$(grep -c "✓" "$test_log" || true)
-    local df=$(grep -c "✗" "$test_log" || true)
-    if [[ $df -eq 0 ]]; then
-      pass "Docker $arch: all $dp tests passed"
+    if ! grep -q "BUILD_OK" "$run_log"; then
+      fail "Docker $distro: BUILD FAILED (exit non-zero before tests)"
     else
-      fail "Docker $arch: $df failures (see above)"
-      # failures already printed to tty via tee
+      fail "Docker $distro: test suite exited non-zero"
     fi
-  else
-    fail "Docker $arch: test container exited non-zero"
   fi
 }
 
 if [[ $RUN_DOCKER -eq 1 && $INNER -eq 0 ]]; then
-  _docker_platform arm64   "first-linux-build-arm64:latest" "first-linux-test:latest"      "build-linux-arm64"
-fi
-if [[ $RUN_AMD64 -eq 1 && $INNER -eq 0 ]]; then
-  _docker_platform x86_64  "first-linux-build-x86_64:latest" "first-linux-test-amd64:latest" "build-linux-x86_64"
+  [[ $RUN_UBUNTU -eq 1 ]] && _docker_ci_distro ubuntu "first-ci-ubuntu:latest" \
+      "docker/Dockerfile.ci-ubuntu" "build-ci-ubuntu"
+  [[ $RUN_DEBIAN -eq 1 ]] && _docker_ci_distro debian "first-ci-debian:latest" \
+      "docker/Dockerfile.ci-debian" "build-ci-debian"
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════════
