@@ -25,10 +25,6 @@ jobs:
             target: linux-x64
             binary: first-lsp
             cmake_arch: ""
-          - os: windows-2022
-            target: win32-x64
-            binary: first-lsp.exe
-            cmake_arch: ""
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -49,13 +45,6 @@ jobs:
             llvm-dev libclang-dev \
             libantlr4-runtime-dev \
             nlohmann-json3-dev
-
-      - name: Install deps (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          choco install cmake ninja
-          vcpkg install nlohmann-json:x64-windows antlr4-cpp-runtime:x64-windows
-        shell: pwsh
 
       - name: Configure
         run: >
@@ -84,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [darwin-arm64, darwin-x64, linux-x64, win32-x64]
+        target: [darwin-arm64, darwin-x64, linux-x64]
 
     steps:
       - uses: actions/checkout@v4
