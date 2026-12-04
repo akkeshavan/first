@@ -128,7 +128,6 @@ jobs:
         run: |
           cd editors/vscode
           npx @vscode/vsce publish \
-            --target ${{ matrix.target }} \
             --no-dependencies \
             --pat "$VSCE_PAT" \
             --packagePath first-lang-${{ matrix.target }}.vsix
