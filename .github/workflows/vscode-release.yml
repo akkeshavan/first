@@ -17,11 +17,7 @@ jobs:
             target: darwin-arm64
             binary: first-lsp
             cmake_arch: "-DCMAKE_OSX_ARCHITECTURES=arm64"
-          - os: macos-13         # Intel (x64)
-            target: darwin-x64
-            binary: first-lsp
-            cmake_arch: "-DCMAKE_OSX_ARCHITECTURES=x86_64"
-          - os: ubuntu-24.04
+          - os: ubuntu-22.04
             target: linux-x64
             binary: first-lsp
             cmake_arch: ""
@@ -39,12 +35,17 @@ jobs:
       - name: Install deps (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            cmake ninja-build \
-            llvm-dev libclang-dev \
-            libantlr4-runtime-dev \
-            nlohmann-json3-dev
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential cmake ninja-build \
+            default-jre wget zlib1g-dev
+          wget -qO - https://apt.llvm.org/llvm.sh | sudo bash -s 15
+          echo "LLVM_DIR=/usr/lib/llvm-15/lib/cmake/llvm" >> "$GITHUB_ENV"
+          sudo add-apt-repository universe -y
+          sudo apt-get update -qq
+          sudo apt-get install -y libantlr4-runtime-dev
+          pip3 install antlr4-tools
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "ANTLR4_TOOLS_ANTLR_VERSION=4.9.3" >> "$GITHUB_ENV"
 
       - name: Configure
         run: >
@@ -73,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [darwin-arm64, darwin-x64, linux-x64]
+        target: [darwin-arm64, linux-x64]
 
     steps:
       - uses: actions/checkout@v4
