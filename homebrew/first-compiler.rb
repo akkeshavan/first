@@ -21,11 +21,11 @@ class FirstCompiler < Formula
   # Pre-built binaries — no C++ toolchain required.
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/akkeshavan/first/releases/download/v0.5.6/first-compiler-0.5.6-Darwin-arm64.tar.gz"
-      sha256 "b7531755a4cc2398a39fe612fcf89e7870d605c9a85b6a05f0ddf24b5d25a820"
+      url "https://github.com/akkeshavan/first/releases/download/v0.5.7/first-compiler-0.5.7-Darwin-arm64.tar.gz"
+      sha256 "58cf5343d8a025d3e65b3d51e3b967390e0984ba5985e49a588a151dea84408c"
     else
-      url "https://github.com/akkeshavan/first/releases/download/v0.5.6/first-compiler-0.5.6-Darwin-arm64.tar.gz"
-      sha256 "b7531755a4cc2398a39fe612fcf89e7870d605c9a85b6a05f0ddf24b5d25a820"
+      url "https://github.com/akkeshavan/first/releases/download/v0.5.7/first-compiler-0.5.7-Darwin-arm64.tar.gz"
+      sha256 "58cf5343d8a025d3e65b3d51e3b967390e0984ba5985e49a588a151dea84408c"
     end
   end
 
