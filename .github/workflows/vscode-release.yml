@@ -124,7 +124,19 @@ jobs:
             --no-dependencies \
             --out first-lang-${{ matrix.target }}.vsix
 
+      - name: Get marketplace publishing token (trusted publishing)
+        id: mp-token
+        run: |
+          OIDC_TOKEN=$(curl -sS \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=marketplace.visualstudio.com" \
+            | jq -r '.value')
+          echo "::add-mask::$OIDC_TOKEN"
+          echo "token=$OIDC_TOKEN" >> "$GITHUB_OUTPUT"
+
       - name: Publish to Marketplace
+        env:
+          VSCE_PAT: ${{ steps.mp-token.outputs.token }}
         run: |
           cd editors/vscode
           npx @vscode/vsce publish \
