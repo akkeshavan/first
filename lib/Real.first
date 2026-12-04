@@ -85,7 +85,7 @@ export axiom abs_mul(a: Real, b: Real) -> Eq(abs(mul(a, b)), mul(abs(a), abs(b))
 // Derived lemmas (provable from field axioms via ring/linarith)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export theorem neg_zero() -> Eq(neg(zero()), zero()) by {
+export theorem real_neg_zero() -> Eq(neg(zero()), zero()) by {
   rewrite add_neg;
   rewrite add_zero;
   refl;

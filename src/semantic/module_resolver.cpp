@@ -198,6 +198,16 @@ std::string ModuleResolver::findModulePath(const std::string& moduleName) {
         std::ifstream file(path);
         if (file.good()) {
             file.close();
+            // On case-insensitive filesystems (macOS HFS+/APFS), verify the filename
+            // matches exactly to avoid resolving e.g. "Algebra/module.first" to
+            // "Algebra/Module.first", which would cause a false circular dependency.
+            std::error_code ec;
+            auto canonical = std::filesystem::canonical(path, ec);
+            if (!ec) {
+                std::string triedFilename = std::filesystem::path(path).filename().string();
+                std::string actualFilename = canonical.filename().string();
+                if (triedFilename != actualFilename) continue;
+            }
             return path;
         }
     }

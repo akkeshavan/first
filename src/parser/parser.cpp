@@ -981,9 +981,9 @@
         }
     }
 
-    // Optional class constraints: [Show<A>, Eq<B>] or [Show<Int>]
+    // Optional class constraints: [Show<A>, Eq<B>] or [Show<Int>] or [Ring<A>][Ring<B>]...
     std::vector<ast::FunctionDecl::ClassConstraint> pendingConstraints;
-    if (current().kind == TokenKind::LBracket) {
+    while (current().kind == TokenKind::LBracket) {
         advance(); // consume '['
         while (current().kind != TokenKind::RBracket && current().kind != TokenKind::EndOfFile) {
             if (current().kind == TokenKind::Identifier) {
@@ -1126,8 +1126,8 @@ void FirstParser::parseAxiomDecl(ast::Program& program, bool exported) {
         expect(TokenKind::OpGt, "expected '>' after generic params");
     }
 
-    // Optional constraint list [Class<A>, ...]
-    if (current().kind == TokenKind::LBracket) {
+    // Optional constraint list [Class<A>][Class<B>]...
+    while (current().kind == TokenKind::LBracket) {
         advance();
         int depth = 1;
         while (depth > 0 && current().kind != TokenKind::EndOfFile) {
@@ -2427,9 +2427,11 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
  std::unique_ptr<ast::IfStmt> FirstParser::parseIfStmt() {
      SourceLocation loc = current().loc;
      expect(TokenKind::KwIf, "expected 'if'");
-     expect(TokenKind::LParen, "expected '(' after 'if'");
+     bool hasParen = match(TokenKind::LParen);
      auto cond = parseExpression();
-     expect(TokenKind::RParen, "expected ')' after condition");
+     if (hasParen) expect(TokenKind::RParen, "expected ')' after condition");
+     // Optional 'then' separator for `if cond then stmt` syntax
+     if (current().kind == TokenKind::Identifier && current().lexeme == "then") advance();
      auto thenBranch = parseStatement();
      std::unique_ptr<ast::Stmt> elseBranch;
      if (match(TokenKind::KwElse)) {
@@ -2551,10 +2553,12 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
  std::unique_ptr<ast::Expr> FirstParser::parseIfExpr() {
      SourceLocation loc = current().loc;
      expect(TokenKind::KwIf, "expected 'if'");
-     expect(TokenKind::LParen, "expected '(' after 'if'");
+     bool hasParen = match(TokenKind::LParen);
      auto cond = parseExpression();
      if (!cond) return nullptr;
-     expect(TokenKind::RParen, "expected ')' after condition");
+     if (hasParen) expect(TokenKind::RParen, "expected ')' after condition");
+     // Optional 'then' separator for `if cond then expr else expr` syntax
+     if (current().kind == TokenKind::Identifier && current().lexeme == "then") advance();
      auto thenBranch = parseBranchOrBlock();
      if (!thenBranch) return nullptr;
      if (!match(TokenKind::KwElse)) {

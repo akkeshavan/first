@@ -212,6 +212,23 @@ void IRGenerator::visitProgram(ast::Program* node) {
         import->accept(*this);
     }
 
+    // Re-merge type decls: imports may have loaded new modules not yet in typeDeclsMap_
+    // (e.g. Nat is defined in a module loaded transitively during import processing)
+    if (moduleResolver_) {
+        for (const std::string& modName : moduleResolver_->getLoadedModuleNames()) {
+            ast::Program* mod = moduleResolver_->getModule(modName);
+            if (!mod) continue;
+            for (const auto& typeDecl : mod->getTypeDecls()) {
+                if (!typeDecl || !typeDecl->getType()) continue;
+                const std::string& name = typeDecl->getTypeName();
+                if (typeDeclsMap_.find(name) != typeDeclsMap_.end()) continue;
+                typeDeclsMap_[name] = typeDecl->getType();
+                if (typeDecl->isGeneric())
+                    typeDeclParamsMap_[name] = typeDecl->getTypeParams();
+            }
+        }
+    }
+
     // Generate named functions for implementation block members FIRST so call sites
     // use the correct return type (e.g. ptr for String) rather than the i64 default.
     for (const auto& impl : node->getImplementations()) {
