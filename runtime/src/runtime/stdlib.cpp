@@ -164,6 +164,14 @@ char* first_bool_to_string(int64_t b) {
     return strdup_heap(b ? "true" : "false");
 }
 
+int64_t first_float_to_int(double x) {
+    return (int64_t)x;
+}
+
+double first_int_to_float(int64_t n) {
+    return (double)n;
+}
+
 char* first_unit_to_string(int64_t) {
     return strdup_heap("()");
 }

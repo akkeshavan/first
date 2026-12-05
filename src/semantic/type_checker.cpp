@@ -2348,10 +2348,20 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         if (!arg(0)) return nullptr;
         return (name == "strToInt") ? createIntType().release() : createFloatType().release();
     }
-    if (name == "intToString" || name == "floatToString") {
+    if (name == "intToString" || name == "floatToString" || name == "boolToString") {
         if (n != 1) return err(name + " expects 1 argument");
         if (!arg(0)) return nullptr;
         return createStringType().release();
+    }
+    if (name == "floatToInt") {
+        if (n != 1) return err("floatToInt(x) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createIntType().release();
+    }
+    if (name == "intToFloat") {
+        if (n != 1) return err("intToFloat(x) expects 1 argument");
+        if (!arg(0)) return nullptr;
+        return createFloatType().release();
     }
     // toString(x) — interface method; valid when type of x implements ToString
     if (name == "toString") {

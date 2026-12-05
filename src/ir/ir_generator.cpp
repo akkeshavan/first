@@ -2604,6 +2604,8 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
         if (n == "intToString") return {"first_int_to_string", llvm::FunctionType::get(i8ptr, {i64}, false)};
         if (n == "floatToString") return {"first_float_to_string", llvm::FunctionType::get(i8ptr, {f64}, false)};
         if (n == "boolToString") return {"first_bool_to_string", llvm::FunctionType::get(i8ptr, {i64}, false)};
+        if (n == "floatToInt") return {"first_float_to_int", llvm::FunctionType::get(i64, {f64}, false)};
+        if (n == "intToFloat") return {"first_int_to_float", llvm::FunctionType::get(f64, {i64}, false)};
         if (n == "unitToString") return {"first_unit_to_string", llvm::FunctionType::get(i8ptr, {i64}, false)};
         if (n == "strCharAt") return {"first_string_char_at", llvm::FunctionType::get(i64, {i8ptr, i64}, false)};
         if (n == "strCodePointAt") return {"first_string_code_point_at", llvm::FunctionType::get(i64, {i8ptr, i64}, false)};

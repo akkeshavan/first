@@ -44,6 +44,8 @@ char* first_int_to_string(int64_t n);   // caller must free
 char* first_float_to_string(double x);  // caller must free
 char* first_bool_to_string(int64_t b);  // 0 -> "false", non-zero -> "true"; caller must free
 char* first_unit_to_string(int64_t);    // ignores arg, returns "()"; caller must free
+int64_t first_float_to_int(double x);   // truncate toward zero
+double  first_int_to_float(int64_t n);  // exact for values in [-2^53, 2^53]
 // JS-like string functions (caller must free returned char*)
 int64_t first_string_char_at(const char* s, int64_t index);   // byte at index (0-255) or -1
 int64_t first_string_code_point_at(const char* s, int64_t index);  // Unicode code point or -1
