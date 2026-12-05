@@ -18,7 +18,7 @@ All five bugs below verified against v0.5.7.
 
 - [ ] **`JsonValue` ADT and handle API silently incompatible** *(verified v0.5.7)* — `getField`, `getStr`, `getNum`, `isStr`, etc. are handle-only functions (operate on `Int` handles from `parseJson`). Calling them on a `JsonValue` ADT value (`JsonObject(...)`, `JsonString(...)`) silently returns empty string / 0 / crashes instead of a type error. No workaround beyond using the correct API. Fix: type-checker should reject `getField(v, k)` when `v: JsonValue`; alternatively unify the two APIs.
 
-- [ ] **`floatToInt` missing from stdlib** *(verified v0.5.7)* — no built-in or stdlib function converts `Float` to `Int` (truncate/round/floor). `getNum` returns `Float`; numeric JSON ids can't be used as `Int` without it. Workaround: store ids as strings and use `sqlStrToInt` / manual parsing. Fix: add `floatToInt(x: Float) -> Int` (truncating) to Prelude or Math.
+- [ ] **`floatToInt` missing from stdlib** *(verified v0.5.7, blocker for first-serde)* — no built-in converts `Float` to `Int`. `getNum` returns `Float`; numeric JSON ids can't be used as `Int` without it. Workaround: store ids as strings and use `sqlStrToInt`. Fix: add `floatToInt(x: Float) -> Int` (truncating toward zero) to Prelude as a built-in.
 
 - [ ] **`boolToString` missing from stdlib** *(verified v0.5.7)* — no `Bool -> String` conversion; `intToString` and `floatToString` exist but `Bool` has no equivalent. Workaround: `if b { "true" } else { "false" }`. Fix: add `boolToString(b: Bool) -> String` to Prelude.
 
@@ -210,7 +210,84 @@ All five bugs below verified against v0.5.7.
 
 ---
 
-## 6. CMake / Build
+## 6. `first-serde` Package (new)
+
+Serde-style JSON serialization/deserialization for First. Pure First, no new C.
+Depends on: `floatToInt` compiler fix (blocker), `Json` stdlib.
+
+### 6.1 Design
+
+Two interfaces, mirroring Rust's `Serialize`/`Deserialize`:
+
+```first
+interface ToJson<T> {
+    function encode(v: T) -> String;
+}
+
+interface FromJson<T> {
+    interaction decode(h: Int) -> Option<T>;   -- h = JsonHandle from parseJson
+}
+```
+
+### 6.2 What maps from Serde
+
+| Serde concept | First equivalent | Status |
+|---------------|-----------------|--------|
+| `Serialize` trait | `ToJson<T>` interface | ✅ buildable |
+| `Deserialize` trait | `FromJson<T>` interface | ✅ buildable |
+| Primitive impls (`i64`, `str`, `bool`, `f64`) | `Int`, `String`, `Bool`, `Float` instances | ✅ buildable |
+| Struct/record impls | manual `instance ToJson<MyRecord>` / `instance FromJson<MyRecord>` | ✅ buildable (manual) |
+| Enum/ADT impls | match on `"type"` field; tagged JSON `{"type":"Foo","value":...}` | ✅ buildable (manual) |
+| `Option<T>` impl | `None` → `null`, `Some(v)` → `v` | ✅ buildable |
+| `Array<T>` impl | JSON array; `reduce` to encode, `filter`/loop to decode | ✅ buildable |
+| `#[derive(Serialize, Deserialize)]` | ❌ no macro field-inspection yet | ❌ not yet |
+| Multiple formats (TOML, YAML…) | ❌ would need HKT Serializer/Deserializer abstraction | ❌ deferred |
+| Field rename / skip / flatten attrs | ❌ no attribute macros | ❌ deferred |
+| `serde_with` custom field codecs | manually pass a codec record | ⚠️ verbose but possible |
+
+### 6.3 Monadic pipeline
+
+`andThen` has a linker bug for generic types; use local monomorphic wrappers or `match`:
+
+```first
+match decode(parseJson(body)) {
+    Some(u) => create(store, u.id, u.name, u.email),   -- refinements checked here
+    None    => println("decode failed")
+}
+```
+
+Once `andThen` linker bug is fixed, full monadic chaining works:
+```first
+parseJson(body) |> decode<User> |> andThen(fn u -> create(store, u))
+```
+
+### 6.4 Refinement integration
+
+Decoder returns plain `Option<{ id: Float, name: String, ... }>`.
+Refinement predicates (`{{ n: Int where n > 0 }}`) are discharged at the **CRUD call site**,
+not inside the decoder — same separation as Rust's `serde` + `validator`.
+When `floatToInt` exists, `id: Int` fields decode cleanly.
+
+### 6.5 Package structure
+
+```
+first-serde/
+  fir.json
+  lib/Encode.first   -- ToJson interface + Int/Float/Bool/String/Option/Array instances
+  lib/Decode.first   -- FromJson interface + primitives + decodeField/decodeOptField helpers
+  lib/Codec.first    -- re-exports both; convenience import
+  tests/codec_test.first
+```
+
+### 6.6 Blockers before building
+
+- [ ] `floatToInt` in Prelude (required for `Int` field decoding)
+- [ ] `boolToString` in Prelude (required for `Bool` encoding)
+- [ ] `andThen` linker fix (optional — `match` workaround exists)
+
+---
+
+## 7. CMake / Build
 
 - [x] Homebrew formula passes `-DLLVM_DIR` explicitly via `Formula["llvm"].opt_lib` — CMakeLists.txt foreach probe retained for manual builds with a clarifying comment
 - [x] GitHub Actions CI — `.github/workflows/ci.yml` builds and tests on `macos-latest` (arm64) and `ubuntu-22.04` (x86_64) on every push/PR to `main`; Linux uses LLVM 15 from apt.llvm.org + libantlr4-runtime-dev + antlr4-tools pip 4.9.3
