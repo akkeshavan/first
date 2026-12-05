@@ -16,6 +16,12 @@ All five bugs below verified against v0.5.7.
 
 - [ ] **`interaction` not usable as parameter type** *(verified v0.5.7)* — `interaction foo(f: interaction() -> Unit)` → "Syntax error: expected type". No workaround. Fix: parser should accept `interaction(T) -> U` as a first-class type in parameter positions.
 
+- [ ] **`JsonValue` ADT and handle API silently incompatible** *(verified v0.5.7)* — `getField`, `getStr`, `getNum`, `isStr`, etc. are handle-only functions (operate on `Int` handles from `parseJson`). Calling them on a `JsonValue` ADT value (`JsonObject(...)`, `JsonString(...)`) silently returns empty string / 0 / crashes instead of a type error. No workaround beyond using the correct API. Fix: type-checker should reject `getField(v, k)` when `v: JsonValue`; alternatively unify the two APIs.
+
+- [ ] **`floatToInt` missing from stdlib** *(verified v0.5.7)* — no built-in or stdlib function converts `Float` to `Int` (truncate/round/floor). `getNum` returns `Float`; numeric JSON ids can't be used as `Int` without it. Workaround: store ids as strings and use `sqlStrToInt` / manual parsing. Fix: add `floatToInt(x: Float) -> Int` (truncating) to Prelude or Math.
+
+- [ ] **`boolToString` missing from stdlib** *(verified v0.5.7)* — no `Bool -> String` conversion; `intToString` and `floatToString` exist but `Bool` has no equivalent. Workaround: `if b { "true" } else { "false" }`. Fix: add `boolToString(b: Bool) -> String` to Prelude.
+
 - [x] **Multi-module linking** — fixed; external symbol declarations now correctly emitted
 - [x] **Closure capture** — `closureVarNames_` set tracks lambda-bound variables; `visitFunctionCallExpr` routes to `invokeClosure`
 - [x] **`select` is stubbed** — fixed: `first_channel_select` runtime with blocking condvar; IR generator emits channel-array + switch dispatch
@@ -134,6 +140,16 @@ All five bugs below verified against v0.5.7.
 - [x] Accessors: `getBool`, `getNum`, `getStr`, `getField`, `getArray`, `getKeys`
 - [x] `JsonValue` recursive ADT — `JsonNull | JsonBool(Bool) | JsonNumber(Float) | JsonString(String) | JsonArray(Array<JsonValue>) | JsonObject(Array<{ key: String, value: JsonValue }>)` — fixed by: (a) IR generator `convertingTypes_` guard breaks ADT cycles, (b) array literals now heap-allocated with 16-byte header so length survives ADT storage
 - [x] `valueToJson(v: JsonValue) -> String` — pure-First recursive serializer (match + reduce over nested arrays)
+
+### 3.8 Sql.first ✓ (new in v0.5.8)
+- [x] `sqlOpen(path: String) -> Int` / `sqlClose(h: Int)` — open/close DB file or `":memory:"`
+- [x] `sqlExec` / `sqlExecP` — execute statements; P variants bind `?` placeholders from pipe-separated param string
+- [x] `sqlQuery` / `sqlQueryP` — query rows; result is `"col|col\ncol|col"` raw string
+- [x] `sqlLastRowId`, `sqlError`, `sqlStrToInt` — row id, error message, string→Int
+- [x] `sqlRowCount(raw)` / `sqlCellAt(raw, i, j)` — C-side row/cell parsing helpers
+- [x] `rowCount`, `cell`, `cellInt`, `joinP` — First-side convenience wrappers
+- [x] C wrapper: `lib/sql_wrap.c` (compile with `clang -c lib/sql_wrap.c -o lib/sql_wrap.c.o`; link with `--link-lib sqlite3`)
+- Note: all interactions must carry `export` keyword for String-returning FFI to generate correct LLVM `ptr` type (without it, falls through to `i64` placeholder → corrupted String returns)
 
 ### 3.7 HashMap.first
 - [x] String-keyed HashMap backed by `std::unordered_map<std::string, int64_t>` in C runtime
