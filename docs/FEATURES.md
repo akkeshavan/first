@@ -1,8 +1,8 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-04 (v0.5.7 — 6 compiler bug fixes; Docker CI build+test for Ubuntu 22.04 and Debian 12; first-mathlib all 13 modules compile cleanly)  
-**Test suite:** passing (315+ test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
-**Compiler:** `firstc` v0.5.7 (LLVM backend)  
+**Last updated:** 2026-12-05 (v0.6.0-dev — macro system: cross-module macros, @derive syntax, gensym, SNode docs, interaction macro expansion; vecConcat + safeGet fixes)  
+**Test suite:** passing (319+ test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
+**Compiler:** `firstc` v0.6.0-dev (LLVM backend)  
 **Package manager:** `fir` v0.5.7
 
 This document is the authoritative source of truth for what is implemented.
@@ -81,6 +81,7 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `implementation Interface<Type> { m = fn; }` | ✅ | Ch 9 | `interface_impl_simple` |
 | Standard interfaces: `ToString`, `Eq`, `Ord` | ✅ | Ch 9 | `interface_impl_simple` |
 | `derive(ToString)` for record types | ✅ | Ch 9 | — |
+| `@derive(Eq, Ord) type T = ...` attribute syntax | ✅ | Ch 9 | `derive_attribute` |
 | Higher-kinded types `F<_>` in interfaces | ✅ | Ch 14 | `hkt_functor_option` |
 | `class Name<T> { function sig; }` (type classes) | ✅ | Ch 22 | `typeclass_basic` |
 | `instance Name<ConcreteType> { function impl; }` | ✅ | Ch 22 | `typeclass_basic` |
@@ -198,11 +199,12 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | Macro body interpreter runs before type-checking | ✅ | — | `macro_basic` |
 | Pattern match on `Syntax` constructors in macro body | ✅ | — | `macro_node` |
 | Builtin `Syntax` constructors / predicates / accessors | ✅ | — | — |
-| Cross-module macros (macros from imported modules) | ❌ | — | — |
-| Hygienic macro names (auto-gensym) | ⚠️ Partial | — | — |
-| Macros inside `interaction` bodies | ❌ | — | — |
+| Cross-module macros (`import * "Mod"` → exported macros visible) | ✅ | — | `macro_cross_module` |
+| Hygienic `gensym(base)` builtin in macro bodies | ✅ | — | `macro_gensym` |
+| Macros inside `interaction` bodies | ✅ | — | `macro_in_interaction` |
+| `SNode` tag reference documented in `lib/Macro.first` | ✅ | — | — |
 
-`lib/Macro.first` exports the `Syntax` ADT definition.
+`lib/Macro.first` exports the `Syntax` ADT definition and a `SNode` tag reference.
 
 ---
 
