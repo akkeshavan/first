@@ -4571,6 +4571,19 @@ bool TypeChecker::isAssignable(ast::Type* from, ast::Type* to) {
             return isAssignable(fromVecElem, toVecElem);
     }
 
+    // ArrayType(T) ↔ ParameterizedType("Array", [U]): internal ArrayType and the
+    // module-level Array<T> type are both representations of the same runtime array.
+    {
+        auto* fromArr = dynamic_cast<ast::ArrayType*>(from);
+        auto* toArr   = dynamic_cast<ast::ArrayType*>(to);
+        auto* fromPTa = dynamic_cast<ast::ParameterizedType*>(from);
+        auto* toPTa   = dynamic_cast<ast::ParameterizedType*>(to);
+        if (fromArr && toPTa && toPTa->getBaseName() == "Array" && toPTa->getTypeArgs().size() == 1)
+            return isAssignable(fromArr->getElementType(), toPTa->getTypeArgs()[0].get());
+        if (toArr && fromPTa && fromPTa->getBaseName() == "Array" && fromPTa->getTypeArgs().size() == 1)
+            return isAssignable(fromPTa->getTypeArgs()[0].get(), toArr->getElementType());
+    }
+
     // ParameterizedType with same base: assignable when each type arg is assignable (e.g. List<Int> to List<T>)
     auto* fromPT = dynamic_cast<ast::ParameterizedType*>(from);
     auto* toPT = dynamic_cast<ast::ParameterizedType*>(to);
