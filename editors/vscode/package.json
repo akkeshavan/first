@@ -2,7 +2,7 @@
   "name": "first-lang",
   "displayName": "First Language",
   "description": "Language support for the First programming language (syntax highlighting, diagnostics, hover, completion, go-to-definition)",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "publisher": "AnandKumarKeshavan",
   "license": "MIT",
   "engines": {
