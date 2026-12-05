@@ -3452,6 +3452,43 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                         if (typeArgs.size() == f->getGenericParams().size())
                             expr->setInferredTypeArgs(std::move(typeArgs));
                     }
+                    // Type-check each argument against the declared parameter type.
+                    // This catches passing a wrong-type value to a module function (e.g. JsonValue
+                    // to a function expecting JsonHandle=Int) even when no generic substitution was done.
+                    // We check the ORIGINAL parameter type (not substituted), because the subst map
+                    // maps param-name → arg-type (used only to concretise the return type). We skip
+                    // params whose type is an uninstantiated type variable of THIS function (a generic
+                    // param declared with <T>); those accept any type.
+                    {
+                        const auto& genericParamNames = f->getGenericParams();
+                        auto isGenericParam = [&](const std::string& name) -> bool {
+                            for (const auto& gp : genericParamNames)
+                                if (gp.name == name) return true;
+                            return false;
+                        };
+                        bool argsMismatch = false;
+                        for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
+                            ast::Type* pt = params[i]->getType();
+                            if (!pt) continue;
+                            // Skip true type variables (declared with <T>) — they accept any type.
+                            if (auto* gen = dynamic_cast<ast::GenericType*>(pt)) {
+                                if (isGenericParam(gen->getName())) continue;
+                                // Also skip if not in typeDecls_ AND not a known type alias —
+                                // it may be a cross-module generic we can't resolve here.
+                                if (typeDecls_.find(gen->getName()) == typeDecls_.end()) continue;
+                            }
+                            if (!isAssignable(argTypes[i], pt)) {
+                                std::string argStr = typeToString(argTypes[i]);
+                                std::string paramStr = typeToString(pt);
+                                errorReporter_.error(
+                                    expr->getArgs()[i]->getLocation(),
+                                    "Argument type mismatch: cannot pass " + argStr +
+                                    " to parameter of type " + paramStr);
+                                argsMismatch = true;
+                            }
+                        }
+                        if (argsMismatch) return nullptr;
+                    }
                     // Static safety check: head(Vec<T, 0>) is always a crash.
                     if (f->getName() == "head" && !argTypes.empty()) {
                         std::string natStr = getNatArg(argTypes[0]);
@@ -5821,17 +5858,16 @@ bool TypeChecker::matchFunctionSignature(ast::FunctionDecl* func, const std::vec
     for (size_t i = 0; i < params.size(); ++i) {
         ast::Type* paramType = params[i]->getType();
         ast::Type* argType = argTypes[i];
-        
+
         if (!paramType || !argType) {
             return false;
         }
-        
         // Check if argument type is assignable to parameter type
         if (!isAssignable(argType, paramType)) {
             return false;
         }
     }
-    
+
     return true;
 }
 
