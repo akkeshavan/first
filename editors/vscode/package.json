@@ -1,6 +1,6 @@
 {
   "name": "first-language",
-  "displayName": "First Language",
+  "displayName": "First Programming Language",
   "description": "Language support for the First programming language (syntax highlighting, diagnostics, hover, completion, go-to-definition)",
   "version": "0.1.0",
   "publisher": "AnandKumarKeshavan",
