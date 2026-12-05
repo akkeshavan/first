@@ -2495,7 +2495,10 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
                             if (sameBase && pParam->getTypeArgs().size() == pArg->getTypeArgs().size()) {
                                 for (size_t j = 0; j < pParam->getTypeArgs().size(); ++j) {
                                     if (auto* g = dynamic_cast<ast::GenericType*>(pParam->getTypeArgs()[j].get())) {
-                                        if (pArg->getTypeArgs()[j]) subst[g->getName()] = pArg->getTypeArgs()[j].get();
+                                        // Nat vars are encoded as "$nat_var:m"; use plain name for subst key.
+                                        std::string key = g->getName();
+                                        if (key.rfind("$nat_var:", 0) == 0) key = key.substr(9);
+                                        if (pArg->getTypeArgs()[j]) subst[key] = pArg->getTypeArgs()[j].get();
                                     }
                                 }
                             } else if (crossArrVec && !pParam->getTypeArgs().empty() && !pArg->getTypeArgs().empty()) {
@@ -2524,12 +2527,21 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
             size_t nonErasedGP = 0;
             for (const auto& gp : astFunc->getGenericParams())
                 if (!gp.isUniv() && gp.kind != ast::GenericParamKind::PropSort) nonErasedGP++;
-            if (typeArgs.size() == nonErasedGP) {
+            // Nat type args ($nat:N, $nat_expr:...) are runtime-erased; exclude from size check.
+            size_t natArgCount = 0;
+            for (ast::Type* ta : typeArgs)
+                if (auto* g = dynamic_cast<ast::GenericType*>(ta))
+                    if (g->getName().rfind("$nat", 0) == 0) natArgCount++;
+            if (typeArgs.size() - natArgCount == nonErasedGP - natArgCount) {
                 bool allConcrete = true;
                 for (ast::Type* ta : typeArgs) {
                     if (ta && dynamic_cast<ast::GenericType*>(ta)) {
-                        allConcrete = false;
-                        break;
+                        const std::string& n = static_cast<ast::GenericType*>(ta)->getName();
+                        // $nat:N and $nat_expr:... are concrete nat values — treat as concrete.
+                        if (n.rfind("$nat", 0) != 0) {
+                            allConcrete = false;
+                            break;
+                        }
                     }
                 }
                 if (allConcrete) {
@@ -3578,17 +3590,39 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
     // reduce<T,U>(a, init, f: (acc:U, cur:T)->U) -> U  (foldLeft)
     if (funcName == "reduce" && args.size() == 3) {
         const auto& redInferred = expr->getInferredTypeArgs();
-        if (redInferred.size() < 2 || !redInferred[0] || !redInferred[1]) return nullptr;
-        ast::Type* elemType = redInferred[0].get();
-        ast::Type* retType = redInferred[1].get();
-        if (currentTypeSubst_) {
-            auto sub = substituteType(elemType, *currentTypeSubst_);
-            if (sub) elemType = sub.get();
-            sub = substituteType(retType, *currentTypeSubst_);
-            if (sub) retType = sub.get();
+        // Keep substituted type storage alive so raw pointers remain valid.
+        std::unique_ptr<ast::Type> substElemStorage, substRetStorage;
+        llvm::Type* elemLlvm = nullptr;
+        llvm::Type* retLlvm = nullptr;
+        if (redInferred.size() >= 2 && redInferred[0] && redInferred[1]) {
+            ast::Type* elemType = redInferred[0].get();
+            ast::Type* retType = redInferred[1].get();
+            if (currentTypeSubst_) {
+                substElemStorage = substituteType(elemType, *currentTypeSubst_);
+                if (substElemStorage) elemType = substElemStorage.get();
+                substRetStorage = substituteType(retType, *currentTypeSubst_);
+                if (substRetStorage) retType = substRetStorage.get();
+            }
+            elemLlvm = convertType(elemType);
+            retLlvm = convertType(retType);
         }
-        llvm::Type* elemLlvm = convertType(elemType);
-        llvm::Type* retLlvm = convertType(retType);
+        // Fallback: infer LLVM types from argument values when inferredTypeArgs unavailable
+        // (happens when reduce is called inside a monomorphized body from a module compiled
+        // without full import resolution).
+        if (!elemLlvm) {
+            auto lookupElemType = [&](llvm::Value* v) -> llvm::Type* {
+                auto it = arrayMetadata_.find(v);
+                if (it != arrayMetadata_.end()) return it->second.elementType;
+                if (auto* li = llvm::dyn_cast<llvm::LoadInst>(v)) {
+                    auto it2 = arrayMetadata_.find(li->getPointerOperand());
+                    if (it2 != arrayMetadata_.end()) return it2->second.elementType;
+                }
+                return nullptr;
+            };
+            elemLlvm = lookupElemType(args[0]);
+            if (!elemLlvm) elemLlvm = llvm::PointerType::get(context_, 0);
+        }
+        if (!retLlvm) retLlvm = args[1]->getType();
         if (!elemLlvm || !retLlvm) return nullptr;
         auto [basePtr, lenVal] = getArrayBaseAndLength(args[0]);
         llvm::Value* acc = args[1];
@@ -3624,17 +3658,35 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
     // reduceRight<T,U>(a, init, f: (cur:T, acc:U)->U) -> U  (foldRight)
     if (funcName == "reduceRight" && args.size() == 3) {
         const auto& redInferred = expr->getInferredTypeArgs();
-        if (redInferred.size() < 2 || !redInferred[0] || !redInferred[1]) return nullptr;
-        ast::Type* elemType = redInferred[0].get();
-        ast::Type* retType = redInferred[1].get();
-        if (currentTypeSubst_) {
-            auto sub = substituteType(elemType, *currentTypeSubst_);
-            if (sub) elemType = sub.get();
-            sub = substituteType(retType, *currentTypeSubst_);
-            if (sub) retType = sub.get();
+        std::unique_ptr<ast::Type> substElemStorageR, substRetStorageR;
+        llvm::Type* elemLlvm = nullptr;
+        llvm::Type* retLlvm = nullptr;
+        if (redInferred.size() >= 2 && redInferred[0] && redInferred[1]) {
+            ast::Type* elemType = redInferred[0].get();
+            ast::Type* retType = redInferred[1].get();
+            if (currentTypeSubst_) {
+                substElemStorageR = substituteType(elemType, *currentTypeSubst_);
+                if (substElemStorageR) elemType = substElemStorageR.get();
+                substRetStorageR = substituteType(retType, *currentTypeSubst_);
+                if (substRetStorageR) retType = substRetStorageR.get();
+            }
+            elemLlvm = convertType(elemType);
+            retLlvm = convertType(retType);
         }
-        llvm::Type* elemLlvm = convertType(elemType);
-        llvm::Type* retLlvm = convertType(retType);
+        if (!elemLlvm) {
+            auto lookupElemTypeR = [&](llvm::Value* v) -> llvm::Type* {
+                auto it = arrayMetadata_.find(v);
+                if (it != arrayMetadata_.end()) return it->second.elementType;
+                if (auto* li = llvm::dyn_cast<llvm::LoadInst>(v)) {
+                    auto it2 = arrayMetadata_.find(li->getPointerOperand());
+                    if (it2 != arrayMetadata_.end()) return it2->second.elementType;
+                }
+                return nullptr;
+            };
+            elemLlvm = lookupElemTypeR(args[0]);
+            if (!elemLlvm) elemLlvm = llvm::PointerType::get(context_, 0);
+        }
+        if (!retLlvm) retLlvm = args[1]->getType();
         if (!elemLlvm || !retLlvm) return nullptr;
         auto [basePtr, lenVal] = getArrayBaseAndLength(args[0]);
         llvm::Value* acc = args[1];
@@ -3929,26 +3981,48 @@ void IRGenerator::generateVariableDecl(ast::VariableDecl* stmt) {
         // Create synthetic metadata: length from first_array_length(ptr, 0) so arrayLength/indexing work.
         ast::Type* varAstType = stmt->getType();
         ast::Type* elemAstType = nullptr;
-        if (varAstType) {
-            if (auto* at = dynamic_cast<ast::ArrayType*>(varAstType))
-                elemAstType = at->getElementType();
-            else if (auto* pt = dynamic_cast<ast::ParameterizedType*>(varAstType))
-                if (pt->getBaseName() == "Array" && pt->getTypeArgs().size() == 1)
-                    elemAstType = pt->getTypeArgs()[0].get();
-        }
-        // No type annotation: infer from call return type (e.g. let rest = rangeToArray(...))
-        if (!elemAstType && currentProgram_) {
+        // Helper: extract element type from Array<T> or Vec<T,n> AST type.
+        auto extractArrayElem = [](ast::Type* t) -> ast::Type* {
+            if (!t) return nullptr;
+            if (auto* at = dynamic_cast<ast::ArrayType*>(t))
+                return at->getElementType();
+            if (auto* pt = dynamic_cast<ast::ParameterizedType*>(t)) {
+                bool isArr = pt->getBaseName() == "Array" || pt->getBaseName() == "Vec";
+                if (isArr && !pt->getTypeArgs().empty())
+                    return pt->getTypeArgs()[0].get();
+            }
+            return nullptr;
+        };
+        if (varAstType)
+            elemAstType = extractArrayElem(varAstType);
+        // No type annotation: infer from call return type.
+        // Also search module-resolver loaded modules (e.g. Vec.vecConcat).
+        if (!elemAstType) {
             if (auto* callExpr = dynamic_cast<ast::FunctionCallExpr*>(stmt->getInitializer())) {
                 const std::string& calleeName = callExpr->getName();
-                for (const auto& f : currentProgram_->getFunctions()) {
-                    if (f && f->getName() == calleeName && f->getReturnType()) {
-                        ast::Type* ret = f->getReturnType();
-                        if (auto* at = dynamic_cast<ast::ArrayType*>(ret))
-                            elemAstType = at->getElementType();
-                        else if (auto* pt = dynamic_cast<ast::ParameterizedType*>(ret))
-                            if (pt->getBaseName() == "Array" && pt->getTypeArgs().size() == 1)
-                                elemAstType = pt->getTypeArgs()[0].get();
-                        break;
+                // 1. Current program
+                if (currentProgram_) {
+                    for (const auto& f : currentProgram_->getFunctions()) {
+                        if (f && f->getName() == calleeName && f->getReturnType()) {
+                            elemAstType = extractArrayElem(f->getReturnType());
+                            break;
+                        }
+                    }
+                }
+                // 2. Loaded modules (e.g. Vec.first's vecConcat)
+                if (!elemAstType && moduleResolver_) {
+                    for (const auto& modName : moduleResolver_->getLoadedModuleNames()) {
+                        if (auto* astFunc = moduleResolver_->getFunction(modName, calleeName)) {
+                            if (astFunc->getReturnType()) {
+                                elemAstType = extractArrayElem(astFunc->getReturnType());
+                                // For Vec<T,n> with generic T, resolve T from call's inferred type args
+                                if (elemAstType && callExpr->getInferredTypeArgs().size() >= 1) {
+                                    if (dynamic_cast<ast::GenericType*>(elemAstType))
+                                        elemAstType = callExpr->getInferredTypeArgs()[0].get();
+                                }
+                            }
+                            break;
+                        }
                     }
                 }
             }
@@ -6128,10 +6202,23 @@ llvm::Function* IRGenerator::generateClosureFunction(ast::LambdaExpr* expr,
     }
     
     // Generate body
-    for (const auto& stmt : expr->getBody()) {
-        generateStatement(stmt.get());
+    const auto& bodyStmts = expr->getBody();
+    for (size_t si = 0; si < bodyStmts.size(); ++si) {
+        if (bbHasTerminator(builder_->GetInsertBlock())) break;
+        ast::Stmt* stmt = bodyStmts[si].get();
+        bool isLast = (si + 1 == bodyStmts.size());
+        // Last ExprStmt in a non-void closure = implicit return: use the expression value.
+        if (isLast && !returnType->isVoidTy()) {
+            if (auto* exprStmt = dynamic_cast<ast::ExprStmt*>(stmt)) {
+                llvm::Value* retVal = evaluateExpr(exprStmt->getExpr());
+                if (retVal && !bbHasTerminator(builder_->GetInsertBlock()))
+                    builder_->CreateRet(retVal);
+                break;
+            }
+        }
+        generateStatement(stmt);
     }
-    
+
     // Add default return if function is non-void and no return statement
     if (!returnType->isVoidTy()) {
         llvm::BasicBlock* currentBB = builder_->GetInsertBlock();
@@ -7124,31 +7211,36 @@ std::unique_ptr<ast::Type> IRGenerator::copyType(ast::Type* type) {
 std::string IRGenerator::getMonomorphizedName(const std::string& baseName,
                                                const std::vector<ast::Type*>& typeArgs) {
     std::string name = baseName;
-    if (!typeArgs.empty()) {
-        name += "_";
-        for (size_t i = 0; i < typeArgs.size(); ++i) {
-            if (i > 0) name += "_";
-            // Create a simple type name for the monomorphized function name
-            if (auto* prim = dynamic_cast<ast::PrimitiveType*>(typeArgs[i])) {
-                switch (prim->getKind()) {
-                    case ast::PrimitiveType::Kind::Int: name += "Int"; break;
-                    case ast::PrimitiveType::Kind::Float: name += "Float"; break;
-                    case ast::PrimitiveType::Kind::Bool: name += "Bool"; break;
-                    case ast::PrimitiveType::Kind::String: name += "String"; break;
-                    case ast::PrimitiveType::Kind::Char: name += "Char"; break;
-                    case ast::PrimitiveType::Kind::Unit: name += "Unit"; break;
-                    case ast::PrimitiveType::Kind::Null: name += "Null"; break;
-                    case ast::PrimitiveType::Kind::ArrayBuf: name += "ArrayBuf"; break;
-                }
-            } else if (auto* arr = dynamic_cast<ast::ArrayType*>(typeArgs[i])) {
-                name += "Array";
-            } else if (auto* rec = dynamic_cast<ast::RecordType*>(typeArgs[i])) {
-                name += "Record";
-            } else if (auto* param = dynamic_cast<ast::ParameterizedType*>(typeArgs[i])) {
-                name += param->getBaseName();
-            } else {
-                name += "T" + std::to_string(i);
+    bool first = true;
+    for (size_t i = 0; i < typeArgs.size(); ++i) {
+        // Nat params ($nat:N, $nat_var:m, $nat_expr:...) are runtime-erased — skip them
+        // so vecConcat<Int,2,3> and vecConcat<Int,5,7> both yield "vecConcat_Int".
+        if (auto* g = dynamic_cast<ast::GenericType*>(typeArgs[i])) {
+            if (g->getName().rfind("$nat", 0) == 0) continue;
+        }
+        name += first ? "_" : "_";
+        first = false;
+        if (auto* prim = dynamic_cast<ast::PrimitiveType*>(typeArgs[i])) {
+            switch (prim->getKind()) {
+                case ast::PrimitiveType::Kind::Int: name += "Int"; break;
+                case ast::PrimitiveType::Kind::Float: name += "Float"; break;
+                case ast::PrimitiveType::Kind::Bool: name += "Bool"; break;
+                case ast::PrimitiveType::Kind::String: name += "String"; break;
+                case ast::PrimitiveType::Kind::Char: name += "Char"; break;
+                case ast::PrimitiveType::Kind::Unit: name += "Unit"; break;
+                case ast::PrimitiveType::Kind::Null: name += "Null"; break;
+                case ast::PrimitiveType::Kind::ArrayBuf: name += "ArrayBuf"; break;
             }
+        } else if (auto* arr = dynamic_cast<ast::ArrayType*>(typeArgs[i])) {
+            (void)arr;
+            name += "Array";
+        } else if (auto* rec = dynamic_cast<ast::RecordType*>(typeArgs[i])) {
+            (void)rec;
+            name += "Record";
+        } else if (auto* param = dynamic_cast<ast::ParameterizedType*>(typeArgs[i])) {
+            name += param->getBaseName();
+        } else {
+            name += "T" + std::to_string(i);
         }
     }
     return name;

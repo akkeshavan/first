@@ -3424,11 +3424,15 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                     std::function<void(ast::Type*, ast::Type*)> extractSubst;
                     extractSubst = [&](ast::Type* pt, ast::Type* at) {
                         if (!pt || !at) return;
-                        // T -> at
+                        // T -> at  (also handles $nat_var:m → plain "m" for nat params)
                         if (auto* gen = dynamic_cast<ast::GenericType*>(pt)) {
-                            auto existing = subst.find(gen->getName());
+                            std::string key = gen->getName();
+                            // Nat variable type args are encoded as "$nat_var:m"; strip the prefix
+                            // so the key matches the plain generic param name "m".
+                            if (key.rfind("$nat_var:", 0) == 0) key = key.substr(9);
+                            auto existing = subst.find(key);
                             if (existing == subst.end()) {
-                                subst[gen->getName()] = at;
+                                subst[key] = at;
                             } else {
                                 // Overwrite a generic placeholder with a concrete type
                                 bool existingIsGeneric = dynamic_cast<ast::GenericType*>(existing->second) != nullptr;
