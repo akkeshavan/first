@@ -1880,6 +1880,34 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
          return std::make_unique<ast::FunctionType>(
              loc, std::move(paramTypes), std::move(returnType), false);
      }
+     // Interaction type: interaction(ParamTypes) -> ReturnType  (same shape as function type, isInteraction=true)
+     if (current().kind == TokenKind::KwInteraction) {
+         SourceLocation loc = current().loc;
+         advance(); // consume 'interaction'
+         if (!expect(TokenKind::LParen, "expected '(' in interaction type")) {
+             return nullptr;
+         }
+         std::vector<std::unique_ptr<ast::Type>> paramTypes;
+         if (current().kind != TokenKind::RParen) {
+             while (true) {
+                 auto paramType = parseType();
+                 if (!paramType) return nullptr;
+                 paramTypes.push_back(std::move(paramType));
+                 if (match(TokenKind::Comma)) continue;
+                 break;
+             }
+         }
+         if (!expect(TokenKind::RParen, "expected ')' after interaction parameter types")) {
+             return nullptr;
+         }
+         if (!expect(TokenKind::OpArrow, "expected '->' in interaction type")) {
+             return nullptr;
+         }
+         auto returnType = parseType();
+         if (!returnType) return nullptr;
+         return std::make_unique<ast::FunctionType>(
+             loc, std::move(paramTypes), std::move(returnType), true);
+     }
      // ( type ) parenthesized, or ( id : type ) -> type (Pi) / ( id : type ) * type (Sigma)
      if (current().kind == TokenKind::LParen) {
          SourceLocation loc = current().loc;
