@@ -449,14 +449,38 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
         checkStatement(stmt.get());
     }
     
-    // If function returns non-Unit, it must have at least one return statement
+    // If function returns non-Unit, all paths must end in a return statement.
+    // Helper: returns true if stmts contain a return on every control-flow path.
+    std::function<bool(const std::vector<std::unique_ptr<ast::Stmt>>&)> allPathsReturn;
+    std::function<bool(ast::Expr*)> exprAllPathsReturn;
+    exprAllPathsReturn = [&](ast::Expr* e) -> bool {
+        if (!e) return false;
+        if (auto* blk = dynamic_cast<ast::BlockExpr*>(e))
+            return allPathsReturn(blk->getStatements());
+        if (auto* ifx = dynamic_cast<ast::IfExpr*>(e)) {
+            if (!ifx->getElseBranch()) return false;
+            return exprAllPathsReturn(ifx->getThenBranch()) &&
+                   exprAllPathsReturn(ifx->getElseBranch());
+        }
+        if (auto* mx = dynamic_cast<ast::MatchExpr*>(e)) {
+            if (mx->getCases().empty()) return false;
+            for (const auto& mc : mx->getCases())
+                if (!exprAllPathsReturn(mc->getBody())) return false;
+            return true;
+        }
+        return false;
+    };
+    allPathsReturn = [&](const std::vector<std::unique_ptr<ast::Stmt>>& stmts) -> bool {
+        for (const auto& s : stmts) {
+            if (dynamic_cast<ast::ReturnStmt*>(s.get())) return true;
+            if (auto* es = dynamic_cast<ast::ExprStmt*>(s.get()))
+                if (exprAllPathsReturn(es->getExpr())) return true;
+        }
+        return false;
+    };
     ast::Type* retType = func->getReturnType();
     if (retType && !typesEqual(retType, createUnitType().get())) {
-        bool hasReturn = false;
-        for (const auto& stmt : func->getBody()) {
-            if (dynamic_cast<ast::ReturnStmt*>(stmt.get())) { hasReturn = true; break; }
-        }
-        if (!hasReturn) {
+        if (!allPathsReturn(func->getBody())) {
             errorReporter_.error(
                 func->getLocation(),
                 "Function must return a value (missing return statement)"
