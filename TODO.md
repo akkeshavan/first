@@ -1,10 +1,11 @@
-# First Language — Next Version TODO
+# First Language — TODO
+
+Target: **v0.6.0** — all items below, then `first-serde` package, then release.
+Build and test locally before any push or release (`scripts/release.sh 0.6.0`).
 
 ---
 
 ## 1. Compiler Bug Fixes (must ship)
-
-All five bugs below verified against v0.5.7.
 
 - [ ] **Record field access through named type aliases** *(verified v0.5.7)* — `let x = f()` where `f() -> MyRecord` loses record type info; `x.field` → "record type information not available". Workaround: `let x: MyRecord = f()`. Fix: `let`-binding inference should preserve the aliased record type through to field-access resolution.
 
@@ -81,6 +82,13 @@ All five bugs below verified against v0.5.7.
 - [x] **Exhaustiveness for Bool** — detects missing `true` / `false` cases; IR generator also recognizes `true`+`false` coverage as exhaustive
 - [x] **Structural termination** — for `total function`, verifies at least one recursive call passes a value extracted from a pattern-match of a parameter; reports error otherwise
 - [x] **Leading `|` in match arms** — parser now accepts optional `|` before each match case (ML/Haskell style)
+
+### 2.8 Macro system (v0.6.0)
+- [ ] **Cross-module macros** — macros defined in an imported module (e.g. `first-serde`) usable in user code; currently all macros must be defined in the same file. Fix: module resolver feeds macro definitions across `import` boundaries.
+- [ ] **Attribute-style `@derive` syntax** — `@derive(ToJson, FromJson)` above a type declaration passes the full type AST to the named macros; currently macros are expression-level only. Requires parser change to accept decorator-style annotations on `type` declarations.
+- [ ] **`SNode` tag documentation + type declaration nodes** — document the `SNode` tag names the macro expander emits for `type`, `record field`, `ADT variant`, `function`, `interaction` declarations so macro authors can introspect them. Verify `Syntax` already carries field names and types (needed by `@derive`).
+- [ ] **Hygienic macro names (auto-gensym)** *(partial)* — generated identifiers inside macro bodies should not capture outer names; complete the gensym pass in `macro_expander.cpp`.
+- [ ] **Macros inside `interaction` bodies** — currently rejected; allow macro expansion inside effectful contexts.
 
 ---
 
