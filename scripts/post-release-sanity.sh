@@ -173,9 +173,12 @@ run_sanity() {
   fi
 
   mkdir -p "$install_dir"
-  # Tarball layout: <name>-<ver>-<platform>/usr/local/{bin,lib,include}
-  # strip 3 components so install_dir/{bin,lib,include} is the result
-  tar -xzf "$tarball" -C "$install_dir" --strip-components=3
+  # Auto-detect strip depth: count slashes on the bin/firstc path, subtract 1
+  local firstc_path strip
+  firstc_path=$(tar -tzf "$tarball" | grep "bin/firstc" | head -1)
+  strip=$(printf '%s' "$firstc_path" | tr -cd '/' | wc -c)
+  strip=$((strip - 1))
+  tar -xzf "$tarball" -C "$install_dir" --strip-components="$strip"
   pass "extracted to $install_dir"
 
   [[ -x "$firstc" ]] || { fail "firstc not found after extraction"; return; }
