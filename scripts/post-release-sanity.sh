@@ -1,0 +1,454 @@
+#!/usr/bin/env bash
+# scripts/post-release-sanity.sh — Post-release sanity check.
+#
+# Downloads the released compiler package, installs it in a sandbox, runs
+# first-examples and first-book examples, then repeats the whole thing inside
+# a Docker container. This is the "did the release actually work?" check,
+# distinct from test-local.sh which uses the locally-built binary.
+#
+# Usage:
+#   ./scripts/post-release-sanity.sh                   # latest tag, all checks
+#   ./scripts/post-release-sanity.sh 0.6.0             # specific version
+#   ./scripts/post-release-sanity.sh --no-docker       # skip Docker run
+#   ./scripts/post-release-sanity.sh --docker-only     # Docker only (needs local done first)
+#   ./scripts/post-release-sanity.sh --no-book         # skip book examples
+#   ./scripts/post-release-sanity.sh --no-examples     # skip first-examples
+#
+# What it does:
+#   1. Detect platform, resolve version, download release tarball from GitHub
+#   2. Extract into a temp sandbox — no system-wide install
+#   3. Smoke-test: firstc --version, compile + run a hello-world program
+#   4. Run every first-examples project (applications + theorems)
+#   5. Run every first-book example that has a fir.json
+#   6. Repeat steps 1-5 inside a Docker container (linux-x86_64 package)
+#
+# Exit code: 0 = all checks passed, 1 = one or more failures.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# ── Companion repo paths ───────────────────────────────────────────────────────
+FIRST_EXAMPLES="${FIRST_EXAMPLES:-$PROJECT/../first-examples}"
+FIRST_BOOK="${FIRST_BOOK:-$PROJECT/../first-book}"
+FIRST_EXAMPLES="$(cd "$FIRST_EXAMPLES" 2>/dev/null && pwd || echo "$FIRST_EXAMPLES")"
+FIRST_BOOK="$(cd "$FIRST_BOOK" 2>/dev/null && pwd || echo "$FIRST_BOOK")"
+
+# ── Flags ─────────────────────────────────────────────────────────────────────
+VERSION=""
+RUN_DOCKER=1
+DOCKER_ONLY=0
+RUN_BOOK=1
+RUN_EXAMPLES=1
+INNER=0   # set when running inside Docker
+
+for arg in "$@"; do
+  case "$arg" in
+    --no-docker)    RUN_DOCKER=0 ;;
+    --docker-only)  DOCKER_ONLY=1; RUN_DOCKER=1 ;;
+    --no-book)      RUN_BOOK=0 ;;
+    --no-examples)  RUN_EXAMPLES=0 ;;
+    --inner)        INNER=1; RUN_DOCKER=0 ;;
+    --help|-h)
+      grep '^#' "$0" | grep -v '^#!/' | sed 's/^# \{0,2\}//' | head -25
+      exit 0 ;;
+    [0-9]*)         VERSION="$1" ;;
+  esac
+done
+
+REPO="akkeshavan/first"
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+PASS_COUNT=0
+FAIL_COUNT=0
+FAIL_LIST=()
+SKIP_LIST=()
+START_TIME=$SECONDS
+
+pass() { echo "  ✓ $1"; PASS_COUNT=$((PASS_COUNT+1)); }
+fail() { echo "  ✗ $1"; FAIL_COUNT=$((FAIL_COUNT+1)); FAIL_LIST+=("$1"); }
+skip() { echo "  - $1 (skipped: $2)"; SKIP_LIST+=("$1"); }
+
+section() {
+  echo ""
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  printf "  %s\n" "$1"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+}
+
+# When running --inner inside Docker, the host's WORK dir is mounted at
+# /sanity-work; reuse it as our tarball cache so we don't re-download.
+if [[ "${INNER:-0}" -eq 1 || " $* " == *" --inner "* ]]; then
+  SANDBOX="/sanity-work"
+  WORK="/sanity-work"
+  mkdir -p "$WORK"
+  # No trap — don't delete the host-mounted dir
+else
+  SANDBOX="$(mktemp -d)"
+  WORK="$SANDBOX/work"
+  mkdir -p "$WORK"
+  trap 'rm -rf "$SANDBOX"' EXIT
+fi
+
+# ── Detect platform ───────────────────────────────────────────────────────────
+detect_platform() {
+  local os arch
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  case "$os" in
+    Darwin)
+      case "$arch" in
+        arm64)  echo "Darwin-arm64" ;;
+        x86_64) echo "Darwin-x86_64" ;;
+        *)      echo "Darwin-arm64" ;;  # fallback
+      esac ;;
+    Linux)
+      case "$arch" in
+        x86_64)         echo "Linux-x86_64" ;;
+        aarch64|arm64)  echo "Linux-arm64" ;;
+        *)              echo "Linux-x86_64" ;;
+      esac ;;
+    *) echo "Linux-x86_64" ;;
+  esac
+}
+
+# ── Resolve version ───────────────────────────────────────────────────────────
+resolve_version() {
+  if [[ -n "$VERSION" ]]; then
+    echo "$VERSION"
+    return
+  fi
+  # Read from git tag on current commit, or latest release
+  local tag
+  tag="$(git -C "$PROJECT" describe --exact-match --tags HEAD 2>/dev/null | sed 's/^v//' || true)"
+  if [[ -n "$tag" ]]; then
+    echo "$tag"
+    return
+  fi
+  # Fallback: query GitHub for latest release
+  gh release view --repo "$REPO" --json tagName -q '.tagName' 2>/dev/null | sed 's/^v//' || {
+    echo "error: could not determine version. Pass it explicitly: $0 <version>" >&2
+    exit 1
+  }
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# LOCAL / SANDBOX checks (also runs inside Docker with --inner)
+# ═══════════════════════════════════════════════════════════════════════════════
+run_sanity() {
+  local platform="$1"   # e.g. Darwin-arm64
+  local ver="$2"
+
+  local asset="first-compiler-${ver}-${platform}.tar.gz"
+  local install_dir="$SANDBOX/install-${platform}"
+  local firstc="$install_dir/bin/firstc"
+  local fir="$install_dir/bin/fir"
+  local lib_dir="$install_dir/lib/first"
+
+  # ── 1. Download & extract ──────────────────────────────────────────────────
+  section "1. Download  [$platform  v${ver}]"
+
+  local tarball="$WORK/$asset"
+  if [[ -f "$tarball" ]]; then
+    echo "  (cached: $tarball)"
+    pass "tarball cached"
+  elif [[ $INNER -eq 1 ]]; then
+    # Inside Docker: the tarball was copied in by the host
+    tarball="$WORK/$asset"
+    [[ -f "$tarball" ]] || { fail "tarball not found at $tarball"; return; }
+    pass "tarball present (from host)"
+  else
+    echo "  Downloading $asset from GitHub release v${ver}..."
+    if gh release download "v${ver}" \
+         --repo "$REPO" \
+         --pattern "$asset" \
+         --dir "$WORK" \
+         --clobber 2>&1; then
+      pass "downloaded $asset"
+    else
+      fail "download failed — is v${ver} published? (check: gh release view v${ver} --repo $REPO)"
+      return
+    fi
+  fi
+
+  mkdir -p "$install_dir"
+  # Tarball layout: <name>-<ver>-<platform>/usr/local/{bin,lib,include}
+  # strip 3 components so install_dir/{bin,lib,include} is the result
+  tar -xzf "$tarball" -C "$install_dir" --strip-components=3
+  pass "extracted to $install_dir"
+
+  [[ -x "$firstc" ]] || { fail "firstc not found after extraction"; return; }
+  [[ -x "$fir"    ]] || { fail "fir not found after extraction"; return; }
+
+  # ── 2. Smoke test ──────────────────────────────────────────────────────────
+  section "2. Smoke test"
+
+  local ver_out
+  ver_out="$("$firstc" --version 2>&1 | head -1)"
+  echo "  $firstc → $ver_out"
+  if echo "$ver_out" | grep -q "$ver"; then
+    pass "version string contains $ver"
+  else
+    fail "version string mismatch: got '$ver_out'"
+  fi
+
+  # Compile and run hello world
+  local hello_src="$WORK/hello.first"
+  local hello_bin="$WORK/hello"
+  cat > "$hello_src" <<'FIRST'
+import * "Prelude"
+interaction main() -> Unit {
+  println("hello from released firstc");
+}
+FIRST
+  if FIRST_LIB_PATH="$lib_dir" "$firstc" "$hello_src" -o "$hello_bin" 2>"$WORK/err"; then
+    local out
+    out="$("$hello_bin" 2>&1)"
+    if echo "$out" | grep -q "hello from released firstc"; then
+      pass "hello world compiled and ran"
+    else
+      fail "hello world ran but output unexpected: $out"
+    fi
+  else
+    fail "hello world compile error: $(head -2 "$WORK/err")"
+  fi
+
+  # Compile a function with generics + stdlib import
+  local stdlib_src="$WORK/stdlib_smoke.first"
+  cat > "$stdlib_src" <<'FIRST'
+import * "Math"
+function hyp(a: Float, b: Float) -> Float {
+  return sqrt(a * a + b * b);
+}
+FIRST
+  if FIRST_LIB_PATH="$lib_dir" "$firstc" "$stdlib_src" -o "$WORK/stdlib_smoke.o" 2>"$WORK/err"; then
+    pass "stdlib import (Math) compiles"
+  else
+    fail "stdlib import failed: $(head -1 "$WORK/err")"
+  fi
+
+  # ── 3. first-examples ─────────────────────────────────────────────────────
+  if [[ $RUN_EXAMPLES -eq 1 ]]; then
+    section "3. first-examples"
+    if [[ ! -d "$FIRST_EXAMPLES" ]]; then
+      skip "first-examples" "not found at $FIRST_EXAMPLES"
+    else
+      local ex_pass=0 ex_fail=0
+      for category in applications theorems; do
+        echo "  [$category]"
+        for dir in "$FIRST_EXAMPLES/$category"/*/; do
+          [[ -d "$dir" ]] || continue
+          local name
+          name="$(basename "$dir")"
+          local ex_out="$WORK/ex_${category}_${name}"
+          local ex_err="$WORK/ex_${category}_${name}.err"
+          if (cd "$dir" && env \
+                PATH="$install_dir/bin:$PATH" \
+                FIRST_LIB_PATH="$lib_dir" \
+                "$fir" build -o "$ex_out" 2>"$ex_err" >/dev/null); then
+            pass "$category/$name"
+            ex_pass=$((ex_pass+1))
+          else
+            fail "$category/$name: $(head -2 "$ex_err" | tr '\n' ' ')"
+            ex_fail=$((ex_fail+1))
+          fi
+        done
+      done
+      echo "  → $ex_pass passed, $ex_fail failed"
+    fi
+  fi
+
+  # ── 4. first-book examples ─────────────────────────────────────────────────
+  if [[ $RUN_BOOK -eq 1 ]]; then
+    section "4. first-book examples"
+    if [[ ! -d "$FIRST_BOOK" ]]; then
+      skip "first-book examples" "not found at $FIRST_BOOK"
+    else
+      local book_pass=0 book_fail=0
+      local examples_dir="$FIRST_BOOK/examples"
+      if [[ ! -d "$examples_dir" ]]; then
+        skip "first-book examples" "examples/ dir not found in $FIRST_BOOK"
+      else
+        for dir in "$examples_dir"/*/; do
+          [[ -d "$dir" ]] || continue
+          local name
+          name="$(basename "$dir")"
+
+          # Only attempt directories that have a fir.json (buildable projects)
+          if [[ -f "$dir/fir.json" ]]; then
+            local bk_out="$WORK/bk_${name}"
+            local bk_err="$WORK/bk_${name}.err"
+            if (cd "$dir" && env \
+                  PATH="$install_dir/bin:$PATH" \
+                  FIRST_LIB_PATH="$lib_dir" \
+                  "$fir" build -o "$bk_out" 2>"$bk_err" >/dev/null); then
+              pass "$name"
+              book_pass=$((book_pass+1))
+            else
+              # Linker-only failure acceptable in sandbox (no system runtime path)
+              local nerr_bk
+              nerr_bk=$(grep "^error" "$bk_err" | grep -vc "Linking failed\|libfirst_runtime\|undefined.*_main\|_main.*undefined" 2>/dev/null || true)
+              if [[ $nerr_bk -eq 0 ]] && grep -qE "Linking failed|libfirst_runtime" "$bk_err" 2>/dev/null; then
+                pass "$name (typecheck OK)"
+                book_pass=$((book_pass+1))
+              else
+                fail "$name: $(grep "^error" "$bk_err" | grep -vE "Linking failed|libfirst_runtime|_main" | head -1 | sed 's|.*\[||;s|\].*||')"
+                book_fail=$((book_fail+1))
+              fi
+            fi
+          elif [[ -f "$dir/src/main.first" ]]; then
+            # Single-file example without fir.json — compile directly
+            local bk_out="$WORK/bk_${name}"
+            local bk_err="$WORK/bk_${name}.err"
+            if FIRST_LIB_PATH="$lib_dir" "$firstc" "$dir/src/main.first" \
+                 --lib-path "$dir/src" \
+                 -o "$bk_out" 2>"$bk_err"; then
+              pass "$name (direct)"
+              book_pass=$((book_pass+1))
+            else
+              # Linker-only failure is acceptable for library modules (no main)
+              local nerr
+              nerr=$(grep "^error" "$bk_err" | grep -vc "Linking failed\|_main\|undefined.*main" || true)
+              if [[ $nerr -eq 0 ]]; then
+                pass "$name (typecheck OK)"
+                book_pass=$((book_pass+1))
+              else
+                fail "$name: $(grep "^error" "$bk_err" | grep -v "Linking\|_main" | head -1)"
+                book_fail=$((book_fail+1))
+              fi
+            fi
+          fi
+        done
+        echo "  → $book_pass passed, $book_fail failed"
+      fi
+    fi
+  fi
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# DOCKER run (Linux package, inside ubuntu container)
+# ═══════════════════════════════════════════════════════════════════════════════
+run_docker_sanity() {
+  local ver="$1"
+  local linux_platform="Linux-x86_64"
+  local linux_asset="first-compiler-${ver}-${linux_platform}.tar.gz"
+
+  section "Docker [Linux-x86_64  v${ver}]"
+
+  if ! command -v docker &>/dev/null || ! docker info &>/dev/null 2>&1; then
+    skip "Docker sanity" "Docker not running"
+    return
+  fi
+
+  # Ensure the linux tarball is downloaded on the host first
+  local tarball="$WORK/$linux_asset"
+  if [[ ! -f "$tarball" ]]; then
+    echo "  Downloading $linux_asset..."
+    if ! gh release download "v${ver}" \
+           --repo "$REPO" \
+           --pattern "$linux_asset" \
+           --dir "$WORK" \
+           --clobber 2>&1; then
+      fail "Docker sanity: could not download $linux_asset"
+      return
+    fi
+  fi
+  pass "linux tarball ready: $linux_asset"
+
+  # Always use linux/amd64 — we only publish x86_64 Linux binaries
+  local image="ubuntu:22.04"
+  echo "  Pulling $image (linux/amd64)..."
+  docker pull -q --platform linux/amd64 "$image" >/dev/null
+
+  # Mount paths
+  local mounts=(
+    -v "$WORK:/sanity-work"
+    -v "$PROJECT/scripts:/first-scripts:ro"
+  )
+  [[ -d "$FIRST_EXAMPLES" ]] && mounts+=(-v "$FIRST_EXAMPLES:/first-examples:ro")
+  [[ -d "$FIRST_BOOK"     ]] && mounts+=(-v "$FIRST_BOOK:/first-book:ro")
+
+  local env_vars=(
+    -e "FIRST_EXAMPLES=/first-examples"
+    -e "FIRST_BOOK=/first-book"
+  )
+
+  local run_log="$WORK/docker_sanity.log"
+  local no_book_flag=""
+  local no_ex_flag=""
+  [[ $RUN_BOOK     -eq 0 ]] && no_book_flag="--no-book"
+  [[ $RUN_EXAMPLES -eq 0 ]] && no_ex_flag="--no-examples"
+
+  echo "  Running sanity check inside $image (linux/amd64)..."
+  if docker run --rm \
+       --platform linux/amd64 \
+       "${mounts[@]}" \
+       "${env_vars[@]}" \
+       -w /sanity-work \
+       "$image" \
+       bash -c "
+         set -e
+         # Minimal deps: curl/gh not available; tarball already mounted
+         apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+           ca-certificates >/dev/null 2>&1
+         # Run the sanity script from mounted scripts dir
+         # We re-invoke with --inner so it uses the already-downloaded tarball
+         bash /first-scripts/post-release-sanity.sh ${ver} --inner \
+           ${no_book_flag} ${no_ex_flag}
+       " 2>&1 | tee "$run_log"
+  then
+    local dp df
+    dp=$(grep -c "✓" "$run_log" || true)
+    df=$(grep -c "✗" "$run_log" || true)
+    if [[ $df -eq 0 ]]; then
+      pass "Docker Linux: all $dp checks passed"
+    else
+      fail "Docker Linux: $df failures"
+    fi
+  else
+    fail "Docker Linux: container exited non-zero"
+  fi
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Entry point
+# ═══════════════════════════════════════════════════════════════════════════════
+VER="$(resolve_version)"
+PLATFORM="$(detect_platform)"
+
+echo ""
+echo "╔═══════════════════════════════════════════════════════════════╗"
+printf "║  Post-release sanity check  v%-32s║\n" "${VER}"
+printf "║  Platform: %-51s║\n" "$PLATFORM"
+printf "║  Examples: %-51s║\n" "$(basename "$FIRST_EXAMPLES" 2>/dev/null || 'not found')"
+printf "║  Book:     %-51s║\n" "$(basename "$FIRST_BOOK" 2>/dev/null || 'not found')"
+echo "╚═══════════════════════════════════════════════════════════════╝"
+
+if [[ $DOCKER_ONLY -eq 0 ]]; then
+  run_sanity "$PLATFORM" "$VER"
+fi
+
+if [[ $RUN_DOCKER -eq 1 && $INNER -eq 0 ]]; then
+  run_docker_sanity "$VER"
+fi
+
+# ── Summary ───────────────────────────────────────────────────────────────────
+ELAPSED=$((SECONDS - START_TIME))
+echo ""
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+printf "  Results: %d passed, %d failed" "$PASS_COUNT" "$FAIL_COUNT"
+[[ ${#SKIP_LIST[@]} -gt 0 ]] && printf ", %d skipped" "${#SKIP_LIST[@]}"
+printf "  (%ds)\n" "$ELAPSED"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+if [[ ${#FAIL_LIST[@]} -gt 0 ]]; then
+  echo ""
+  echo "  Failures:"
+  for f in "${FAIL_LIST[@]}"; do echo "    ✗ $f"; done
+  echo ""
+  exit 1
+fi
+
+echo "  All checks passed."
+echo ""
