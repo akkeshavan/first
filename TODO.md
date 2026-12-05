@@ -4,6 +4,18 @@
 
 ## 1. Compiler Bug Fixes (must ship)
 
+All five bugs below verified against v0.5.7.
+
+- [ ] **Record field access through named type aliases** *(verified v0.5.7)* — `let x = f()` where `f() -> MyRecord` loses record type info; `x.field` → "record type information not available". Workaround: `let x: MyRecord = f()`. Fix: `let`-binding inference should preserve the aliased record type through to field-access resolution.
+
+- [ ] **Result<T,E> match arm type inference** *(verified v0.5.7)* — when both arms return a `Result`, the second arm fails: "Match case body type mismatch". Workaround: extract each arm into a typed helper function so the return type is pinned. Fix: type-checker should unify both arms against the declared return type.
+
+- [ ] **Generic Prelude specialisation — linker error** *(verified v0.5.7)* — calling `andThen` (or any generic Prelude HOF) → `Undefined symbols: _andThen`. Workaround: write a local monomorphic wrapper. Fix: compiler must emit a specialised copy of the generic function at each call site.
+
+- [ ] **Vec transitive linking — linker error** *(verified v0.5.7)* — `vecConcat` → `Undefined symbols: _vecConcat`; `safeGet` similarly. Root cause: `vecConcat` calls `concat` from Array.first which isn't transitively linked. Workaround: use `vzip`, direct indexing, `arrayLength`. Fix: include transitive stdlib deps in the link step.
+
+- [ ] **`interaction` not usable as parameter type** *(verified v0.5.7)* — `interaction foo(f: interaction() -> Unit)` → "Syntax error: expected type". No workaround. Fix: parser should accept `interaction(T) -> U` as a first-class type in parameter positions.
+
 - [x] **Multi-module linking** — fixed; external symbol declarations now correctly emitted
 - [x] **Closure capture** — `closureVarNames_` set tracks lambda-bound variables; `visitFunctionCallExpr` routes to `invokeClosure`
 - [x] **`select` is stubbed** — fixed: `first_channel_select` runtime with blocking condvar; IR generator emits channel-array + switch dispatch
