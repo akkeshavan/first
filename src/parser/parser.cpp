@@ -549,7 +549,30 @@
         break;
     }
     default: {
-        // Optional: derive(ToString, Eq, Ord) followed by type declaration
+        // @derive(Eq, Ord) type ... — attribute-style derive syntax (Lean 4 style).
+        if (current().kind == TokenKind::At) {
+            const Token& nextTok = tokens_.lookahead(1);
+            if (nextTok.kind == TokenKind::Identifier && nextTok.lexeme == "derive") {
+                advance(); // consume '@'
+                advance(); // consume 'derive'
+                std::vector<std::string> derived;
+                if (expect(TokenKind::LParen, "expected '(' after '@derive'")) {
+                    while (current().kind == TokenKind::Identifier) {
+                        derived.push_back(current().lexeme);
+                        advance();
+                        if (!match(TokenKind::Comma)) break;
+                    }
+                    expect(TokenKind::RParen, "expected ')' after derive list");
+                }
+                if (current().kind == TokenKind::KwType) {
+                    parseTypeDecl(program, derived);
+                    break;
+                }
+                reportSyntaxError("expected 'type' after '@derive(...)'");
+                break;
+            }
+        }
+        // derive(ToString, Eq, Ord) type ... — legacy derive syntax.
         if (current().kind == TokenKind::Identifier && current().lexeme == "derive") {
             const Token& next = tokens_.lookahead(1);
             if (next.kind == TokenKind::LParen) {
@@ -743,19 +766,42 @@
      // export total function ...
      expect(TokenKind::KwExport, "expected 'export'");
      bool exportIsTotal = false;
-     // Allow @[attr] after 'export': export @[simp] theorem ...
+     // Handle @ attributes after 'export': @[simp] or @derive(...)
      if (current().kind == TokenKind::At) {
-         advance(); // '@'
-         if (current().kind == TokenKind::LBracket) {
-             advance(); // '['
-             while (current().kind != TokenKind::RBracket &&
-                    current().kind != TokenKind::EndOfFile) {
-                 if (current().kind == TokenKind::Identifier)
-                     pendingAttrs_.push_back(current().lexeme);
-                 advance();
-                 if (current().kind == TokenKind::Comma) advance();
+         const Token& atNext = tokens_.lookahead(1);
+         if (atNext.kind == TokenKind::Identifier && atNext.lexeme == "derive") {
+             // @derive(Eq, Ord) type ... — attribute-style derive annotation.
+             advance(); // consume '@'
+             advance(); // consume 'derive'
+             std::vector<std::string> derived;
+             if (expect(TokenKind::LParen, "expected '(' after '@derive'")) {
+                 while (current().kind == TokenKind::Identifier) {
+                     derived.push_back(current().lexeme);
+                     advance();
+                     if (!match(TokenKind::Comma)) break;
+                 }
+                 expect(TokenKind::RParen, "expected ')' after derive list");
              }
-             if (current().kind == TokenKind::RBracket) advance();
+             if (current().kind == TokenKind::KwType) {
+                 parseTypeDecl(program, derived, /*isExported=*/true);
+             } else {
+                 reportSyntaxError("expected 'type' after 'export @derive(...)'");
+             }
+             return;
+         } else {
+             // @[attr] — Lean 4 style bracket attribute.
+             advance(); // '@'
+             if (current().kind == TokenKind::LBracket) {
+                 advance(); // '['
+                 while (current().kind != TokenKind::RBracket &&
+                        current().kind != TokenKind::EndOfFile) {
+                     if (current().kind == TokenKind::Identifier)
+                         pendingAttrs_.push_back(current().lexeme);
+                     advance();
+                     if (current().kind == TokenKind::Comma) advance();
+                 }
+                 if (current().kind == TokenKind::RBracket) advance();
+             }
          }
      }
      if (current().kind == TokenKind::Identifier && current().lexeme == "total") {

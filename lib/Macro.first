@@ -4,6 +4,38 @@
 // Macro bodies are evaluated by the MacroExpander interpreter; they
 // receive arguments as `Syntax` values and must return a `Syntax` value
 // that is spliced back at the call site before type-checking.
+//
+// ── SNode tag reference ─────────────────────────────────────────────────────
+//
+// SNode(tag, children) encodes composite AST nodes.  The first argument is a
+// string tag that names the node kind; children are the sub-nodes.
+//
+//  tag              children (in order)         meaning
+//  ───────────────  ──────────────────────────  ───────────────────────────
+//  "call"           [callee: SAtom, args...]     function call
+//  "binary"         [op: SAtom, lhs, rhs]        binary expression (op = "+", "-", "*", "/", "%",
+//                                                   "==", "!=", "<", "<=", ">", ">=",
+//                                                   "&&", "||", "++")
+//  "unary"          [op: SAtom, operand]          unary expression (op = "-", "!")
+//  "if"             [cond, then, else]            if-expression
+//  "match"          [scrutinee, arm...]           match-expression
+//  "arm"            [pattern, body]               one match arm
+//  "let"            [name: SAtom, value]          let binding
+//  "var"            [name: SAtom, value]          mutable var binding
+//  "assign"         [name: SAtom, value]          assignment statement
+//  "return"         [value]                       return statement
+//  "block"          [stmt...]                     block expression
+//  "lambda"         [params: SList, body]         anonymous function
+//  "field"          [receiver, field: SAtom]      field access
+//  "index"          [array, index]                array index
+//  "array"          [elem...]                     array literal
+//  "record"         [field-entry...]              record literal
+//  "field_entry"    [name: SAtom, value]          one record field
+//  "type_ann"       [expr, type: SAtom]           type annotation
+//
+// Use `nodeTag(s)` and `nodeChildren(s)` to destructure an SNode value.
+// Use `isSNode(s)` to test whether a Syntax value is a node.
+module Macro;
 
 export type Syntax =
     | SAtom(String)             // an identifier or keyword atom
@@ -11,4 +43,9 @@ export type Syntax =
     | SStr(String)              // a string literal
     | SBool(Bool)               // a boolean literal
     | SList(Array<Syntax>)      // a list / argument group of syntax nodes
-    | SNode(String, Array<Syntax>); // a tagged composite node (call, if, block, op, …)
+    | SNode(String, Array<Syntax>); // a tagged composite node (see tag reference above)
+
+// double($x) — expands to $x + $x.  Exported for cross-module macro use.
+export macro double($x) -> Syntax {
+  return quote { $x + $x };
+}

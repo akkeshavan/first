@@ -369,3 +369,7 @@ fail typecheck fail_univ_level_mismatch
 
 pass typecheck macro_basic
 pass typecheck macro_node
+pass typecheck macro_cross_module
+pass typecheck macro_gensym
+pass typecheck macro_in_interaction
+pass typecheck derive_attribute

@@ -1,0 +1,12 @@
+// gensym(base) generates a unique identifier SAtom each time it's called.
+// This test verifies it's callable and produces a string we can return.
+
+macro get_fresh_name($x) -> Syntax {
+  let fresh = gensym("g");
+  // Return the generated name as a string literal so it typechecks.
+  return SStr(atomName(fresh));
+}
+
+export function f() -> String {
+  return get_fresh_name(0);
+}

@@ -280,6 +280,8 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
         // 3.0: Macro expansion — runs before type checking, expands macro call sites.
         {
             macro::MacroExpander macroExpander(*errorReporter_);
+            if (moduleResolverPtr)
+                macroExpander.setModuleResolver(moduleResolverPtr);
             macroExpander.expand(ast_.get());
             if (errorReporter_->hasErrors()) return false;
         }

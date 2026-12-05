@@ -1,0 +1,11 @@
+// @derive(...) attribute syntax — Lean 4 style, equivalent to derive(...) type.
+
+@derive(ToString) type Color =
+    | Red
+    | Green
+    | Blue;
+
+export @derive(Eq, Ord) type Priority =
+    | Low
+    | Medium
+    | High;

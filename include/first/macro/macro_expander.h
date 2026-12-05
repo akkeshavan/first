@@ -4,6 +4,7 @@
 #include "first/ast/expressions.h"
 #include "first/ast/statements.h"
 #include "first/error_reporter.h"
+#include "first/semantic/module_resolver.h"
 #include <map>
 #include <memory>
 #include <string>
@@ -53,11 +54,15 @@ class MacroExpander {
 public:
     MacroExpander(first::ErrorReporter& reporter);
 
+    // Supply the module resolver so exported macros from imported modules are visible.
+    void setModuleResolver(semantic::ModuleResolver* resolver) { moduleResolver_ = resolver; }
+
     // Run macro expansion on the entire program in-place (before type-checking).
     void expand(ast::Program* program);
 
 private:
     first::ErrorReporter& reporter_;
+    semantic::ModuleResolver* moduleResolver_ = nullptr;
     std::map<std::string, ast::MacroDecl*> macros_;
     int gensymCounter_ = 0;
     int evalDepth_ = 0;

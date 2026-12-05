@@ -74,8 +74,19 @@ std::string MacroExpander::gensym(const std::string& base) {
 void MacroExpander::expand(ast::Program* program) {
     if (!program) return;
 
-    // Collect all macro declarations (including from imported modules — here
-    // we only have the current program; cross-module macros are future work).
+    // Collect exported macros from imported modules first (lower priority than local).
+    if (moduleResolver_) {
+        for (const auto& modName : moduleResolver_->getLoadedModuleNames()) {
+            ast::Program* modProg = moduleResolver_->getModule(modName);
+            if (!modProg) continue;
+            for (const auto& md : modProg->getMacros()) {
+                if (md && md->isExported())
+                    macros_.emplace(md->getName(), md.get()); // don't overwrite local
+            }
+        }
+    }
+
+    // Collect macros from the current program (overrides any same-named imported macro).
     for (const auto& md : program->getMacros()) {
         if (md) macros_[md->getName()] = md.get();
     }
@@ -697,6 +708,14 @@ InterpreterVal MacroExpander::evalBuiltin(
         auto combined = args[0].arrayVal;
         combined.insert(combined.end(), args[1].arrayVal.begin(), args[1].arrayVal.end());
         return InterpreterVal::makeArray(std::move(combined));
+    }
+
+    // gensym(base) → SAtom with a unique identifier (hygienic name generation)
+    if (name == "gensym") {
+        std::string base = (args.size() == 1 && args[0].tag == InterpreterVal::Tag::String)
+                           ? args[0].strVal : "tmp";
+        auto sn = makeSNode("atom"); sn->strVal = gensym(base);
+        return InterpreterVal::makeSyntax(sn);
     }
 
     // Not a recognized builtin

@@ -1,0 +1,8 @@
+// Cross-module macros: exported macros from an imported module are callable here.
+// `double` is defined in lib/Macro.first and imported via `import * "Macro"`.
+
+import * "Macro"
+
+export function f() -> Int {
+  return double(21);
+}

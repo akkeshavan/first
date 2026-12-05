@@ -1,0 +1,12 @@
+// Macros inside interaction bodies are expanded just like in function bodies.
+
+import * "Prelude"
+
+macro greet($name) -> Syntax {
+  return quote { "Hello, " + $name };
+}
+
+export interaction main() -> Unit {
+  let msg = greet("world");
+  println(msg);
+}
