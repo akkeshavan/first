@@ -1,7 +1,7 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-05 (v0.6.0-dev — macro system: cross-module macros, @derive syntax, gensym, SNode docs, interaction macro expansion; vecConcat + safeGet fixes)  
-**Test suite:** passing (319+ test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
+**Last updated:** 2026-12-05 (v0.6.0-dev — comprehensive test suite expansion: 351 tests covering stdlib, tactics, type system edge cases, advanced patterns, fail cases)  
+**Test suite:** passing (351/351 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.6.0-dev (LLVM backend)  
 **Package manager:** `fir` v0.5.7
 
@@ -65,7 +65,7 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | Monadic operators `>>= >> <$> <*>` | ✅ | App C | — |
 | `intToString`, `floatToString` builtins | ✅ | Ch 4 | `int_to_string` |
 | `regexMatches/Search/Replace/ReplaceAll/Extract` | ✅ | Ch 4 | — |
-| `Char` builtins (`toInt`, `fromInt`, `isAlpha`, …) | ✅ | Ch 4 | — |
+| `Char` builtins (`toInt`, `fromInt`, `isAlpha`, …) | ✅ | Ch 4 | `typesys_char_ops` |
 
 ---
 
@@ -136,8 +136,8 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `norm_num` — numeric literal evaluation | ✅ | Ch 17 | `tactic_norm_num` |
 | **Tier 3 — Automation tactics** | | | |
 | `simp` — rewrite with simp database | ✅ | Ch 17 | `tactic_simp` |
-| `simp only [h]` — targeted rewrite | ✅ | Ch 17 | — |
-| `simp [h]` — simp with extra lemmas | ✅ | Ch 17 | — |
+| `simp only [h]` — targeted rewrite | ✅ | Ch 17 | `tactic_simp_only` |
+| `simp [h]` — simp with extra lemmas | ✅ | Ch 17 | `tactic_simp_import` |
 | `exact h` — close with exact proof term | ✅ | Ch 17 | `tactic_exact` |
 | `assumption` — search context for goal | ✅ | Ch 17 | `tactic_assumption` |
 | `have h : P by { ... }` — intermediate step | ✅ | Ch 17 | `tactic_have` |
@@ -146,7 +146,7 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `intro h` — introduce hypothesis | ✅ | Ch 18 | `tactic_intro` |
 | **Tier 4 — Structural tactics** | | | |
 | `induction x { case C => ... }` | ✅ | Ch 18 | `tactic_induction_nat` |
-| `cases x { case C => ... }` | ✅ | Ch 18 | — |
+| `cases x { case C => ... }` | ✅ | Ch 18 | `tactic_obtain` (via obtain) |
 | `obtain ⟨a, b⟩ := p` | ✅ | Ch 18 | `tactic_obtain` |
 | `use val` — existential witness | ✅ | Ch 18 | `tactic_use` |
 | `apply f` — apply a lemma | ✅ | — | — |
