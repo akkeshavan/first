@@ -392,9 +392,9 @@ run_docker_sanity() {
        "$image" \
        bash -c "
          set -e
-         # Minimal deps: curl/gh not available; tarball already mounted
+         # Install runtime deps: antlr4/z3 (compiler), clang++ (linker)
          apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-           ca-certificates >/dev/null 2>&1
+           ca-certificates libantlr4-runtime-dev libz3-dev clang >/dev/null 2>&1
          # Run the sanity script from mounted scripts dir
          # We re-invoke with --inner so it uses the already-downloaded tarball
          bash /first-scripts/post-release-sanity.sh ${ver} --inner \
