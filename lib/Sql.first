@@ -1,0 +1,75 @@
+// SQLite module for First.
+//
+// COMPILE:
+//   clang -c lib/sql_wrap.c -o lib/sql_wrap.c.o
+//   firstc main.first --link-obj lib/sql_wrap.c.o --link-lib sqlite3 -o myapp
+//
+// QUICK START:
+//   let db = sqlOpen(":memory:");
+//   sqlExec(db, "CREATE TABLE items (id INTEGER, name TEXT)");
+//   sqlExecP(db, "INSERT INTO items VALUES (?,?)", joinP(["1","Widget"]));
+//   let raw = sqlQuery(db, "SELECT id, name FROM items");
+//   println(cell(raw, 0, 1));   -- "Widget"
+//   sqlClose(db);
+
+module Sql;
+import * "Prelude"
+import * "Strings"
+
+// ─── FFI declarations (implemented in sql_wrap.c) ─────────────────────────────
+
+// Open a database file. Returns a handle > 0 on success, 0 on failure.
+export interaction sqlOpen(path: String) -> Int;
+
+export interaction sqlClose(h: Int) -> Unit;
+
+// Execute a statement with no result rows. Returns 1 on success, 0 on failure.
+export interaction sqlExec(h: Int, sql: String) -> Int;
+
+// Execute with ? placeholders. params: pipe-separated values e.g. "Alice|30".
+// Use joinP(array) to build the params string from an Array<String>.
+export interaction sqlExecP(h: Int, sql: String, params: String) -> Int;
+
+// Query returning rows as "col|col\ncol|col" (empty string if no rows).
+export interaction sqlQuery(h: Int, sql: String) -> String;
+
+// Query with ? placeholders. Same row format as sqlQuery.
+export interaction sqlQueryP(h: Int, sql: String, params: String) -> String;
+
+// Row id assigned by the last INSERT on this connection.
+export interaction sqlLastRowId(h: Int) -> Int;
+
+// Most recent error message for this connection.
+export interaction sqlError(h: Int) -> String;
+
+// Parse a decimal string to Int. Returns 0 for non-numeric input.
+export interaction sqlStrToInt(s: String) -> Int;
+
+// Number of rows in a raw result string.
+export interaction sqlRowCount(raw: String) -> Int;
+
+// Get one cell from a raw result: row index i (0-based), column index j (0-based).
+export interaction sqlCellAt(raw: String, i: Int, j: Int) -> String;
+
+// ─── Helpers ───────────────────────────────────────────────────────────────────
+
+// Encode an Array<String> into the pipe-separated param format: ["a","b"] -> "a|b".
+export function joinP(params: Array<String>) -> String {
+    return joinWith(params, "|");
+}
+
+// Number of rows in a raw query result.
+export interaction rowCount(raw: String) -> Int {
+    return sqlRowCount(raw);
+}
+
+// Get a single cell: row i (0-based), column j (0-based).
+// e.g. cell(raw, 0, 1) gives the second column of the first row.
+export interaction cell(raw: String, i: Int, j: Int) -> String {
+    return sqlCellAt(raw, i, j);
+}
+
+// Get one column of one row as an Int (0 for non-numeric values).
+export interaction cellInt(raw: String, i: Int, j: Int) -> Int {
+    return sqlStrToInt(sqlCellAt(raw, i, j));
+}
