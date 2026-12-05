@@ -5384,7 +5384,39 @@ ast::Type* TypeChecker::inferMatch(ast::MatchExpr* expr) {
                             }
                         }
                     }
-                    if (!sameShapeGenerics && !concreteVsGeneric && !genericVsConcrete && !vecVsArray) {
+                    // Complementary concrete/generic args: Ok(v) gives Result<Int,E>, Err(e) gives Result<T,String>.
+                    // Unify by keeping the concrete arg from each side → Result<Int,String>.
+                    bool complementaryMerge = false;
+                    if (!sameShapeGenerics && !concreteVsGeneric && !genericVsConcrete && !vecVsArray
+                            && pRet && pBody
+                            && pRet->getBaseName() == pBody->getBaseName()
+                            && pRet->getTypeArgs().size() == pBody->getTypeArgs().size()) {
+                        std::vector<std::unique_ptr<ast::Type>> unified;
+                        bool ok = true;
+                        for (size_t i = 0; i < pRet->getTypeArgs().size(); ++i) {
+                            ast::Type* ra = pRet->getTypeArgs()[i].get();
+                            ast::Type* ba = pBody->getTypeArgs()[i].get();
+                            if (!ra || !ba) { ok = false; break; }
+                            bool raGeneric = dynamic_cast<ast::GenericType*>(ra) != nullptr;
+                            bool baGeneric = dynamic_cast<ast::GenericType*>(ba) != nullptr;
+                            if (typesEqual(ra, ba)) {
+                                unified.push_back(copyType(ra));
+                            } else if (raGeneric && !baGeneric) {
+                                unified.push_back(copyType(ba));
+                            } else if (!raGeneric && baGeneric) {
+                                unified.push_back(copyType(ra));
+                            } else {
+                                ok = false; break;
+                            }
+                        }
+                        if (ok && unified.size() == pRet->getTypeArgs().size()) {
+                            complementaryMerge = true;
+                            localReturnType = std::make_unique<ast::ParameterizedType>(
+                                returnType->getLocation(), pRet->getBaseName(), std::move(unified));
+                            returnType = localReturnType.get();
+                        }
+                    }
+                    if (!sameShapeGenerics && !concreteVsGeneric && !genericVsConcrete && !vecVsArray && !complementaryMerge) {
                         errorReporter_.error(
                             matchCase->getBody()->getLocation(),
                             "Match case body type mismatch"
