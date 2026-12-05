@@ -39,11 +39,16 @@ public:
     Mutability getMutability() const { return mutability_; }
     Type* getType() const { return type_.get(); }
     Expr* getInitializer() const { return initializer_.get(); }
-    
+    // Set by the type checker for unannotated let bindings so the IR generator can resolve field access
+    void setSynthesizedType(std::unique_ptr<Type> t) { synthesizedType_ = std::move(t); }
+    Type* getSynthesizedType() const { return synthesizedType_.get(); }
+    // Returns the declared type if present, else the synthesized type
+    Type* getEffectiveType() const { return type_ ? type_.get() : synthesizedType_.get(); }
+
     void accept(ASTVisitor& visitor) override {
         visitor.visitVariableDecl(this);
     }
-    
+
     std::string getNodeType() const override { return "VariableDecl"; }
 
 private:
@@ -51,6 +56,7 @@ private:
     Mutability mutability_;
     std::unique_ptr<Type> type_;
     std::unique_ptr<Expr> initializer_;
+    std::unique_ptr<Type> synthesizedType_;
 };
 
 // Return statement

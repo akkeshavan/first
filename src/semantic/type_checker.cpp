@@ -981,6 +981,10 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                 );
                 return;
             }
+            // Store synthesized type back on the AST node so the IR generator can resolve field access
+            // on unannotated let bindings (e.g. `let u = getUser(); u.name`)
+            if (auto synth = copyType(initType))
+                varDecl->setSynthesizedType(std::move(synth));
         } else if (varDecl->getInitializer()) {
             errorReporter_.error(
                 varDecl->getLocation(),
@@ -1618,11 +1622,14 @@ ast::Type* TypeChecker::inferRecordLiteral(ast::RecordLiteralExpr* expr) {
 ast::Type* TypeChecker::inferFieldAccess(ast::FieldAccessExpr* expr) {
     ast::Type* baseType = inferType(expr->getRecord());
     if (!baseType) return nullptr;
-    // Resolve GenericType(typeName) to the type decl's type (e.g. for derived toString param x: Point)
-    if (auto* gen = dynamic_cast<ast::GenericType*>(baseType)) {
+    // Resolve GenericType(typeName) chains through typeDecls_ until we reach a RecordType
+    // (handles multi-level aliases: type A = B; type B = {x:Int} → A.x works)
+    for (int depth = 0; depth < 16; ++depth) {
+        auto* gen = dynamic_cast<ast::GenericType*>(baseType);
+        if (!gen) break;
         auto it = typeDecls_.find(gen->getName());
-        if (it != typeDecls_.end() && it->second)
-            baseType = it->second;
+        if (it == typeDecls_.end() || !it->second) break;
+        baseType = it->second;
     }
     auto* recType = dynamic_cast<ast::RecordType*>(baseType);
     if (recType) {

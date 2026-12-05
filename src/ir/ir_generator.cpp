@@ -4586,13 +4586,18 @@ llvm::Value* IRGenerator::evaluateFieldAccess(ast::FieldAccessExpr* expr) {
                     }
                 }
             }
-            if (vd && vd->getType()) {
-                ast::Type* varTy = vd->getType();
+            if (vd && vd->getEffectiveType()) {
+                ast::Type* varTy = vd->getEffectiveType();
                 if (auto* rt = dynamic_cast<ast::RecordType*>(varTy)) recType = rt;
                 else if (auto* gen = dynamic_cast<ast::GenericType*>(varTy)) {
-                    auto tit = typeDeclsMap_.find(gen->getName());
-                    if (tit != typeDeclsMap_.end() && tit->second)
+                    // Walk the alias chain until we reach a RecordType
+                    for (int d = 0; d < 16 && gen; ++d) {
+                        auto tit = typeDeclsMap_.find(gen->getName());
+                        if (tit == typeDeclsMap_.end() || !tit->second) break;
                         recType = dynamic_cast<ast::RecordType*>(tit->second);
+                        if (recType) break;
+                        gen = dynamic_cast<ast::GenericType*>(tit->second);
+                    }
                 }
             }
         }
