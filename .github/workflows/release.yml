@@ -70,10 +70,15 @@ jobs:
           else
             LLVM_FLAG="-DLLVM_DIR=${LLVM_DIR}"
           fi
+          DEPLOY_FLAG=""
+          if [[ "${{ matrix.os }}" == macos* ]]; then
+            DEPLOY_FLAG="-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0"
+          fi
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
             $LLVM_FLAG \
             ${{ matrix.cmake_arch_flag }} \
+            $DEPLOY_FLAG \
             -DBUILD_TESTS=ON \
             -DBUILD_EXAMPLES=OFF
 

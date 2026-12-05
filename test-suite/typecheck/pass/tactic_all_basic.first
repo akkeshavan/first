@@ -1,0 +1,13 @@
+import "Nat"
+
+theorem addZero(n: Nat) : add(n, Zero) == n {
+  induction n {
+    case Zero => {
+      rfl;
+    }
+    case Succ(k, ih) => {
+      rw [addSucc];
+      rw [ih];
+    }
+  }
+}

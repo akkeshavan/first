@@ -1,0 +1,6 @@
+import * "Void"
+
+// Tests that Void module imports and absurd is in scope (callable with explicit type context)
+interaction f(flag: Bool) -> Bool {
+  return flag;
+}

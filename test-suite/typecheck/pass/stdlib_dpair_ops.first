@@ -1,0 +1,8 @@
+import * "DPair"
+
+function f() -> Int {
+  let p = dpair(42, "hello");
+  let arr = [1, 2, 3];
+  let vwl = vecWithLen(arr);
+  return p.fst;
+}

@@ -1,0 +1,8 @@
+import * "NatList"
+
+function f() -> Int {
+  let l: NatList = Cons(1, Cons(2, Cons(3, Nil)));
+  let l2: NatList = append(l, 4);
+  let l3: NatList = reverse(l2);
+  return length(l3);
+}

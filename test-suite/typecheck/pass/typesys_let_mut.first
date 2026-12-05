@@ -1,0 +1,6 @@
+interaction f() -> Int {
+  let mut x: Int = 0;
+  x = x + 1;
+  x = x + 1;
+  return x;
+}

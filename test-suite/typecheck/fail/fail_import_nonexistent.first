@@ -1,0 +1,2 @@
+import * "NonExistentModule"
+function f() -> Int { return 0; }

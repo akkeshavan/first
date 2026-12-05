@@ -5,22 +5,22 @@ export type NatList = Nil | Cons(Int, NatList);
 
 export function length(l: NatList) -> Int {
   return match l {
-    case Nil => 0
-    case Cons(_, rest) => 1 + length(rest)
+    Nil => 0,
+    Cons(_, rest) => 1 + length(rest)
   };
 }
 
 export function append(l: NatList, x: Int) -> NatList {
   return match l {
-    case Nil => Cons(x, Nil)
-    case Cons(h, t) => Cons(h, append(t, x))
+    Nil => Cons(x, Nil),
+    Cons(h, t) => Cons(h, append(t, x))
   };
 }
 
 export function reverseHelper(l: NatList, acc: NatList) -> NatList {
   return match l {
-    case Nil => acc
-    case Cons(h, t) => reverseHelper(t, Cons(h, acc))
+    Nil => acc,
+    Cons(h, t) => reverseHelper(t, Cons(h, acc))
   };
 }
 

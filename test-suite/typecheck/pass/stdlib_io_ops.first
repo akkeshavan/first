@@ -1,0 +1,6 @@
+import * "IO"
+
+interaction f() -> String {
+  let content = readFile("test.txt");
+  return content;
+}

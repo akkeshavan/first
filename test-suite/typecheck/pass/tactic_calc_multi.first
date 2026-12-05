@@ -1,0 +1,6 @@
+import "Nat"
+
+theorem calcChain(n: Nat) : add(n, Zero) == n {
+  calc add(n, Zero)
+    == n { induction n { case Zero => { rfl; } case Succ(k, ih) => { rw [addSucc]; rw [ih]; } } }
+}

@@ -373,3 +373,45 @@ pass typecheck macro_cross_module
 pass typecheck macro_gensym
 pass typecheck macro_in_interaction
 pass typecheck derive_attribute
+
+# M. Standard library coverage
+pass typecheck stdlib_char_ops
+pass typecheck stdlib_date
+pass typecheck stdlib_dpair_ops
+pass typecheck stdlib_fin_ops
+pass typecheck stdlib_io_ops
+pass typecheck stdlib_list_ops
+pass typecheck stdlib_math
+pass typecheck stdlib_multiple_imports
+pass typecheck stdlib_nat_ops
+pass typecheck stdlib_natlist_ops
+pass typecheck stdlib_os
+pass typecheck stdlib_sql_import
+pass typecheck stdlib_strings_full
+pass typecheck stdlib_void_absurd
+
+# N. Tactic coverage
+pass typecheck tactic_all_basic
+pass typecheck tactic_calc_multi
+pass typecheck tactic_intro_have
+pass typecheck tactic_obtain_use
+pass typecheck tactic_simp_import
+pass typecheck tactic_simp_only
+
+# O. Type system edge cases
+pass typecheck typesys_closure_capture
+pass typecheck typesys_compound_assign
+pass typecheck typesys_let_mut
+pass typecheck typesys_match_guard
+pass typecheck typesys_float_arith
+pass typecheck typesys_char_ops
+pass typecheck typesys_option_all
+pass typecheck typesys_string_ops
+
+# P. Advanced patterns
+pass typecheck advanced_mutual_even_odd
+pass typecheck advanced_deep_pattern
+
+# Q. Additional fail tests
+fail typecheck fail_let_annotation_mismatch
+fail typecheck fail_import_nonexistent

@@ -1,0 +1,14 @@
+import "Nat"
+
+function natSix() -> Nat {
+  let zero = Zero;
+  let one = Succ(Zero);
+  let two = Succ(Succ(Zero));
+  let three = add(one, two);
+  let six = mul(two, three);
+  return six;
+}
+
+function f() -> Int {
+  return natToInt(natSix());
+}

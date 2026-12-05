@@ -1,0 +1,10 @@
+function charTest() -> Bool {
+  let c = 'A';
+  let n = toInt(c);
+  let d = fromInt(66);
+  let alpha = isAlpha(c);
+  let digit = isDigit('5');
+  let upper = isUpper(c);
+  let lower = isLower('z');
+  return alpha;
+}

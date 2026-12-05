@@ -1,0 +1,9 @@
+function makeAdder(n: Int) -> function(Int) -> Int {
+  return function(x: Int) -> Int { return x + n; };
+}
+
+function f() -> Int {
+  let add5 = makeAdder(5);
+  let add10 = makeAdder(10);
+  return add5(3) + add10(2);
+}

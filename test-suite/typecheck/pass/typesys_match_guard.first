@@ -1,0 +1,15 @@
+function classify(x: Int) -> String {
+  return match x {
+    n when n < 0 => "negative",
+    0 => "zero",
+    _ => "positive"
+  };
+}
+
+function categorize(x: Int) -> String {
+  return match x {
+    n when n < 10 => "small",
+    n when n < 100 => "medium",
+    _ => "large"
+  };
+}

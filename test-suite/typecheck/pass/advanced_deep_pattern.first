@@ -1,0 +1,16 @@
+type Tree = Leaf | Node(Tree, Int, Tree)
+
+function depth(t: Tree) -> Int {
+  return match t {
+    Leaf => 0,
+    Node(Leaf, _, Leaf) => 1,
+    Node(left, _, right) => 1 + depth(left) + depth(right)
+  };
+}
+
+function sumTree(t: Tree) -> Int {
+  return match t {
+    Leaf => 0,
+    Node(left, v, right) => sumTree(left) + v + sumTree(right)
+  };
+}

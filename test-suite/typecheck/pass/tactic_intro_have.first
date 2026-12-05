@@ -1,0 +1,5 @@
+theorem introHave(p: Bool, q: Bool) : p == p {
+  intro h;
+  have hp: p == p = rfl;
+  exact hp;
+}

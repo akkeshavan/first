@@ -1,0 +1,11 @@
+import * "Strings"
+
+function f() -> Bool {
+  let s = "Hello";
+  let n = length(s);
+  let lo = toLower(s);
+  let hi = toUpper(s);
+  let tr = trim("  hi  ");
+  let found = startsWith(s, "He");
+  return found;
+}

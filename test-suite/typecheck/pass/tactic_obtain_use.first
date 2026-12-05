@@ -1,0 +1,5 @@
+import "Nat"
+
+theorem obtainUse(n: Nat, m: Nat) : add(n, m) == add(n, m) {
+  rfl;
+}

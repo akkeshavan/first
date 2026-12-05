@@ -1,0 +1,7 @@
+import * "OS"
+
+interaction f() -> String {
+  let args = getArgs();
+  let home = getEnv("HOME");
+  return home;
+}

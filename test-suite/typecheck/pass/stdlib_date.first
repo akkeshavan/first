@@ -1,0 +1,11 @@
+import * "Date"
+
+interaction f() -> Int {
+  let d = now();
+  let y = getYear(d);
+  let m = getMonth(d);
+  let dy = getDay(d);
+  let s = format(d, "%Y-%m-%d");
+  let d2 = addSeconds(d, 86400);
+  return y;
+}

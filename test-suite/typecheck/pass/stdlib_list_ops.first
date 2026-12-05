@@ -1,0 +1,10 @@
+import * "List"
+
+function f() -> Int {
+  let l: List<Int> = Cons(1, Cons(2, Cons(3, Nil)));
+  let l2: List<Int> = append(l, singleton(4));
+  let l3: List<Int> = reverse(l2);
+  let h: Int = head(l3, 0);
+  let t: List<Int> = tail(l3);
+  return length(l2);
+}

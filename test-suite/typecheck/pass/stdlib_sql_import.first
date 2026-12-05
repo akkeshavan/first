@@ -1,0 +1,10 @@
+import * "Prelude"
+import * "Sql"
+
+interaction queryDB() -> Int {
+  let db = sqlOpen(":memory:");
+  let r = sqlExec(db, "CREATE TABLE t (id INTEGER)");
+  let res = sqlQuery(db, "SELECT id FROM t");
+  sqlClose(db);
+  return r;
+}

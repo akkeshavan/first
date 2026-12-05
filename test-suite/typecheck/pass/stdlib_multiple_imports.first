@@ -1,0 +1,14 @@
+import * "Prelude"
+import * "Array"
+import * "Math"
+import * "Strings"
+import * "HashMap"
+
+function f() -> Int {
+  let arr = [1.0, 4.0, 9.0];
+  let roots = map(arr, function(x: Float) -> Float { return sqrt(x); });
+  let s = "hello";
+  let up = toUpper(s);
+  let m: HashMap<String, Int> = hashmapNew();
+  return arrayLength(roots);
+}

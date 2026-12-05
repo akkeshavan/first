@@ -1,0 +1,16 @@
+function circleArea(r: Float) -> Float {
+  let pi = 3.14159;
+  return pi * r * r;
+}
+
+function clampF(val: Float, lo: Float, hi: Float) -> Float {
+  return if (val < lo) { lo } else { if (val > hi) { hi } else { val } };
+}
+
+function lerp(a: Float, b: Float, t: Float) -> Float {
+  return a + t * (b - a);
+}
+
+function absF(x: Float) -> Float {
+  return if (x < 0.0) { 0.0 - x } else { x };
+}

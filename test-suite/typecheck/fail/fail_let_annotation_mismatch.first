@@ -1,0 +1,4 @@
+function f() -> Int {
+  let x: String = 42;
+  return 0;
+}

@@ -1,0 +1,13 @@
+import * "Strings"
+
+function f() -> Bool {
+  let s = "Hello, World!";
+  let n = length(s);
+  let lo = toLower(s);
+  let up = toUpper(s);
+  let tr = trim("  hi  ");
+  let sw = startsWith(s, "Hello");
+  let ew = endsWith(s, "World!");
+  let sub = substring(s, 0, 5);
+  return sw && ew;
+}

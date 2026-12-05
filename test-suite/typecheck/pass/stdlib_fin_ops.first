@@ -1,0 +1,8 @@
+import * "Fin"
+
+function f() -> Int {
+  let i = mkFin(2, 5);
+  let zero = finZero();
+  let n = finToNat(zero);
+  return n;
+}

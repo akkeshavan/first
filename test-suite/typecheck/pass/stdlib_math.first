@@ -1,0 +1,13 @@
+import * "Math"
+
+function f() -> Float {
+  let x = sqrt(2.0);
+  let y = sin(pi());
+  let z = exp(1.0);
+  let w = log(e());
+  let m = max(1.5, 2.5);
+  let n = floor(3.7);
+  let p = ceil(2.1);
+  let q = abs(-1.5);
+  return m;
+}

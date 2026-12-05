@@ -1,0 +1,10 @@
+import * "Prelude"
+function f() -> Int {
+  let s = "Hello, World!";
+  let n = strLength(s);
+  let lo = strToLower(s);
+  let hi = strToUpper(s);
+  let tr = strTrim("  hi  ");
+  let sub = strSlice(s, 0, 5);
+  return n;
+}
