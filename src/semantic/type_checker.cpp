@@ -3418,26 +3418,54 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                     if (params.size() != argTypes.size()) continue;
                     // Infer generic type args from param/arg pairs so return type is concrete (e.g. some(42) -> Option<Int>).
                     std::map<std::string, ast::Type*> subst;
+                    // Recursive helper: extract GenericType bindings by matching param type shape against arg type.
+                    // Uses "concrete wins": if two args provide bindings for the same type variable,
+                    // a concrete type (non-GenericType) wins over a generic placeholder.
+                    std::function<void(ast::Type*, ast::Type*)> extractSubst;
+                    extractSubst = [&](ast::Type* pt, ast::Type* at) {
+                        if (!pt || !at) return;
+                        // T -> at
+                        if (auto* gen = dynamic_cast<ast::GenericType*>(pt)) {
+                            auto existing = subst.find(gen->getName());
+                            if (existing == subst.end()) {
+                                subst[gen->getName()] = at;
+                            } else {
+                                // Overwrite a generic placeholder with a concrete type
+                                bool existingIsGeneric = dynamic_cast<ast::GenericType*>(existing->second) != nullptr;
+                                bool newIsConcrete = dynamic_cast<ast::GenericType*>(at) == nullptr;
+                                if (existingIsGeneric && newIsConcrete)
+                                    existing->second = at;
+                            }
+                            return;
+                        }
+                        // Foo<T, U, ...> -> Foo<A, B, ...>
+                        auto* pParam = dynamic_cast<ast::ParameterizedType*>(pt);
+                        auto* pArg   = dynamic_cast<ast::ParameterizedType*>(at);
+                        if (pParam && pArg && pParam->getBaseName() == pArg->getBaseName()) {
+                            const auto& pa = pParam->getTypeArgs();
+                            const auto& aa = pArg->getTypeArgs();
+                            if (pa.size() == aa.size())
+                                for (size_t j = 0; j < pa.size(); ++j)
+                                    extractSubst(pa[j].get(), aa[j].get());
+                            return;
+                        }
+                        // function(T1,...) -> R1 vs function(A1,...) -> R2
+                        auto* fParam = dynamic_cast<ast::FunctionType*>(pt);
+                        auto* fArg   = dynamic_cast<ast::FunctionType*>(at);
+                        if (fParam && fArg) {
+                            const auto& pp = fParam->getParamTypes();
+                            const auto& ap = fArg->getParamTypes();
+                            if (pp.size() == ap.size())
+                                for (size_t j = 0; j < pp.size(); ++j)
+                                    extractSubst(pp[j].get(), ap[j].get());
+                            extractSubst(fParam->getReturnType(), fArg->getReturnType());
+                            return;
+                        }
+                    };
                     for (size_t i = 0; i < params.size(); ++i) {
                         ast::Type* pt = params[i]->getType();
                         ast::Type* at = argTypes[i];
-                        if (!pt || !at) continue;
-                        if (auto* gen = dynamic_cast<ast::GenericType*>(pt))
-                            subst[gen->getName()] = at;
-                        auto* pParam = dynamic_cast<ast::ParameterizedType*>(pt);
-                        auto* pArg = dynamic_cast<ast::ParameterizedType*>(at);
-                        if (pParam && pArg && pParam->getBaseName() == pArg->getBaseName()) {
-                            const auto& paramArgs = pParam->getTypeArgs();
-                            const auto& argArgs = pArg->getTypeArgs();
-                            if (paramArgs.size() == argArgs.size()) {
-                                for (size_t j = 0; j < paramArgs.size(); ++j) {
-                                    if (paramArgs[j] && argArgs[j]) {
-                                        if (auto* g = dynamic_cast<ast::GenericType*>(paramArgs[j].get()))
-                                            subst[g->getName()] = argArgs[j].get();
-                                    }
-                                }
-                            }
-                        }
+                        extractSubst(pt, at);
                     }
                     // Store inferred type args for IR monomorphization (e.g. some(42) -> some_Int).
                     if (!subst.empty() && !f->getGenericParams().empty()) {
