@@ -2487,11 +2487,21 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
                         if (!argType) continue;
                         auto* pParam = dynamic_cast<ast::ParameterizedType*>(paramType);
                         auto* pArg = dynamic_cast<ast::ParameterizedType*>(argType);
-                        if (pParam && pArg && pParam->getBaseName() == pArg->getBaseName() &&
-                            pParam->getTypeArgs().size() == pArg->getTypeArgs().size()) {
-                            for (size_t j = 0; j < pParam->getTypeArgs().size(); ++j) {
-                                if (auto* g = dynamic_cast<ast::GenericType*>(pParam->getTypeArgs()[j].get())) {
-                                    if (pArg->getTypeArgs()[j]) subst[g->getName()] = pArg->getTypeArgs()[j].get();
+                        if (pParam && pArg) {
+                            bool sameBase = pParam->getBaseName() == pArg->getBaseName();
+                            bool crossArrVec = !sameBase &&
+                                ((pParam->getBaseName() == "Array" || pParam->getBaseName() == "Vec") &&
+                                 (pArg->getBaseName() == "Array" || pArg->getBaseName() == "Vec"));
+                            if (sameBase && pParam->getTypeArgs().size() == pArg->getTypeArgs().size()) {
+                                for (size_t j = 0; j < pParam->getTypeArgs().size(); ++j) {
+                                    if (auto* g = dynamic_cast<ast::GenericType*>(pParam->getTypeArgs()[j].get())) {
+                                        if (pArg->getTypeArgs()[j]) subst[g->getName()] = pArg->getTypeArgs()[j].get();
+                                    }
+                                }
+                            } else if (crossArrVec && !pParam->getTypeArgs().empty() && !pArg->getTypeArgs().empty()) {
+                                // Array<T> vs Vec<T, n>: match element type at position 0
+                                if (auto* g = dynamic_cast<ast::GenericType*>(pParam->getTypeArgs()[0].get())) {
+                                    if (pArg->getTypeArgs()[0]) subst[g->getName()] = pArg->getTypeArgs()[0].get();
                                 }
                             }
                         } else if (auto* gParam = dynamic_cast<ast::GenericType*>(paramType)) {
@@ -5065,6 +5075,17 @@ llvm::Value* IRGenerator::evaluateIfExpr(ast::IfExpr* expr) {
     if (resultType->isVoidTy()) {
         return nullptr;
     }
+    // If both branches already terminated with 'ret' (not just 'br'), mergeBB has no
+    // real predecessors. Don't create a PHI with zero predecessors — invalid IR.
+    // Return a phantom value; the caller (ExprStmt) discards it, and the merge block
+    // gets a fallback terminator from generateMonomorphizedBody / visitFunctionDecl.
+    auto branchReturns = [](llvm::BasicBlock* bb) -> bool {
+        if (!bb || bb->empty()) return false;
+        return llvm::isa<llvm::ReturnInst>(bb->getTerminator());
+    };
+    if (branchReturns(thenSourceBB) && branchReturns(elseSourceBB)) {
+        return llvm::ConstantInt::get(context_, llvm::APInt(64, 0));
+    }
     if (resultType != elseType) {
         // Option: else is none() (null); create a proper None value with then type so match works
         if (resultType->isPointerTy() && elseType->isPointerTy() &&
@@ -7372,16 +7393,16 @@ void IRGenerator::generateMonomorphizedBody(ast::FunctionDecl* astFunc,
     emitRefinementChecksForParams(paramPtrs, monoFunc, entryBlock);
 
     llvm::Type* returnType = monoFunc->getReturnType();
-    bool hasReturn = false;
     const auto& bodyStmts = astFunc->getBody();
     for (size_t si = 0; si < bodyStmts.size(); ++si) {
+        // Stop generating once the current block already has a terminator
+        // (e.g., after a return inside an if-expression branch).
+        if (bbHasTerminator(builder_->GetInsertBlock())) break;
         generateStatement(bodyStmts[si].get());
-        if (dynamic_cast<ast::ReturnStmt*>(bodyStmts[si].get())) {
-            hasReturn = true;
-        }
     }
 
-    if (!hasReturn) {
+    // Add fallback return only if the current insertion block has no terminator.
+    if (!bbHasTerminator(builder_->GetInsertBlock())) {
         if (returnType->isVoidTy()) {
             builder_->CreateRetVoid();
         } else {

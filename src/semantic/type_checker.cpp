@@ -3449,6 +3449,15 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                                     extractSubst(pa[j].get(), aa[j].get());
                             return;
                         }
+                        // Vec<T, n> is compatible with Array<T>: match element type only
+                        if (pParam && pArg) {
+                            bool pvIsArr = pParam->getBaseName() == "Array" || pParam->getBaseName() == "Vec";
+                            bool paIsArr = pArg->getBaseName() == "Array" || pArg->getBaseName() == "Vec";
+                            if (pvIsArr && paIsArr && !pParam->getTypeArgs().empty() && !pArg->getTypeArgs().empty()) {
+                                extractSubst(pParam->getTypeArgs()[0].get(), pArg->getTypeArgs()[0].get());
+                                return;
+                            }
+                        }
                         // function(T1,...) -> R1 vs function(A1,...) -> R2
                         auto* fParam = dynamic_cast<ast::FunctionType*>(pt);
                         auto* fArg   = dynamic_cast<ast::FunctionType*>(at);

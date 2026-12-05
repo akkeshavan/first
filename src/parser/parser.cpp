@@ -2214,15 +2214,13 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
      case TokenKind::KwBreak: // reserved; also handled as contextual identifier below
          return parseBreakStmt();
     case TokenKind::KwIf:
-        // if/elseif/else is an expression; parse as expr then require semicolon
+        // if/elseif/else is an expression; trailing ';' is optional so that
+        // imperative style (if (cond) { return x; } else { return y; }) works
+        // without a semicolon after the closing '}'.
         {
             auto expr = parseIfExpr();
             if (!expr) return nullptr;
-            if (current().kind != TokenKind::Semicolon) {
-                reportSyntaxError("expected ';' after if expression");
-                return nullptr;
-            }
-            advance();
+            if (current().kind == TokenKind::Semicolon) advance();
             return std::make_unique<ast::ExprStmt>(expr->getLocation(), std::move(expr));
         }
      case TokenKind::KwSelect:
