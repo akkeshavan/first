@@ -7,15 +7,12 @@
 # What it does:
 #   1. Bump version in CMakeLists.txt, fir.json, homebrew formula, src/main.cpp
 #   2. Commit version bump
-#   3. Push main + tag (e.g. v0.5.4)
+#   3. Push main + tag (e.g. v0.5.4) — triggers GitHub Actions CI
+#   4. Wait for CI to finish (builds all platforms + uploads release artifacts)
+#   5. Download Darwin-arm64 tarball, compute sha256, push Homebrew tap
 #
-# GitHub Actions (.github/workflows/release.yml) then takes over:
-#   - Builds firstc/fir/first-lsp on darwin-arm64, darwin-x86_64,
-#     linux-x86_64, linux-arm64
-#   - Runs compiler unit tests on each platform
-#   - Packages via CPack (tgz, zip, pkg/deb)
-#   - Creates GitHub Release with all artifacts
-#   - Updates Homebrew formula sha256 and commits to main
+# NOTE: CI cannot push the Homebrew tap (akkeshavan/homebrew-first).
+#       Step 5 always runs locally as part of this script.
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -51,7 +48,7 @@ if git rev-parse "v${VERSION}" &>/dev/null; then
 fi
 
 # ── 1. Version bump ──────────────────────────────────────────────────────────
-step "1/3  Bumping version to $VERSION"
+step "1/5  Bumping version to $VERSION"
 
 OLD_VERSION="$(grep -m1 'project(FirstCompiler VERSION' CMakeLists.txt | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
 if [[ "$OLD_VERSION" == "$VERSION" ]]; then
@@ -85,9 +82,71 @@ git push origin "v${VERSION}"
 pass "Pushed main + tag v${VERSION}"
 
 echo ""
-echo "══════════════════════════════════════════════"
 echo "  GitHub Actions is now building all platforms."
+echo "  Waiting for CI… (this takes ~10 minutes)"
 echo ""
-echo "  Watch CI:   https://github.com/akkeshavan/first/actions"
-echo "  Release:    https://github.com/akkeshavan/first/releases/tag/v${VERSION}"
+
+# ── 4. Wait for CI ────────────────────────────────────────────────────────────
+step "4/5  Waiting for CI to finish"
+
+# Give Actions a moment to register the new run from the tag push
+sleep 10
+
+# Find the run triggered by the tag
+RUN_ID=""
+for i in $(seq 1 12); do
+    RUN_ID=$(gh run list --repo akkeshavan/first --workflow=release.yml \
+               --branch "v${VERSION}" --limit 1 --json databaseId \
+               --jq '.[0].databaseId' 2>/dev/null || true)
+    [[ -n "$RUN_ID" && "$RUN_ID" != "null" ]] && break
+    echo "  (waiting for run to appear… ${i}/12)"
+    sleep 15
+done
+
+if [[ -z "$RUN_ID" || "$RUN_ID" == "null" ]]; then
+    fail "Could not find GitHub Actions run for v${VERSION}. Check https://github.com/akkeshavan/first/actions"
+fi
+
+pass "Found run $RUN_ID — watching…"
+gh run watch "$RUN_ID" --repo akkeshavan/first --exit-status 2>&1 | sed 's/^/  /'
+pass "CI passed"
+
+# ── 5. Push Homebrew ──────────────────────────────────────────────────────────
+step "5/5  Updating Homebrew tap (akkeshavan/homebrew-first)"
+
+HB_TMPDIR=$(mktemp -d)
+trap 'rm -rf "$HB_TMPDIR"' EXIT
+
+# Download the Darwin-arm64 tarball from the new release to compute sha256
+TARBALL="first-compiler-${VERSION}-Darwin-arm64.tar.gz"
+echo "  Downloading $TARBALL…"
+gh release download "v${VERSION}" --repo akkeshavan/first \
+    --pattern "$TARBALL" --dir "$HB_TMPDIR"
+SHA256=$(shasum -a 256 "$HB_TMPDIR/$TARBALL" | awk '{print $1}')
+pass "sha256: $SHA256"
+
+# Clone the tap, update the formula, push
+git clone git@github.com:akkeshavan/homebrew-first.git "$HB_TMPDIR/tap" --depth=1 2>&1 | sed 's/^/  /'
+
+FORMULA="$HB_TMPDIR/tap/first-compiler.rb"
+# version line
+sed -i.bak "s/version \"[0-9.]*\"/version \"${VERSION}\"/" "$FORMULA"
+# both url lines
+sed -i.bak "s|releases/download/v[0-9.]*/first-compiler-[0-9.]*-Darwin-arm64\.tar\.gz|releases/download/v${VERSION}/first-compiler-${VERSION}-Darwin-arm64.tar.gz|g" "$FORMULA"
+# both sha256 lines
+sed -i.bak "s/sha256 \"[0-9a-f]*\"/sha256 \"${SHA256}\"/g" "$FORMULA"
+rm -f "${FORMULA}.bak"
+
+cd "$HB_TMPDIR/tap"
+git add first-compiler.rb
+git commit -m "homebrew: update formula to v${VERSION}"
+git push
+pass "Pushed Homebrew tap → v${VERSION}"
+
+echo ""
+echo "══════════════════════════════════════════════"
+echo "  Release v${VERSION} complete."
+echo ""
+echo "  Release:  https://github.com/akkeshavan/first/releases/tag/v${VERSION}"
+echo "  Homebrew: brew upgrade first-compiler  → installs v${VERSION}"
 echo "══════════════════════════════════════════════"
