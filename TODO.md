@@ -19,9 +19,9 @@ Build and test locally before any push or release (`scripts/release.sh 0.6.0`).
 
 - [ ] **`JsonValue` ADT and handle API silently incompatible** *(verified v0.5.7)* — `getField`, `getStr`, `getNum`, `isStr`, etc. are handle-only functions (operate on `Int` handles from `parseJson`). Calling them on a `JsonValue` ADT value (`JsonObject(...)`, `JsonString(...)`) silently returns empty string / 0 / crashes instead of a type error. No workaround beyond using the correct API. Fix: type-checker should reject `getField(v, k)` when `v: JsonValue`; alternatively unify the two APIs.
 
-- [ ] **`floatToInt` missing from stdlib** *(verified v0.5.7, blocker for first-serde)* — no built-in converts `Float` to `Int`. `getNum` returns `Float`; numeric JSON ids can't be used as `Int` without it. Workaround: store ids as strings and use `sqlStrToInt`. Fix: add `floatToInt(x: Float) -> Int` (truncating toward zero) to Prelude as a built-in.
+- [x] **`floatToInt` / `intToFloat` missing from stdlib** *(fixed v0.6.0)* — added `floatToInt(x: Float) -> Int` (truncates toward zero) and `intToFloat(n: Int) -> Float`; type checker, IR gen (`first_float_to_int` / `first_int_to_float`), and runtime all updated.
 
-- [ ] **`boolToString` missing from stdlib** *(verified v0.5.7)* — no `Bool -> String` conversion; `intToString` and `floatToString` exist but `Bool` has no equivalent. Workaround: `if b { "true" } else { "false" }`. Fix: add `boolToString(b: Bool) -> String` to Prelude.
+- [x] **`boolToString` missing from stdlib** *(fixed v0.6.0)* — was already in IR gen and runtime; type checker now recognises it as a built-in alongside `intToString` / `floatToString`.
 
 - [x] **Multi-module linking** — fixed; external symbol declarations now correctly emitted
 - [x] **Closure capture** — `closureVarNames_` set tracks lambda-bound variables; `visitFunctionCallExpr` routes to `invokeClosure`
