@@ -295,7 +295,34 @@ first-serde/
 
 ---
 
-## 7. CMake / Build
+## 7. Soundness & Usability Hardening
+
+Priorities from external design review (2026-12-06), ordered by impact:
+
+### 7.1 `@[total]` enforcement in theorem/proof contexts *(priority 1)*
+- [ ] **`@[total]` annotation** — attribute syntax `@[total]` as an alias for `total function`; functions in theorem scope should require it
+- [ ] **Theorem-scope totality check** — when a `theorem` or `proof` block calls a function, emit a compiler warning (or error under `--strict`) if that function is not marked `@[total]` or `total function`
+- [ ] **Introductory examples use `total function`** — update Chapter 19 factorial and Chapter 24 examples to use `total function factorial(n: Nat)`
+
+### 7.2 Z3 counterexample presentation *(priority 2)*
+- [x] **Counterexample output** — Z3 model printed in error when predicate is violated *(done v0.5.x)*
+- [ ] **Human-readable formatting** — raw Z3 model output (`(define-fun n () Int 42)`) should be reformatted to `counterexample: n = 42` in the error message; cleaner than the current SMT-lib dump
+
+### 7.3 `ArrayBuf` / concurrency banned in `function` and theorem scope *(priority 3)*
+- [ ] **`ArrayBuf` in `function` body → compile error** — `ArrayBuf` is a mutable buffer; it must be restricted to `interaction` bodies only; currently a convention, not enforced
+- [ ] **Channel / goroutine in `function` body → compile error** — `channel()`, `send()`, `recv()`, `go { }` already require `interaction` by purity tracking; verify this is enforced at the type-checker level, not just runtime
+- [ ] **Both banned in theorem/proof blocks** — `theorem` and `proof` are implicitly pure; explicitly reject any `interaction` call, `ArrayBuf`, or concurrency primitive inside them
+
+### 7.4 Book: move totality earlier in Part II *(priority 4)*
+- [ ] **Reorder Chapter 24 → Chapter 17 or 18** — totality is foundational to proof soundness, not an advanced topic; it should appear immediately after the first theorem-proving chapter, not at the end of the book
+
+### 7.5 Type-system error stratification *(priority 5 — longer-term)*
+- [ ] **Label the subsystem in every error** — errors from Z3 (refinement), HM unifier (generic inference), dependent type checker (Vec/Fin), and tactic engine (proof failure) should each carry a prefix like `[refinement]`, `[inference]`, `[dependent]`, `[tactic]` so users know which part of the type system to debug
+- [ ] **Distinguish solver timeout from proof failure** — a Z3 timeout (`unknown`) should say "SMT solver timed out — try simplifying the predicate" rather than showing a generic type error
+
+---
+
+## 8. CMake / Build
 
 - [x] Homebrew formula passes `-DLLVM_DIR` explicitly via `Formula["llvm"].opt_lib` — CMakeLists.txt foreach probe retained for manual builds with a clarifying comment
 - [x] GitHub Actions CI — `.github/workflows/ci.yml` builds and tests on `macos-latest` (arm64) and `ubuntu-22.04` (x86_64) on every push/PR to `main`; Linux uses LLVM 15 from apt.llvm.org + libantlr4-runtime-dev + antlr4-tools pip 4.9.3
