@@ -32,8 +32,10 @@ PROJECT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # ── Companion repo paths ───────────────────────────────────────────────────────
 FIRST_EXAMPLES="${FIRST_EXAMPLES:-$PROJECT/../first-examples}"
 FIRST_BOOK="${FIRST_BOOK:-$PROJECT/../first-book}"
+FIRST_PACKAGES="${FIRST_PACKAGES:-$PROJECT/../first-packages}"
 FIRST_EXAMPLES="$(cd "$FIRST_EXAMPLES" 2>/dev/null && pwd || echo "$FIRST_EXAMPLES")"
 FIRST_BOOK="$(cd "$FIRST_BOOK" 2>/dev/null && pwd || echo "$FIRST_BOOK")"
+FIRST_PACKAGES="$(cd "$FIRST_PACKAGES" 2>/dev/null && pwd || echo "$FIRST_PACKAGES")"
 
 # ── Flags ─────────────────────────────────────────────────────────────────────
 VERSION=""
@@ -41,6 +43,7 @@ RUN_DOCKER=1
 DOCKER_ONLY=0
 RUN_BOOK=1
 RUN_EXAMPLES=1
+RUN_PACKAGES=1
 INNER=0   # set when running inside Docker
 
 for arg in "$@"; do
@@ -49,6 +52,7 @@ for arg in "$@"; do
     --docker-only)  DOCKER_ONLY=1; RUN_DOCKER=1 ;;
     --no-book)      RUN_BOOK=0 ;;
     --no-examples)  RUN_EXAMPLES=0 ;;
+    --no-packages)  RUN_PACKAGES=0 ;;
     --inner)        INNER=1; RUN_DOCKER=0 ;;
     --help|-h)
       grep '^#' "$0" | grep -v '^#!/' | sed 's/^# \{0,2\}//' | head -25
@@ -327,6 +331,51 @@ FIRST
       fi
     fi
   fi
+
+  # ── 5. first-packages in-package tests ────────────────────────────────────
+  if [[ $RUN_PACKAGES -eq 1 ]]; then
+    section "5. first-packages in-package tests"
+    if [[ ! -d "$FIRST_PACKAGES" ]]; then
+      skip "first-packages" "not found at $FIRST_PACKAGES"
+    else
+      local pkg_pass=0 pkg_fail=0
+      # For packages that depend on another package, list extra lib paths here.
+      declare -A PKG_EXTRA_LIBS=(
+        [first-check]="$FIRST_PACKAGES/first-rand/src"
+        [first-uuid]="$FIRST_PACKAGES/first-rand/src"
+      )
+      for pkg_dir in "$FIRST_PACKAGES"/first-*/; do
+        [[ -d "$pkg_dir/tests" ]] || continue
+        local pkg_name
+        pkg_name="$(basename "$pkg_dir")"
+        # Skip packages that require C FFI compilation (e.g., first-sqlite needs
+        # a compiled C wrapper + --link-obj; they are covered by packages-tests).
+        if [[ -d "$pkg_dir/c" ]]; then
+          skip "$pkg_name" "requires C FFI compilation (--link-obj)"
+          continue
+        fi
+        local extra_lib="${PKG_EXTRA_LIBS[$pkg_name]:-}"
+        for test_src in "$pkg_dir/tests"/*.first; do
+          [[ -f "$test_src" ]] || continue
+          local t_name
+          t_name="$(basename "$test_src" .first)"
+          local t_out="$WORK/pkg_${pkg_name}_${t_name}"
+          local t_err="$WORK/pkg_${pkg_name}_${t_name}.err"
+          local lib_flags="--lib-path $pkg_dir/src"
+          [[ -n "$extra_lib" ]] && lib_flags="$lib_flags --lib-path $extra_lib"
+          if FIRST_LIB_PATH="$lib_dir" "$firstc" "$test_src" $lib_flags \
+               -o "$t_out" 2>"$t_err" && "$t_out" >/dev/null 2>&1; then
+            pass "$pkg_name/$t_name"
+            pkg_pass=$((pkg_pass+1))
+          else
+            fail "$pkg_name/$t_name: $(head -1 "$t_err" | sed 's/^error \[.*\]://')"
+            pkg_fail=$((pkg_fail+1))
+          fi
+        done
+      done
+      echo "  → $pkg_pass passed, $pkg_fail failed"
+    fi
+  fi
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -371,17 +420,21 @@ run_docker_sanity() {
   )
   [[ -d "$FIRST_EXAMPLES" ]] && mounts+=(-v "$FIRST_EXAMPLES:/first-examples:ro")
   [[ -d "$FIRST_BOOK"     ]] && mounts+=(-v "$FIRST_BOOK:/first-book:ro")
+  [[ -d "$FIRST_PACKAGES" ]] && mounts+=(-v "$FIRST_PACKAGES:/first-packages:ro")
 
   local env_vars=(
     -e "FIRST_EXAMPLES=/first-examples"
     -e "FIRST_BOOK=/first-book"
+    -e "FIRST_PACKAGES=/first-packages"
   )
 
   local run_log="$WORK/docker_sanity.log"
   local no_book_flag=""
   local no_ex_flag=""
+  local no_pkg_flag=""
   [[ $RUN_BOOK     -eq 0 ]] && no_book_flag="--no-book"
   [[ $RUN_EXAMPLES -eq 0 ]] && no_ex_flag="--no-examples"
+  [[ $RUN_PACKAGES -eq 0 ]] && no_pkg_flag="--no-packages"
 
   echo "  Running sanity check inside $image (linux/amd64)..."
   if docker run --rm \
@@ -398,7 +451,7 @@ run_docker_sanity() {
          # Run the sanity script from mounted scripts dir
          # We re-invoke with --inner so it uses the already-downloaded tarball
          bash /first-scripts/post-release-sanity.sh ${ver} --inner \
-           ${no_book_flag} ${no_ex_flag}
+           ${no_book_flag} ${no_ex_flag} ${no_pkg_flag}
        " 2>&1 | tee "$run_log"
   then
     local dp df
@@ -426,6 +479,7 @@ printf "║  Post-release sanity check  v%-32s║\n" "${VER}"
 printf "║  Platform: %-51s║\n" "$PLATFORM"
 printf "║  Examples: %-51s║\n" "$(basename "$FIRST_EXAMPLES" 2>/dev/null || 'not found')"
 printf "║  Book:     %-51s║\n" "$(basename "$FIRST_BOOK" 2>/dev/null || 'not found')"
+printf "║  Packages: %-51s║\n" "$(basename "$FIRST_PACKAGES" 2>/dev/null || 'not found')"
 echo "╚═══════════════════════════════════════════════════════════════╝"
 
 if [[ $DOCKER_ONLY -eq 0 ]]; then
