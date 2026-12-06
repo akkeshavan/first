@@ -33,9 +33,11 @@ PROJECT="$(cd "$SCRIPT_DIR/.." && pwd)"
 FIRST_EXAMPLES="${FIRST_EXAMPLES:-$PROJECT/../first-examples}"
 FIRST_BOOK="${FIRST_BOOK:-$PROJECT/../first-book}"
 FIRST_PACKAGES="${FIRST_PACKAGES:-$PROJECT/../first-packages}"
+FIRST_PACKAGES_TESTS="${FIRST_PACKAGES_TESTS:-$PROJECT/../packages-tests}"
 FIRST_EXAMPLES="$(cd "$FIRST_EXAMPLES" 2>/dev/null && pwd || echo "$FIRST_EXAMPLES")"
 FIRST_BOOK="$(cd "$FIRST_BOOK" 2>/dev/null && pwd || echo "$FIRST_BOOK")"
 FIRST_PACKAGES="$(cd "$FIRST_PACKAGES" 2>/dev/null && pwd || echo "$FIRST_PACKAGES")"
+FIRST_PACKAGES_TESTS="$(cd "$FIRST_PACKAGES_TESTS" 2>/dev/null && pwd || echo "$FIRST_PACKAGES_TESTS")"
 
 # ── Flags ─────────────────────────────────────────────────────────────────────
 VERSION=""
@@ -44,6 +46,7 @@ DOCKER_ONLY=0
 RUN_BOOK=1
 RUN_EXAMPLES=1
 RUN_PACKAGES=1
+RUN_PKG_TESTS=1
 INNER=0   # set when running inside Docker
 
 for arg in "$@"; do
@@ -52,8 +55,9 @@ for arg in "$@"; do
     --docker-only)  DOCKER_ONLY=1; RUN_DOCKER=1 ;;
     --no-book)      RUN_BOOK=0 ;;
     --no-examples)  RUN_EXAMPLES=0 ;;
-    --no-packages)  RUN_PACKAGES=0 ;;
-    --inner)        INNER=1; RUN_DOCKER=0 ;;
+    --no-packages)   RUN_PACKAGES=0 ;;
+    --no-pkg-tests)  RUN_PKG_TESTS=0 ;;
+    --inner)         INNER=1; RUN_DOCKER=0 ;;
     --help|-h)
       grep '^#' "$0" | grep -v '^#!/' | sed 's/^# \{0,2\}//' | head -25
       exit 0 ;;
@@ -376,6 +380,60 @@ FIRST
       echo "  → $pkg_pass passed, $pkg_fail failed"
     fi
   fi
+
+  # ── 6. packages-tests (fir build integration tests) ───────────────────────
+  # The packages-tests repo contains one fir project per package.  Its fir.json
+  # files reference first-packages via an absolute "path" dependency.  Inside
+  # Docker the packages repo is mounted at /first-packages, so we copy each
+  # test project to a writable temp dir and rewrite that absolute prefix before
+  # running "fir build".
+  if [[ $RUN_PKG_TESTS -eq 1 ]]; then
+    section "6. packages-tests (fir build)"
+    if [[ ! -d "$FIRST_PACKAGES_TESTS" ]]; then
+      skip "packages-tests" "not found at $FIRST_PACKAGES_TESTS"
+    elif [[ ! -d "$FIRST_PACKAGES" ]]; then
+      skip "packages-tests" "first-packages not found at $FIRST_PACKAGES"
+    else
+      local pt_pass=0 pt_fail=0
+      local pt_tmp="$WORK/pkg_tests_run"
+      mkdir -p "$pt_tmp"
+      for src_dir in "$FIRST_PACKAGES_TESTS"/test-*/; do
+        [[ -f "$src_dir/fir.json" ]] || continue
+        local pt_name
+        pt_name="$(basename "$src_dir")"
+        # Copy to writable tmp dir; rewrite absolute path to first-packages
+        local run_dir="$pt_tmp/$pt_name"
+        rm -rf "$run_dir"
+        cp -r "$src_dir" "$run_dir"
+        # Rewrite every path dependency that points to the host's first-packages
+        # location → the Docker mount point /first-packages (or the local path).
+        local pkg_mount="$FIRST_PACKAGES"
+        [[ "$INNER" -eq 1 ]] && pkg_mount="/first-packages"
+        # Escape for sed: replace the original absolute path with the mount
+        local orig_prefix
+        orig_prefix="$(cat "$run_dir/fir.json" | grep '"path"' | head -1 \
+                        | sed 's|.*"path": *"||;s|/first-[a-z]*".*||')"
+        if [[ -n "$orig_prefix" ]]; then
+          find "$run_dir" -name "fir.json" \
+            -exec sed -i "s|${orig_prefix}|${pkg_mount}|g" {} \;
+        fi
+        local pt_err="$WORK/pt_${pt_name}.err"
+        local pt_bin_name
+        pt_bin_name="$(python3 -c "import sys,json; print(json.load(open('$run_dir/fir.json'))['name'])" 2>/dev/null || echo "$pt_name-test")"
+        if (cd "$run_dir" && env PATH="$install_dir/bin:$PATH" \
+              FIRST_LIB_PATH="$lib_dir" \
+              "$fir" build 2>"$pt_err" >/dev/null \
+            && "$run_dir/$pt_bin_name" >/dev/null 2>&1); then
+          pass "$pt_name"
+          pt_pass=$((pt_pass+1))
+        else
+          fail "$pt_name: $(head -1 "$pt_err" | sed 's/^error//')"
+          pt_fail=$((pt_fail+1))
+        fi
+      done
+      echo "  → $pt_pass passed, $pt_fail failed"
+    fi
+  fi
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -418,23 +476,27 @@ run_docker_sanity() {
     -v "$WORK:/sanity-work"
     -v "$PROJECT/scripts:/first-scripts:ro"
   )
-  [[ -d "$FIRST_EXAMPLES" ]] && mounts+=(-v "$FIRST_EXAMPLES:/first-examples:ro")
-  [[ -d "$FIRST_BOOK"     ]] && mounts+=(-v "$FIRST_BOOK:/first-book:ro")
-  [[ -d "$FIRST_PACKAGES" ]] && mounts+=(-v "$FIRST_PACKAGES:/first-packages:ro")
+  [[ -d "$FIRST_EXAMPLES"       ]] && mounts+=(-v "$FIRST_EXAMPLES:/first-examples:ro")
+  [[ -d "$FIRST_BOOK"           ]] && mounts+=(-v "$FIRST_BOOK:/first-book:ro")
+  [[ -d "$FIRST_PACKAGES"       ]] && mounts+=(-v "$FIRST_PACKAGES:/first-packages:ro")
+  [[ -d "$FIRST_PACKAGES_TESTS" ]] && mounts+=(-v "$FIRST_PACKAGES_TESTS:/packages-tests:ro")
 
   local env_vars=(
     -e "FIRST_EXAMPLES=/first-examples"
     -e "FIRST_BOOK=/first-book"
     -e "FIRST_PACKAGES=/first-packages"
+    -e "FIRST_PACKAGES_TESTS=/packages-tests"
   )
 
   local run_log="$WORK/docker_sanity.log"
   local no_book_flag=""
   local no_ex_flag=""
   local no_pkg_flag=""
-  [[ $RUN_BOOK     -eq 0 ]] && no_book_flag="--no-book"
-  [[ $RUN_EXAMPLES -eq 0 ]] && no_ex_flag="--no-examples"
-  [[ $RUN_PACKAGES -eq 0 ]] && no_pkg_flag="--no-packages"
+  local no_pt_flag=""
+  [[ $RUN_BOOK      -eq 0 ]] && no_book_flag="--no-book"
+  [[ $RUN_EXAMPLES  -eq 0 ]] && no_ex_flag="--no-examples"
+  [[ $RUN_PACKAGES  -eq 0 ]] && no_pkg_flag="--no-packages"
+  [[ $RUN_PKG_TESTS -eq 0 ]] && no_pt_flag="--no-pkg-tests"
 
   echo "  Running sanity check inside $image (linux/amd64)..."
   if docker run --rm \
@@ -451,7 +513,7 @@ run_docker_sanity() {
          # Run the sanity script from mounted scripts dir
          # We re-invoke with --inner so it uses the already-downloaded tarball
          bash /first-scripts/post-release-sanity.sh ${ver} --inner \
-           ${no_book_flag} ${no_ex_flag} ${no_pkg_flag}
+           ${no_book_flag} ${no_ex_flag} ${no_pkg_flag} ${no_pt_flag}
        " 2>&1 | tee "$run_log"
   then
     local dp df
@@ -480,6 +542,7 @@ printf "║  Platform: %-51s║\n" "$PLATFORM"
 printf "║  Examples: %-51s║\n" "$(basename "$FIRST_EXAMPLES" 2>/dev/null || 'not found')"
 printf "║  Book:     %-51s║\n" "$(basename "$FIRST_BOOK" 2>/dev/null || 'not found')"
 printf "║  Packages: %-51s║\n" "$(basename "$FIRST_PACKAGES" 2>/dev/null || 'not found')"
+printf "║  PkgTests: %-51s║\n" "$(basename "$FIRST_PACKAGES_TESTS" 2>/dev/null || 'not found')"
 echo "╚═══════════════════════════════════════════════════════════════╝"
 
 if [[ $DOCKER_ONLY -eq 0 ]]; then
