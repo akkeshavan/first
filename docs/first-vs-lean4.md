@@ -408,6 +408,24 @@ First is a **programmer's proof assistant**: it prioritizes familiar syntax, a s
 
 ---
 
+## Formal verification of First's semantics
+
+`github.com/akkeshavan/first-self-verifier` is a Lean 4 mechanization of
+First's pure `function` fragment.  It proves:
+
+- **Preservation** (`preservation_fuel`): well-typed expressions evaluate to
+  well-typed values for every type including `Vec<T,n>`.
+- **Progress** (`progress_fuel`): well-typed closed expressions always evaluate
+  to some value (never diverge under sufficient fuel).
+- **Refinement soundness**: if `firstc` accepts `e : {x:Int | P}`, every
+  evaluation yields a value satisfying `P`.
+
+`Vec<T,n>` preservation and progress are now fully proved — covering
+`tVecLit` (literal vectors) and `tVecIdx` (index access) — using a
+`forall₂_to_vecHasTy` lemma and fuel-lifted `evalArgsFuel_mono`.
+
+---
+
 ## Lean 4 parity gap tracker
 
 | Feature | Status | Notes |

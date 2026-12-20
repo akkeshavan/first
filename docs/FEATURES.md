@@ -1,6 +1,6 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-05 (v0.6.0-dev — comprehensive test suite expansion: 351 tests covering stdlib, tactics, type system edge cases, advanced patterns, fail cases)  
+**Last updated:** 2026-12-20 (Vec<T,n> preservation+progress proofs verified in first-self-verifier)  
 **Test suite:** passing (351/351 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.6.0-dev (LLVM backend)  
 **Package manager:** `fir` v0.5.7
@@ -316,6 +316,23 @@ types, enabling correctness of the compiler itself to be proved in First.
 | 6. Elaborator in First | 📋 Planned | Depends on steps 2–5 |
 | 7. Module resolver in First | 📋 Planned | Depends on step 6 |
 | 8. Bootstrap | 📋 Planned | Compile the compiler with itself |
+
+---
+
+## Formal Verification (`github.com/akkeshavan/first-self-verifier`)
+
+Lean 4 mechanization of First's pure `function` fragment semantics.
+
+| Component | Status | Notes |
+|-----------|--------|-------|
+| AST / Syntax (`Expr`, `Ty`, `BinOp`) | ✅ | Mirrors compiler's typed IR |
+| Big-step evaluator (`evalFuel`) | ✅ | Fuel-indexed; total and kernel-reducible |
+| Type system (`HasType`, `ValHasTy`) | ✅ | Includes `tVecLit`, `tVecIdx` rules |
+| Environment compatibility (`EnvCompatible`) | ✅ | Ties `Ctx` to runtime `Env` |
+| Preservation (`preservation_fuel`) | ✅ | Int, Bool, BinOp, Ite, LetIn, App, Vec<T,n> |
+| Progress (`progress_fuel`) | ✅ | Int, Bool, BinOp, Ite, LetIn, App, Vec<T,n> |
+| Refinement soundness | ✅ | `{x:Int\|P}` values satisfy `P` at every evaluation |
+| Vec<T,n> preservation + progress | ✅ | `tVecLit` / `tVecIdx`; uses `forall₂_to_vecHasTy` |
 
 ---
 
