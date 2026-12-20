@@ -1,54 +1,110 @@
-# Chapter 15: Monadic operators in interactions
+# Chapter 15: Monadic operators
 
-In First, **monadic operators** (`>>=`, `>>`, `<$>`, `<*>`) are available **only inside interaction functions**. They let you chain effectful computations (I/O, optional values, etc.) in a clear, compositional way. Using them in a pure `function` is a compile-time error.
+**Monadic operators** (`>>=`, `>>`, `<$>`, `<*>`) are composition tools. They are allowed inside both `function` and `interaction` declarations — purity is determined by the operand types, not by which keyword encloses the expression.
 
-## Why only in interactions?
-
-- **Pure functions** must stay side-effect free: same inputs → same output, no I/O or mutable state.
-- **Interactions** are where effects live. Monadic operators are a way to sequence and combine those effects.
-- Restricting these operators to interactions keeps the distinction between pure and effectful code explicit in the language.
+A chain of `>>=` over `Option<T>` values is entirely pure. A chain over I/O operations is effectful. The compiler enforces the purity boundary at the operand level, not at the operator level.
 
 ## The four operators
 
-| Operator | Name    | Desugaring       | Meaning |
-|----------|---------|------------------|--------|
-| `>>=`     | bind    | `bind(a, f)`     | Run `a`, pass its result to `f`, return the result of `f`. |
-| `>>`      | then    | `then(a, b)`     | Run `a`, then run `b`, return the result of `b` (discard result of `a`). |
-| `<$>`     | fmap    | `fmap(f, m)`     | Apply pure function `f` to the value inside the “container” `m` (e.g. `Option`). |
-| `<*>`     | apply   | `apply(f, m)`    | Apply a function *inside* a context to a value inside a context (applicative style). |
+| Operator | Name  | Desugaring                            | Meaning |
+|----------|-------|---------------------------------------|---------|
+| `>>=`    | bind  | `bind(m, f)`                         | Run `m`; if it succeeds, pass the result to `f`. |
+| `>>`     | then  | `then(m, n)`                          | Run `m`, then `n`; return the result of `n`. Both sides are evaluated; for pure `Option`/`Result` chains this is safe. See note below. |
+| `<$>`    | fmap  | `fmap(f, m)`                         | Apply pure function `f` to the value inside `m`. |
+| `<*>`    | apply | `apply(f, m)`                        | Apply a function inside a context to a value inside a context. |
 
-The parser rewrites these operators into ordinary function calls (`bind`, `then`, `fmap`, `apply`), so you need implementations of those functions for the types you use (e.g. `Unit` for I/O, `Option<T>` for optional values).
+The Prelude exports `bind`, `fmap`, and `apply` for `Option<T>`. For `Result<T,E>` use `andThen` and `mapResult` directly (2-parameter HKT dispatch is not yet supported).
 
-## Example 1: Chaining I/O with `>>` (then)
-
-Use **then** when you want to run one effect after another and keep only the second result (often both are `Unit`):
+## Pure Option chains inside a `function`
 
 ```first
-println("Hello") >> println("World");
+function safeDivide(a: Int, b: Int) -> Option<Int> {
+  return if (b == 0) { None() } else { Some(a / b) };
+}
+
+function parsePositive(n: Int) -> Option<Int> {
+  return if (n > 0) { Some(n) } else { None() };
+}
+
+// Pure function — >>= is not restricted to interactions.
+function calculateRatio(a: Int, b: Int) -> Option<Int> {
+  return parsePositive(b)
+      >>= function(divisor: Int) -> Option<Int> {
+            return safeDivide(a, divisor);
+          };
+}
 ```
 
-This runs the first `println`, then the second. The type of `>>` here is effectively `then(Unit, Unit) -> Unit`: do first action, then second, return unit.
+`calculateRatio(100, 4)` returns `Some(25)`. `calculateRatio(100, 0)` returns `None` — the division is never attempted when `parsePositive` fails.
 
-## Example 2: Chaining optional computations with `>>=` (bind)
-
-Use **bind** when each step can “fail” or produce an optional value and you want to pass that value to the next step:
+## Lifting a pure function with `<$>`
 
 ```first
-some(7) >>= function(x) { return some(x * 2); }
+// Apply a pure transformation inside the Option context.
+function doubleIfPresent(opt: Option<Int>) -> Option<Int> {
+  return (function(x: Int) -> Int { return x * 2; }) <$> opt;
+}
 ```
 
-So: “take the value inside `some(7)`, apply the function to it, and return the resulting `Option`.” If the left-hand side were `none()`, the whole expression would be `none()` without calling the function.
+## Result error propagation
 
-## Example 3: Lifting a pure function with `<$>` (fmap)
-
-Use **fmap** when you have a value inside a “container” (e.g. `Option`) and want to apply a **pure** function to that value, keeping the same container type:
+For `Result<T, E>` use `andThen` to chain computations that may fail:
 
 ```first
-(function(x) { return x + 100; }) <$> some(5)
+function parseInt(s: String) -> Result<Int, String> { ... }
+function requirePositive(n: Int) -> Result<Int, String> { ... }
+
+// Pure function: parse then validate.
+function parseAndValidate(s: String) -> Result<Int, String> {
+  return parseInt(s)
+         |> function(r: Result<Int, String>) -> Result<Int, String> {
+              return andThen(r, requirePositive);
+            };
+}
 ```
 
-So: “inside `some(5)`, apply `x -> x + 100`,” giving `some(105)`. If the option were `none()`, the result would stay `none()`.
+## Mixed pipeline: pure stages inside an interaction
 
----
+The interaction owns the I/O boundary; the pure functions stay pure:
 
-The example program in this chapter defines minimal `then`, `bind`, and `fmap` for `Unit` and `Option`, then implements three interactions that use these operators; `main` calls all three so you can see each style in one run.
+```first
+function double(n: Int) -> Int  { return n * 2; }
+function clamp(n: Int) -> Int   { return if (n > 100) { 100 } else { n }; }
+
+interaction runPipeline() -> Unit {
+  let raw = readLine();
+  let r   = parseInt(raw);
+  match r {
+    Ok(n)    => println(intToString(double(clamp(n)))),
+    Err(msg) => println("Error: " + msg)
+  };
+  return;
+}
+```
+
+Each pure stage can be verified in isolation. The interaction composes them and handles effects at the boundary.
+
+## Note on `>>` and sequencing
+
+`a >> b` desugars to `then(a, b)`. Both sides are evaluated before `then` is called (eager evaluation). For pure `Option`/`Result` chains this is safe — there are no side effects to sequence.
+
+For interactions, eager evaluation means the second computation runs unconditionally even if the first fails. For example:
+
+```first
+// Both authenticate and deleteAccount execute; then decides the result.
+// This is the current behaviour — a correctness limitation for interaction chains.
+authenticate(user) >> deleteAccount(user)
+```
+
+This will be fixed in a future phase when first-class `Interaction<T>` types land, enabling the compiler to generate deferred execution (the do-block already does this correctly via lambda-wrapped continuations).
+
+## Effect propagation rules
+
+| First computation | Second computation | Result      |
+|-------------------|-------------------|-------------|
+| Pure              | Pure              | Pure        |
+| Pure              | Interaction       | Interaction |
+| Interaction       | Pure              | Interaction |
+| Interaction       | Interaction       | Interaction |
+
+A composed expression is an interaction if and only if at least one of its stages is an interaction. The compiler infers this from the types — the programmer does not need to annotate it.

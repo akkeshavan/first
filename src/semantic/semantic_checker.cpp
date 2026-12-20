@@ -154,18 +154,12 @@ void SemanticChecker::checkWhileLoop(ast::Stmt* stmt) {
     (void)stmt;
 }
 
-void SemanticChecker::checkMonadicOperators(ast::Expr* expr) {
-    if (!inPureFunction_ || !expr) return;
-    
-    // Only flag calls that were produced by desugaring >>=, >>, <$>, <*>.
-    // User-defined functions named bind/then/fmap/apply are allowed in pure functions.
-    auto* call = dynamic_cast<ast::FunctionCallExpr*>(expr);
-    if (!call || !call->isDesugaredMonadicOp()) return;
-
-    reportViolation(
-        call->getLocation(),
-        "Monadic operators (`>>=`, `>>`, `<$>`, `<*>`) can only be used in interaction functions, not in pure functions"
-    );
+void SemanticChecker::checkMonadicOperators(ast::Expr* /*expr*/) {
+    // Monadic operators (>>=, >>, <$>, <*>) are allowed in pure functions when
+    // their operands are pure types (Option, Result, List, etc.).  Purity is
+    // enforced by the type checker: if the operand calls an I/O built-in, the
+    // type checker already rejects it.  Restricting the operators themselves
+    // here was incorrect — a monad is not an effect.
 }
 
 void SemanticChecker::checkIOOperation(ast::FunctionCallExpr* call) {

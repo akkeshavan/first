@@ -1,86 +1,140 @@
 // =============================================================================
-// Chapter 15: Monadic operators in interactions (first-book)
+// Chapter 15: Monadic operators — pure and mixed composition
 // =============================================================================
-// Operators >>= (bind), >> (then), <$> (fmap), <*> (apply) are only allowed
-// in interaction functions. This file defines minimal then/bind/fmap and three
-// interactions that use them; main() invokes all three.
+// Demonstrates that >>=, <$>, <*> are NOT restricted to interactions.
+// A monad is a composition pattern, not an effect. Purity is determined by
+// the operand types, not by which keyword encloses the expression.
+//
+// Sections:
+//   1. Pure Option chains inside `function` (safe divide, lookup chain)
+//   2. Pure Result error propagation inside `function`
+//   3. Mixed pipeline: pure stages composed inside an interaction
 // =============================================================================
 
 import * "Prelude"
 
-// -----------------------------------------------------------------------------
-// Minimal implementations so the desugared operator calls resolve.
-// (Parser rewrites a >> b to then(a,b), m >>= f to bind(m,f), f <$> m to fmap(f,m).)
-// -----------------------------------------------------------------------------
+// =============================================================================
+// 1. Pure Option composition inside a plain `function`
+// =============================================================================
 
-// then(a, b): run a then b; result is b's result.
-// Note: Unit (void) is not a first-class type in the IR, so we use a dummy Int for sequencing.
-// In a full implementation, the runtime would treat Unit specially for I/O sequencing.
-function then(a: Int, b: Int) -> Int {
-  return b;
+// safeDivide is pure: no I/O, no mutation.
+function safeDivide(a: Int, b: Int) -> Option<Int> {
+  return if (b == 0) { None() } else { Some(a / b) };
 }
 
-// bind(m, f): for Option — if m is Some(x), return f(x); if None, return None.
-function bind<A, B>(m: Option<A>, f: function(A) -> Option<B>) -> Option<B> {
-  return match m {
-    None => none(),
-    Some(x) => f(x)
-  };
+// parsePositive is pure: returns None for non-positive input.
+function parsePositive(n: Int) -> Option<Int> {
+  return if (n > 0) { Some(n) } else { None() };
 }
 
-// fmap(f, m): for Option — apply f to the value inside m, keep Option.
-function fmap<A, B>(f: function(A) -> B, m: Option<A>) -> Option<B> {
-  return match m {
-    None => none(),
-    Some(x) => some(f(x))
-  };
+// A chain of pure Option operations using >>= inside a pure function.
+// This is legal — the operators are not restricted to interactions.
+function calculateRatio(a: Int, b: Int) -> Option<Int> {
+  return parsePositive(b)
+      >>= function(divisor: Int) -> Option<Int> {
+            return safeDivide(a, divisor);
+          };
 }
 
-// -----------------------------------------------------------------------------
-// Example 1: Chain I/O with >> (then)
-// -----------------------------------------------------------------------------
-interaction runThenExample() -> Unit {
-  println("--- Example 1: then (>>) ---");
-  // Chain effectful steps: each step returns a dummy value, then passes to next. (Using 0 as placeholder for Unit.)
-  let _ = 0 >> 0 >> 0;
-  println("Step 1");
-  println("Step 2");
-  println("Step 3");
-  return;
+// fmap (<$>) lifts a pure Int -> Int transformation into Option context.
+function doubleIfPresent(opt: Option<Int>) -> Option<Int> {
+  return (function(x: Int) -> Int { return x * 2; }) <$> opt;
 }
 
-// -----------------------------------------------------------------------------
-// Example 2: Optional value chain with >>= (bind)
-// -----------------------------------------------------------------------------
-interaction runBindExample() -> Unit {
-  println("--- Example 2: bind (>>=) ---");
-  let r: Option<Int> = some(7) >>= function(x: Int) -> Option<Int> { return some(x * 2); };
+// =============================================================================
+// 2. Pure Result error propagation inside a `function`
+// =============================================================================
+
+// andThen from Prelude propagates Result short-circuit; >>= can be used
+// once a function named `bind` is in scope for the Result variant.
+// Here we use andThen directly (2-param HKT not yet supported for auto-dispatch).
+
+function parseInt(s: String) -> Result<Int, String> {
+  return if (s == "0") { Ok(0) }
+  else if (s == "1") { Ok(1) }
+  else if (s == "2") { Ok(2) }
+  else if (s == "42") { Ok(42) }
+  else { Err("not a known integer: " + s) };
+}
+
+function requirePositive(n: Int) -> Result<Int, String> {
+  return if (n > 0) { Ok(n) } else { Err("expected positive, got " + intToString(n)) };
+}
+
+// Pure function: parse then validate — no I/O.
+function parseAndValidate(s: String) -> Result<Int, String> {
+  return andThen(parseInt(s), requirePositive);
+}
+
+// =============================================================================
+// 3. Mixed pipeline inside an interaction
+//    Pure stages remain functions; the interaction wires them together.
+// =============================================================================
+
+// Pure stages:
+function double(n: Int) -> Int { return n * 2; }
+function clamp(n: Int) -> Int  { return if (n > 100) { 100 } else { n }; }
+
+// The interaction reads input, runs the pure pipeline, displays the result.
+// Pure functions stay pure; only the boundary (read/print) is an interaction.
+interaction runPipeline() -> Unit {
+  println("Enter a number:");
+  let raw = readLine();
+  let r = parseInt(raw);
   match r {
-    Some(v) => println("  some(7) >>= (*2) = Some(" + intToString(v) + ")"),
-    None => println("  unexpected None")
+    Ok(n)    => println("double(clamp(" + raw + ")) = " + intToString(double(clamp(n)))),
+    Err(msg) => println("Error: " + msg)
   };
   return;
 }
 
-// -----------------------------------------------------------------------------
-// Example 3: Lift a pure function with <$> (fmap)
-// -----------------------------------------------------------------------------
-interaction runFmapExample() -> Unit {
-  println("--- Example 3: fmap (<$>) ---");
-  let r: Option<Int> = (function(x: Int) -> Int { return x + 100; }) <$> some(5);
-  match r {
-    Some(v) => println("  (+100) <$> some(5) = Some(" + intToString(v) + ")"),
-    None => println("  unexpected None")
-  };
-  return;
-}
+// =============================================================================
+// Demo runner
+// =============================================================================
 
-// -----------------------------------------------------------------------------
-// main: run all three examples
-// -----------------------------------------------------------------------------
 interaction main() -> Unit {
-  runThenExample();
-  runBindExample();
-  runFmapExample();
+  // --- Section 1: pure Option chains ---
+  println("=== Option chains (pure function) ===");
+
+  let r1 = calculateRatio(100, 4);
+  match r1 {
+    Some(v) => println("100 / 4 = " + intToString(v)),
+    None    => println("unexpected None")
+  };
+
+  let r2 = calculateRatio(100, 0);
+  match r2 {
+    Some(v) => println("100 / 0 = " + intToString(v)),
+    None    => println("100 / 0 = None (divide by zero caught)")
+  };
+
+  let r3 = doubleIfPresent(Some(21));
+  match r3 {
+    Some(v) => println("double Some(21) = " + intToString(v)),
+    None    => println("unexpected None")
+  };
+
+  // --- Section 2: pure Result chains ---
+  println("");
+  println("=== Result chains (pure function) ===");
+
+  let cases = ["42", "0", "abc", "2"];
+  let i = 0;
+  // Note: for-in is interaction-only; iterate manually.
+  let a0 = parseAndValidate("42");
+  let a1 = parseAndValidate("0");
+  let a2 = parseAndValidate("abc");
+  let a3 = parseAndValidate("2");
+
+  match a0 { Ok(v) => println("\"42\" -> Ok(" + intToString(v) + ")"), Err(e) => println("\"42\" -> Err(" + e + ")") };
+  match a1 { Ok(v) => println("\"0\"  -> Ok(" + intToString(v) + ")"), Err(e) => println("\"0\"  -> Err(" + e + ")") };
+  match a2 { Ok(v) => println("\"abc\"-> Ok(" + intToString(v) + ")"), Err(e) => println("\"abc\"-> Err(" + e + ")") };
+  match a3 { Ok(v) => println("\"2\"  -> Ok(" + intToString(v) + ")"), Err(e) => println("\"2\"  -> Err(" + e + ")") };
+
+  // --- Section 3: mixed pipeline ---
+  println("");
+  println("=== Mixed pipeline (interaction wraps pure stages) ===");
+  runPipeline();
+
   return;
 }
