@@ -57,14 +57,16 @@ def main : IO Unit := do
 
 First has a dedicated `interaction` keyword that makes the function/effect split syntactically explicit. Lean uses the standard `IO` monad and `do`-notation. First's approach is more visible for programmers new to functional programming; Lean's is more consistent with the pure functional model.
 
-**Monadic composition in First** works in both `function` and `interaction` declarations. `>>=`, `>>`, `<$>`, and `<*>` are allowed wherever their operands are well-typed — a chain over `Option<T>` inside a `function` is pure; a chain over I/O calls inside an `interaction` is effectful. The `>>` operator wraps its right-hand side in a thunk (deferred evaluation), consistent with the standard monad `>>` semantics. Prelude ships `bind`/`fmap`/`apply` for `Option<T>` so the operators work without user-defined implementations.
+**Monadic composition in First** works in both `function` and `interaction` declarations. `>>=`, `>>`, `<$>`, and `<*>` are allowed wherever their operands are well-typed — a chain over `Option<T>` inside a `function` is pure; a chain over I/O calls inside an `interaction` is effectful. The `>>` operator desugars to `bind(a, function(_) { return b; })`, deferring `b` so short-circuiting monads (Option, Result) never evaluate the right side when the left fails. Prelude ships `bind`/`fmap`/`apply` overloads for both `Option<T>` and `Result<T,E>`, so both types work with `>>=`, `<$>`, and `<*>` without user-defined implementations.
 
 | Property | First | Lean 4 |
 |----------|-------|--------|
 | Effect boundary | `function` vs `interaction` keyword | `IO` monad type |
 | Monadic ops in pure context | ✅ allowed for `Option`, `Result`, etc. | ✅ always (no restriction) |
+| `>>=` for `Result<T,E>` | ✅ via Prelude `bind` overload | ✅ |
 | Auto-lift pure function into interaction | ✅ call site composes naturally | ✅ via `pure` / `return` |
-| `>>` evaluation order | Eager (safe for pure chains; interaction deferral planned) | Deferred (do-notation lambda) |
+| `>>` evaluation order | ✅ deferred (RHS wrapped in thunk) | ✅ deferred (do-notation lambda) |
+| `mapInteraction` / HOF over interaction callbacks | Planned (needs first-class `Interaction<T>`) | ✅ via IO monad |
 
 ### Pattern matching
 

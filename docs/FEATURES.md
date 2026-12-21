@@ -65,6 +65,7 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | Monadic operators `>>= >> <$> <*>` in functions and interactions | ✅ | App C | — |
 | `>>` defers RHS in a thunk (correct sequencing, no eager evaluation bug) | ✅ | App C | — |
 | `bind`/`fmap`/`apply` free functions for `Option<T>` in Prelude | ✅ | App C | — |
+| `bind`/`fmap`/`apply` overloads for `Result<T,E>` — `>>=` / `<$>` / `<*>` work for Result | ✅ | App C | — |
 | Functional core / interaction shell composition pattern | ✅ | Ch 2 | — |
 | `intToString`, `floatToString` builtins | ✅ | Ch 4 | `int_to_string` |
 | `regexMatches/Search/Replace/ReplaceAll/Extract` | ✅ | Ch 4 | — |
