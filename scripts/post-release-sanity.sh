@@ -343,11 +343,6 @@ FIRST
       skip "first-packages" "not found at $FIRST_PACKAGES"
     else
       local pkg_pass=0 pkg_fail=0
-      # For packages that depend on another package, list extra lib paths here.
-      declare -A PKG_EXTRA_LIBS=(
-        [first-check]="$FIRST_PACKAGES/first-rand/src"
-        [first-uuid]="$FIRST_PACKAGES/first-rand/src"
-      )
       for pkg_dir in "$FIRST_PACKAGES"/first-*/; do
         [[ -d "$pkg_dir/tests" ]] || continue
         local pkg_name
@@ -358,7 +353,11 @@ FIRST
           skip "$pkg_name" "requires C FFI compilation (--link-obj)"
           continue
         fi
-        local extra_lib="${PKG_EXTRA_LIBS[$pkg_name]:-}"
+        # Packages that depend on another package need an extra lib path.
+        local extra_lib=""
+        case "$pkg_name" in
+          first-check|first-uuid) extra_lib="$FIRST_PACKAGES/first-rand/src" ;;
+        esac
         for test_src in "$pkg_dir/tests"/*.first; do
           [[ -f "$test_src" ]] || continue
           local t_name
