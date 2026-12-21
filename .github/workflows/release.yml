@@ -1,50 +1,31 @@
 name: Release
 
 # Triggered by: ./scripts/release.sh <version>
-# Which bumps versions, commits, tags (e.g. v0.5.4) and pushes.
 #
-# This workflow then builds firstc/fir/first-lsp on all 4 platforms,
-# packages them with CPack, and creates a GitHub Release with all artifacts.
-# The Homebrew formula sha256 is updated automatically in a follow-up commit.
+# The local release.sh script:
+#   1. Builds the Darwin-arm64 package locally
+#   2. Creates the GitHub release and uploads the Darwin artifact
+#   3. Updates the Homebrew tap
+#   4. Pushes the tag — which triggers THIS workflow
+#
+# This workflow only builds Linux-x86_64 and uploads the artifact to the
+# release that was already created by the local script.
+
 on:
   push:
     tags:
       - 'v[0-9]*'
 
 jobs:
-  # ── Build on each platform ──────────────────────────────────────────────────
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            platform_name: darwin-arm64
-            cmake_arch_flag: "-DCMAKE_OSX_ARCHITECTURES=arm64"
-            cpack_system_name: "Darwin-arm64"
-
-
-          - os: ubuntu-22.04
-            platform_name: linux-x86_64
-            cmake_arch_flag: ""
-            cpack_system_name: "Linux-x86_64"
-
-
-    runs-on: ${{ matrix.os }}
-    name: Build ${{ matrix.platform_name }}
+  # ── Build Linux-x86_64 ───────────────────────────────────────────────────────
+  build-linux:
+    name: Build Linux-x86_64
+    runs-on: ubuntu-22.04
 
     steps:
       - uses: actions/checkout@v4
 
-      # ── macOS deps ───────────────────────────────────────────────────────────
-      - name: Install dependencies (macOS)
-        if: startsWith(matrix.os, 'macos')
-        run: |
-          brew install cmake llvm antlr4-cpp-runtime bdw-gc z3 antlr
-
-      # ── Linux x86_64 deps ────────────────────────────────────────────────────
-      - name: Install dependencies (Linux x86_64)
-        if: matrix.platform_name == 'linux-x86_64'
+      - name: Install dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y build-essential cmake python3 python3-pip \
@@ -61,136 +42,46 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "ANTLR4_TOOLS_ANTLR_VERSION=4.9.3" >> "$GITHUB_ENV"
 
-      # ── Configure + Build + Test ─────────────────────────────────────────────
       - name: Configure
         run: |
-          LLVM_FLAG=""
-          if [[ "${{ matrix.os }}" == macos* ]]; then
-            LLVM_FLAG="-DLLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm"
-          else
-            LLVM_FLAG="-DLLVM_DIR=${LLVM_DIR}"
-          fi
-          DEPLOY_FLAG=""
-          if [[ "${{ matrix.os }}" == macos* ]]; then
-            DEPLOY_FLAG="-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0"
-          fi
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
-            $LLVM_FLAG \
-            ${{ matrix.cmake_arch_flag }} \
-            $DEPLOY_FLAG \
+            -DLLVM_DIR="${LLVM_DIR}" \
+            -DFIRST_USE_GC=OFF \
             -DBUILD_TESTS=ON \
-            -DBUILD_EXAMPLES=OFF
+            -DBUILD_EXAMPLES=OFF \
+            -DCMAKE_INSTALL_PREFIX=/usr/local \
+            -Wno-dev
 
       - name: Build
         run: cmake --build build --parallel
 
-      - name: Test
+      - name: Test (unit)
         run: cd build && ./bin/test_compiler
 
       - name: Package (CPack)
-        run: cd build && cpack
+        run: cd build && cpack -G "TGZ;ZIP"
 
-      # ── Upload artifacts ─────────────────────────────────────────────────────
       - name: List dist/
         run: ls -lh dist/
 
-      - name: Upload packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: dist-${{ matrix.platform_name }}
-          path: dist/
-          if-no-files-found: error
-
-  # ── Create GitHub Release ───────────────────────────────────────────────────
-  release:
-    needs: build
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download all dist artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: dist-*
-          merge-multiple: true
-          path: dist/
-
-      - name: List all packages
-        run: ls -lh dist/
-
-      - name: Extract version from tag
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-
-      - name: Extract release notes from CHANGELOG.md
-        id: notes
-        run: |
-          if grep -q "## \[${VERSION}\]" CHANGELOG.md 2>/dev/null; then
-            START=$(grep -n "## \[${VERSION}\]" CHANGELOG.md | head -1 | cut -d: -f1)
-            END=$(awk -v s="$START" 'NR>s && /^## \[/{print NR; exit}' CHANGELOG.md)
-            if [[ -n "$END" ]]; then
-              sed -n "${START},$((END-1))p" CHANGELOG.md > /tmp/release-notes.md
-            else
-              sed -n "${START},\$p" CHANGELOG.md > /tmp/release-notes.md
-            fi
-          else
-            echo "Release ${VERSION}" > /tmp/release-notes.md
-          fi
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: "First ${{ env.VERSION }}"
-          tag_name: ${{ github.ref_name }}
-          body_path: /tmp/release-notes.md
-          files: dist/*
-          draft: false
-          prerelease: false
-
-  # ── Update Homebrew formula sha256 ─────────────────────────────────────────
-  homebrew:
-    needs: release
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main   # update main, not the tag
-
-      - name: Download darwin-arm64 dist
-        uses: actions/download-artifact@v4
-        with:
-          name: dist-darwin-arm64
-          path: dist/
-
-      - name: Extract version and compute sha256
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
-          TGZ="dist/first-compiler-${VERSION}-Darwin-arm64.tar.gz"
-          SHA256="$(sha256sum "${TGZ}" | awk '{print $1}')"
-          echo "SHA256=${SHA256}" >> "$GITHUB_ENV"
-          echo "Tarball: ${TGZ}"
-          echo "sha256: ${SHA256}"
-
-      - name: Patch Homebrew formula
-        run: |
-          sed -i \
-            -e "s|releases/download/v[0-9.]*/first-compiler-[0-9.]*-Darwin-arm64.tar.gz|releases/download/v${VERSION}/first-compiler-${VERSION}-Darwin-arm64.tar.gz|g" \
-            -e "s/sha256 \"[a-f0-9]\{64\}\"/sha256 \"${SHA256}\"/" \
-            homebrew/first-compiler.rb
-          grep -A2 "url\|sha256" homebrew/first-compiler.rb | head -6
-
-      - name: Commit updated formula
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add homebrew/first-compiler.rb
-          git diff --cached --quiet && echo "No formula changes" || \
-            git commit -m "homebrew: update formula to v${VERSION}"
-          git push origin main
+          # Wait for the release to exist (local script creates it; allow 2 min)
+          for i in $(seq 1 24); do
+            if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" &>/dev/null; then
+              echo "Release v${VERSION} found."
+              break
+            fi
+            echo "Waiting for release v${VERSION} to appear… (${i}/24)"
+            sleep 5
+          done
+          gh release upload "v${VERSION}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber \
+            dist/first-compiler-${VERSION}-Linux-x86_64.tar.gz \
+            dist/first-compiler-${VERSION}-Linux-x86_64.zip
+          echo "Linux-x86_64 artifacts uploaded to release v${VERSION}"
