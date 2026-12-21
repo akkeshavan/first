@@ -1,30 +1,192 @@
-// Chapter 14: Higher-kinded types — user-defined Functor<F<_>> (Scala-like syntax)
+// =============================================================================
+// Chapter 14: Higher-kinded types
+// =============================================================================
+// 1. Functor<Option>  — map over Option<T> using method-call syntax
+// 2. Monad<Option>    — bind chain (short-circuits on None)
+// 3. Custom Functor   — user-defined Box<T> type with Functor<Box> implementation
+// 4. Result           — mapResult / andThen (2-param type constructor workaround)
+// 5. |> and >>= together — combining the HKT operators with pipe
+// =============================================================================
+
 import * "Prelude"
 
-// Higher-kinded type: F<_> means F has kind * -> * (type constructor).
-// map(receiver, f): so x.map(f) has receiver x : F<A>, arg f : (A -> B).
-interface Functor<F<_>> {
-  map: forall A B. function(F<A>, function(A) -> B) -> F<B>;
+// =============================================================================
+// 1. Functor<Option>
+// =============================================================================
+// Prelude provides implementation Functor<Option> { map = optionMap }
+// so we call .map(f) directly.
+
+function demoFunctorOption() -> Unit {
+    let a: Option<Int> = Some(21);
+    let b = a.map(function(x: Int) -> Int { return x * 2; });
+    match b {
+        Some(v) => println("map (*2) Some(21) = Some(" + intToString(v) + ")"),
+        None    => println("unexpected None")
+    };
+
+    // None passes through map unchanged
+    let c: Option<Int> = None();
+    let d = c.map(function(x: Int) -> Int { return x + 1; });
+    match d {
+        Some(v) => println("unexpected Some: " + intToString(v)),
+        None    => println("map (+1) None = None  (passes through)")
+    };
+    return;
 }
 
-// User-land Functor implementation for Option, using Prelude's Option/some/none.
-function optionMap<A, B>(opt: Option<A>, f: function(A) -> B) -> Option<B> {
-  return match opt {
-    None => none(),
-    Some(x) => some(f(x))
-  };
+// =============================================================================
+// 2. Monad<Option> — bind
+// =============================================================================
+// Prelude provides implementation Monad<Option> { bind = optionBind }
+// so we call .bind(f) directly, or use the >>= operator.
+
+function safeRecip(x: Int) -> Option<Float> {
+    return if (x == 0) { None() } else { Some(1.0 / intToFloat(x)) };
 }
 
-implementation Functor<Option> {
-  map = optionMap;
+function demoMonadOption() -> Unit {
+    // Method-call style: e.bind(f)
+    let e: Option<Int> = Some(10);
+    let f1 = e.bind(function(x: Int) -> Option<Int> { return Some(x + 5); });
+    match f1 {
+        Some(v) => println("bind (+5) Some(10) = Some(" + intToString(v) + ")"),
+        None    => println("unexpected None")
+    };
+
+    // Short-circuits on None
+    let g: Option<Int> = None();
+    let h = g.bind(function(x: Int) -> Option<Int> { return Some(x + 1); });
+    match h {
+        Some(v) => println("unexpected Some: " + intToString(v)),
+        None    => println("bind on None = None  (short-circuit)")
+    };
+
+    // Operator style: >>= (desugars to bind)
+    let chain = Some(4) >>= safeRecip;
+    match chain {
+        Some(v) => println("Some(4) >>= safeRecip = Some(" + floatToString(v) + ")"),
+        None    => println("unexpected None")
+    };
+
+    let zeroChain = Some(0) >>= safeRecip;
+    match zeroChain {
+        Some(v) => println("unexpected Some"),
+        None    => println("Some(0) >>= safeRecip = None  (short-circuit)")
+    };
+    return;
 }
 
+// =============================================================================
+// 3. Custom Functor<Box>
+// =============================================================================
+// A minimal single-parameter type constructor — demonstrates the full pattern:
+// define the type, write the map function, declare the implementation.
+
+type Box<T> = Boxed(T);
+
+function boxMap<A, B>(box: Box<A>, f: function(A) -> B) -> Box<B> {
+    return match box {
+        Boxed(x) => Boxed(f(x))
+    };
+}
+
+implementation Functor<Box> {
+    map = boxMap;
+}
+
+function demoCustomFunctor() -> Unit {
+    let b: Box<Int> = Boxed(5);
+    let mapped = b.map(function(x: Int) -> Int { return x * 10; });
+    match mapped {
+        Boxed(v) => println("Functor<Box>: map (*10) Boxed(5) = Boxed(" + intToString(v) + ")")
+    };
+    return;
+}
+
+// =============================================================================
+// 4. Result<T,E> — two-parameter workaround
+// =============================================================================
+// Result<T,E> has two type parameters, so it cannot be used as an HKT argument
+// to Functor<F<_>> directly. Use mapResult and andThen from Prelude instead.
+
+function requirePositive(n: Int) -> Result<Int, String> {
+    return if (n > 0) { Ok(n) } else { Err("not positive: " + intToString(n)) };
+}
+
+function demoResult() -> Unit {
+    let r: Result<Int, String> = Ok(7);
+
+    // fmap-equivalent: mapResult
+    let mapped = mapResult(r, function(x: Int) -> Int { return x * 3; });
+    match mapped {
+        Ok(v)  => println("mapResult (*3) Ok(7) = Ok(" + intToString(v) + ")"),
+        Err(e) => println("unexpected Err: " + e)
+    };
+
+    // bind-equivalent: andThen (or >>= operator — both work)
+    let chained = Ok(5) >>= requirePositive;
+    match chained {
+        Ok(v)  => println("Ok(5) >>= requirePositive = Ok(" + intToString(v) + ")"),
+        Err(e) => println("unexpected Err: " + e)
+    };
+
+    let errChained = Ok(0) >>= requirePositive;
+    match errChained {
+        Ok(v)  => println("unexpected Ok: " + intToString(v)),
+        Err(e) => println("Ok(0) >>= requirePositive = Err(\"" + e + "\")")
+    };
+    return;
+}
+
+// =============================================================================
+// 5. |> and >>= together
+// =============================================================================
+// |> is for plain function application (no failure).
+// >>= is for functions that may return None/Err.
+// They compose naturally: use |> inside >>= continuations.
+
+function clamp(lo: Int, hi: Int, n: Int) -> Int {
+    return if (n < lo) { lo } else if (n > hi) { hi } else { n };
+}
+
+function double(n: Int) -> Int { return n * 2; }
+
+function demoCombined() -> Unit {
+    let result = Some(7)
+        >>= requirePositive
+        >>= function(n: Int) -> Option<Int> {
+              // |> inside a >>= continuation for the pure transforms
+              return Some(n |> double |> clamp(0, 100));
+            };
+    match result {
+        Some(v) => println("Some(7) >>= requirePositive >>= double |> clamp = Some(" + intToString(v) + ")"),
+        None    => println("unexpected None")
+    };
+    return;
+}
+
+// =============================================================================
+// main
+// =============================================================================
 interaction main() -> Unit {
-  let o: Option<Int> = some(42);
-  let dbl = function(n: Int) -> Int { return n * 2; };
-  let mapped = o.map(dbl);
-  match mapped {
-    Some(v) => println("Functor<Option>: map (*2) Some(42) = Some(" + intToString(v) + ")"),
-    None => println("unexpected None")
-  };
+    println("=== 1. Functor<Option> ===");
+    demoFunctorOption();
+
+    println("");
+    println("=== 2. Monad<Option> ===");
+    demoMonadOption();
+
+    println("");
+    println("=== 3. Custom Functor<Box> ===");
+    demoCustomFunctor();
+
+    println("");
+    println("=== 4. Result<T,E> (mapResult / andThen / >>=) ===");
+    demoResult();
+
+    println("");
+    println("=== 5. |> and >>= combined ===");
+    demoCombined();
+
+    return;
 }
