@@ -68,8 +68,8 @@ function optionAp<A, B>(optF: Option<function(A) -> B>, optA: Option<A>) -> Opti
 //   f <*> m   =>  apply(f, m)
 //   m >> n    =>  bind(m, function(_) { return n; })   (n is deferred, not eager)
 //
-// These work for Option<T> in both pure functions and interactions.
-// For Result<T,E> use andThen / mapResult directly (2-param HKT not yet supported).
+// These work for Option<T> and Result<T,E> in both pure functions and interactions.
+// Result<T,E> overloads are defined below — >>= <$> <*> work for Result too.
 function bind<A, B>(m: Option<A>, f: function(A) -> Option<B>) -> Option<B> {
   return optionBind(m, f);
 }
@@ -78,6 +78,18 @@ function fmap<A, B>(f: function(A) -> B, m: Option<A>) -> Option<B> {
 }
 function apply<A, B>(f: Option<function(A) -> B>, m: Option<A>) -> Option<B> {
   return optionAp(f, m);
+}
+
+// Result<T,E> overloads for >>=, <$>, <*>.
+// The compiler resolves the right overload from the first argument's type.
+function bind<T, U, E>(r: Result<T, E>, f: function(T) -> Result<U, E>) -> Result<U, E> {
+  return match r { Ok(v) => f(v), Err(e) => Err(e) };
+}
+function fmap<A, B, E>(f: function(A) -> B, m: Result<A, E>) -> Result<B, E> {
+  return match m { Ok(v) => Ok(f(v)), Err(e) => Err(e) };
+}
+function apply<A, B, E>(rF: Result<function(A) -> B, E>, rA: Result<A, E>) -> Result<B, E> {
+  return match rF { Ok(f) => fmap(f, rA), Err(e) => Err(e) };
 }
 
 // Result<T, E>: Ok(value) or Err(error). Used for operations that may fail.
@@ -131,6 +143,10 @@ function resultAp<A, B, E>(rF: Result<function(A) -> B, E>, rA: Result<A, E>) ->
     Err(e) => Err(e)
   };
 }
+
+// mapInteraction / filterInteraction / forEachInteraction are reserved for the
+// first-class Interaction<T> milestone. Until then, write explicit for-loops in
+// the calling interaction directly.
 
 interface ToString<T> {
     toString: function(T) -> String;

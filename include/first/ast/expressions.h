@@ -157,6 +157,10 @@ public:
     void setResolvedFunctionName(std::string name) { resolvedFunctionName_ = std::move(name); }
     bool hasResolvedFunctionName() const { return !resolvedFunctionName_.empty(); }
 
+    void prependArg(std::unique_ptr<Expr> arg) {
+        args_.insert(args_.begin(), std::move(arg));
+    }
+
     void accept(ASTVisitor& visitor) override {
         visitor.visitFunctionCallExpr(this);
     }

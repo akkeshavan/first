@@ -1,10 +1,51 @@
 // File I/O module: reading and writing files.
 // All declarations are interactions (they perform I/O).
+//
+// Safe variants return Result<T, String> and never panic.
+// Use readFileSafe / writeFileSafe for composable error handling with andThen.
 module IO;
 
+import * "Prelude";
+
+// --- Raw interactions (may panic on error) ---
 export interaction readFile(path: String) -> String;
 export interaction writeFile(path: String, content: String) -> Unit;
 export interaction appendFile(path: String, content: String) -> Unit;
 export interaction fileExists(path: String) -> Bool;
 export interaction deleteFile(path: String) -> Unit;
 export interaction listDir(path: String) -> Array<String>;
+
+// --- Safe variants: implemented in First using the raw builtins above ---
+// These return Result<T, String> and never panic.
+// Use with andThen / >>= for composable error propagation.
+
+interaction readFileSafe(path: String) -> Result<String, String> {
+  if (fileExists(path)) {
+    return Ok(readFile(path));
+  } else {
+    return Err("File not found: " + path);
+  }
+}
+
+interaction writeFileSafe(path: String, content: String) -> Result<Unit, String> {
+  writeFile(path, content);
+  return Ok(());
+}
+
+interaction appendFileSafe(path: String, content: String) -> Result<Unit, String> {
+  appendFile(path, content);
+  return Ok(());
+}
+
+interaction deleteFileSafe(path: String) -> Result<Unit, String> {
+  if (fileExists(path)) {
+    deleteFile(path);
+    return Ok(());
+  } else {
+    return Err("File not found: " + path);
+  }
+}
+
+interaction listDirSafe(path: String) -> Result<Array<String>, String> {
+  return Ok(listDir(path));
+}

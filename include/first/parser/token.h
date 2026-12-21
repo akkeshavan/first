@@ -88,11 +88,12 @@
     OpRangeInclusive,
     OpPipe,  // | for sum types (V1(T1) | V2(T2))
 
-    // Monadic / functional operators (for interactions)
-    OpBind,   // >>=
-    OpThen,   // >>
-    OpFmap,   // <$>
-    OpApply,  // <*>
+    // Monadic / functional operators
+    OpBind,         // >>=
+    OpThen,         // >>
+    OpFmap,         // <$>
+    OpApply,        // <*>
+    OpPipeForward,  // |>
 
     // Delimiters / punctuation
     LParen,

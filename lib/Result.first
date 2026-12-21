@@ -1,0 +1,76 @@
+// Result<T, E> — full standalone module.
+// import * "Result";
+module Result;
+
+type Result<T, E> = Ok(T) | Err(E);
+
+function ok<T, E>(value: T) -> Result<T, E>  { return Ok(value); }
+function err<T, E>(error: E) -> Result<T, E> { return Err(error); }
+
+function isOk<T, E>(r: Result<T, E>) -> Bool {
+  return match r { Ok(_) => true, Err(_) => false };
+}
+function isErr<T, E>(r: Result<T, E>) -> Bool {
+  return match r { Ok(_) => false, Err(_) => true };
+}
+
+function unwrapOrResult<T, E>(r: Result<T, E>, default: T) -> T {
+  return match r { Ok(v) => v, Err(_) => default };
+}
+
+// map: transform the Ok value, propagate Err.
+function mapResult<T, U, E>(r: Result<T, E>, f: function(T) -> U) -> Result<U, E> {
+  return match r { Ok(v) => Ok(f(v)), Err(e) => Err(e) };
+}
+
+// mapErr: transform the Err value, propagate Ok.
+function mapErr<T, E, F>(r: Result<T, E>, f: function(E) -> F) -> Result<T, F> {
+  return match r { Ok(v) => Ok(v), Err(e) => Err(f(e)) };
+}
+
+// andThen / bind: apply f to Ok value, flatten, propagate Err.
+function andThen<T, U, E>(r: Result<T, E>, f: function(T) -> Result<U, E>) -> Result<U, E> {
+  return match r { Ok(v) => f(v), Err(e) => Err(e) };
+}
+
+// Alias for >>= desugaring target (via Prelude; listed here for completeness).
+function bindResult<T, U, E>(r: Result<T, E>, f: function(T) -> Result<U, E>) -> Result<U, E> {
+  return andThen(r, f);
+}
+
+// orElse: return self if Ok, otherwise apply f to the Err.
+function orElse<T, E, F>(r: Result<T, E>, f: function(E) -> Result<T, F>) -> Result<T, F> {
+  return match r { Ok(v) => Ok(v), Err(e) => f(e) };
+}
+
+// Convert between Option and Result.
+function fromOption<T, E>(opt: Option<T>, error: E) -> Result<T, E> {
+  return match opt { Some(v) => Ok(v), None => Err(error) };
+}
+function toOption<T, E>(r: Result<T, E>) -> Option<T> {
+  return match r { Ok(v) => Some(v), Err(_) => None() };
+}
+
+// applicative: apply a Result-wrapped function to a Result-wrapped value.
+function resultAp<A, B, E>(rF: Result<function(A) -> B, E>, rA: Result<A, E>) -> Result<B, E> {
+  return match rF { Ok(f) => mapResult(rA, f), Err(e) => Err(e) };
+}
+
+// sequence: turn Array<Result<T,E>> into Result<Array<T>,E>.
+// Returns the first Err encountered, or Ok of all values.
+function sequenceResult<T, E>(rs: Array<Result<T, E>>) -> Result<Array<T>, E> {
+  let result: Array<T> = [];
+  let i = 0;
+  let len = arrayLength(rs);
+  let firstErr: Option<E> = None();
+  while (i < len) {
+    match rs[i] {
+      Err(e) => { firstErr = Some(e); i = len; },
+      Ok(v)  => { result = arrayAppend(result, v); i = i + 1; }
+    };
+  };
+  return match firstErr {
+    Some(e) => Err(e),
+    None    => Ok(result)
+  };
+}

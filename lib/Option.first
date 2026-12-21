@@ -1,0 +1,86 @@
+// Option<T> — full standalone module.
+// Provides everything from Prelude's Option fragment plus extras.
+// import * "Option";   or   import * "Prelude";  (both give the core operations)
+module Option;
+
+type Option<T> = Some(T) | None;
+
+function some<T>(x: T) -> Option<T>     { return Some(x); }
+function none<T>() -> Option<T>          { return None(); }
+
+function isSome<T>(opt: Option<T>) -> Bool {
+  return match opt { Some(_) => true, None => false };
+}
+function isNone<T>(opt: Option<T>) -> Bool {
+  return match opt { Some(_) => false, None => true };
+}
+
+function unwrapOr<T>(opt: Option<T>, default: T) -> T {
+  return match opt { Some(v) => v, None => default };
+}
+
+// unwrap: panics (returns default) when None — use only when None is impossible.
+function unwrap<T>(opt: Option<T>, default: T) -> T {
+  return match opt { Some(v) => v, None => default };
+}
+
+// map: apply f to the value inside, or propagate None.
+function map<A, B>(opt: Option<A>, f: function(A) -> B) -> Option<B> {
+  return match opt { Some(v) => Some(f(v)), None => None() };
+}
+
+// flatMap / bind: apply f which itself returns Option, flatten one level.
+function flatMap<A, B>(opt: Option<A>, f: function(A) -> Option<B>) -> Option<B> {
+  return match opt { Some(v) => f(v), None => None() };
+}
+
+// Aliases to match Prelude names (>>= and <$> desugaring targets).
+function bind<A, B>(m: Option<A>, f: function(A) -> Option<B>) -> Option<B> {
+  return flatMap(m, f);
+}
+function fmap<A, B>(f: function(A) -> B, m: Option<A>) -> Option<B> {
+  return map(m, f);
+}
+function apply<A, B>(optF: Option<function(A) -> B>, optA: Option<A>) -> Option<B> {
+  return match optF { Some(f) => map(optA, f), None => None() };
+}
+
+// filter: keep the value only if the predicate holds.
+function filter<T>(opt: Option<T>, pred: function(T) -> Bool) -> Option<T> {
+  return match opt {
+    Some(v) => if (pred(v)) { Some(v) } else { None() },
+    None    => None()
+  };
+}
+
+// zip: combine two Options into a pair, or None if either is None.
+function zip<A, B>(a: Option<A>, b: Option<B>) -> Option<(A, B)> {
+  return match a {
+    None    => None(),
+    Some(x) => match b {
+      None    => None(),
+      Some(y) => Some((x, y))
+    }
+  };
+}
+
+// orElse: return self if Some, otherwise evaluate the alternative.
+function orElse<T>(opt: Option<T>, alternative: Option<T>) -> Option<T> {
+  return match opt { Some(_) => opt, None => alternative };
+}
+
+// sequence: turn Array<Option<T>> into Option<Array<T>>.
+// Returns None if any element is None; otherwise Some of all values.
+function sequence<T>(opts: Array<Option<T>>) -> Option<Array<T>> {
+  let result: Array<T> = [];
+  let i = 0;
+  let len = arrayLength(opts);
+  let failed = false;
+  while (i < len) {
+    match opts[i] {
+      None    => { failed = true; i = len; },
+      Some(v) => { result = arrayAppend(result, v); i = i + 1; }
+    };
+  };
+  return if (failed) { None() } else { Some(result) };
+}

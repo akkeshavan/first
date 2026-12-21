@@ -1,0 +1,97 @@
+// Monad.first — effect-aware combinators built on the Monad<M<_>> interface.
+// Requires Prelude for Option and the Monad/Functor/Applicative interfaces.
+// import * "Monad";
+module Monad;
+
+import * "Prelude";
+
+// sequence: run a list of Option computations, collect all results.
+// Returns None if any element is None; otherwise Some of the collected values.
+// (See Option.first for the Array-based version; this works over List<Option<T>>.)
+function sequenceOption<T>(opts: Array<Option<T>>) -> Option<Array<T>> {
+  let acc: Array<T> = [];
+  let i = 0;
+  let len = arrayLength(opts);
+  while (i < len) {
+    match opts[i] {
+      None    => { return None(); },
+      Some(v) => { acc = arrayAppend(acc, v); i = i + 1; }
+    };
+  };
+  return Some(acc);
+}
+
+// mapM: apply an Option-returning function to each element, collect results.
+// Short-circuits on the first None.
+function mapMOption<A, B>(xs: Array<A>, f: function(A) -> Option<B>) -> Option<Array<B>> {
+  let acc: Array<B> = [];
+  let i = 0;
+  let len = arrayLength(xs);
+  while (i < len) {
+    match f(xs[i]) {
+      None    => { return None(); },
+      Some(v) => { acc = arrayAppend(acc, v); i = i + 1; }
+    };
+  };
+  return Some(acc);
+}
+
+// forM: mapM with arguments flipped (convenient for inline lambdas).
+function forMOption<A, B>(f: function(A) -> Option<B>, xs: Array<A>) -> Option<Array<B>> {
+  return mapMOption(xs, f);
+}
+
+// when: run opt only when the condition holds; return Some(unit) or None.
+// Useful for conditional Option chains.
+function whenOption(cond: Bool, opt: Option<Unit>) -> Option<Unit> {
+  return if (cond) { opt } else { Some(()) };
+}
+
+// unless: inverse of when.
+function unlessOption(cond: Bool, opt: Option<Unit>) -> Option<Unit> {
+  return if (cond) { Some(()) } else { opt };
+}
+
+// replicateM: run the same Option computation n times, collect results.
+function replicateMOption<T>(n: Int, opt: Option<T>) -> Option<Array<T>> {
+  let acc: Array<T> = [];
+  let i = 0;
+  while (i < n) {
+    match opt {
+      None    => { return None(); },
+      Some(v) => { acc = arrayAppend(acc, v); i = i + 1; }
+    };
+  };
+  return Some(acc);
+}
+
+// Result variants — same combinators for Result<T,E>.
+function sequenceResult<T, E>(rs: Array<Result<T, E>>) -> Result<Array<T>, E> {
+  let acc: Array<T> = [];
+  let i = 0;
+  let len = arrayLength(rs);
+  while (i < len) {
+    match rs[i] {
+      Err(e) => { return Err(e); },
+      Ok(v)  => { acc = arrayAppend(acc, v); i = i + 1; }
+    };
+  };
+  return Ok(acc);
+}
+
+function mapMResult<A, B, E>(xs: Array<A>, f: function(A) -> Result<B, E>) -> Result<Array<B>, E> {
+  let acc: Array<B> = [];
+  let i = 0;
+  let len = arrayLength(xs);
+  while (i < len) {
+    match f(xs[i]) {
+      Err(e) => { return Err(e); },
+      Ok(v)  => { acc = arrayAppend(acc, v); i = i + 1; }
+    };
+  };
+  return Ok(acc);
+}
+
+function forMResult<A, B, E>(f: function(A) -> Result<B, E>, xs: Array<A>) -> Result<Array<B>, E> {
+  return mapMResult(xs, f);
+}

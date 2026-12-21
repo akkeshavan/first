@@ -132,10 +132,11 @@
 
     // Monadic operators (only valid in interaction functions; semantic
     // restrictions are enforced later, we just surface them as tokens here).
-    case FirstLexer::BIND:  kind = TokenKind::OpBind; break;   // >>=
-    case FirstLexer::THEN:  kind = TokenKind::OpThen; break;   // >>
-    case FirstLexer::FMAP:  kind = TokenKind::OpFmap; break;   // <$>
-    case FirstLexer::APPLY: kind = TokenKind::OpApply; break;  // <*>
+    case FirstLexer::BIND:  kind = TokenKind::OpBind; break;         // >>=
+    case FirstLexer::THEN:  kind = TokenKind::OpThen; break;         // >>
+    case FirstLexer::FMAP:  kind = TokenKind::OpFmap; break;         // <$>
+    case FirstLexer::APPLY: kind = TokenKind::OpApply; break;        // <*>
+    case FirstLexer::PIPE:  kind = TokenKind::OpPipeForward; break;  // |>
 
      case FirstLexer::LPAREN: kind = TokenKind::LParen; break;
      case FirstLexer::RPAREN: kind = TokenKind::RParen; break;
@@ -2774,21 +2775,71 @@ std::unique_ptr<ast::Expr> FirstParser::parseExpression() {
     while (current().kind == TokenKind::OpBind ||
            current().kind == TokenKind::OpThen ||
            current().kind == TokenKind::OpFmap ||
-           current().kind == TokenKind::OpApply) {
+           current().kind == TokenKind::OpApply ||
+           current().kind == TokenKind::OpPipeForward) {
         SourceLocation loc = current().loc;
         TokenKind op = current().kind;
         advance();
 
         auto rhs = parseUserInfixExpr(0);
         if (!rhs) {
-            reportSyntaxError("expected expression after monadic operator");
+            reportSyntaxError("expected expression after operator");
             break;
+        }
+
+        // |> desugars: a |> f  =>  f(a)
+        //              a |> f(y)  =>  f(a, y)  (inject a as first argument)
+        if (op == TokenKind::OpPipeForward) {
+            if (auto* varExpr = dynamic_cast<ast::VariableExpr*>(rhs.get())) {
+                // bare identifier: a |> f  =>  f(a)
+                std::vector<std::unique_ptr<ast::Expr>> pipeArgs;
+                pipeArgs.push_back(std::move(expr));
+                auto pipeCall = std::make_unique<ast::FunctionCallExpr>(
+                    loc, varExpr->getName(), std::move(pipeArgs));
+                pipeCall->setDesugaredMonadicOp(true);
+                expr = std::move(pipeCall);
+            } else if (auto* callExpr = dynamic_cast<ast::FunctionCallExpr*>(rhs.get())) {
+                // existing call: a |> f(y)  =>  f(a, y)
+                callExpr->prependArg(std::move(expr));
+                callExpr->setDesugaredMonadicOp(true);
+                expr = std::move(rhs);
+            } else {
+                reportSyntaxError("|> requires a function name or call expression on the right-hand side");
+                break;
+            }
+            continue;
+        }
+
+        // a >> b  =>  bind(a, function(_) { return b; })
+        // This defers b so a short-circuiting monad (Option/Result) never
+        // evaluates b when a fails.  All other operators desugar directly.
+        if (op == TokenKind::OpThen) {
+            std::vector<std::unique_ptr<ast::Parameter>> params;
+            params.push_back(std::make_unique<ast::Parameter>(
+                loc, "_", std::make_unique<ast::GenericType>(loc, "Any")));
+
+            SourceLocation rhsLoc = rhs->getLocation();
+            std::vector<std::unique_ptr<ast::Stmt>> body;
+            body.push_back(std::make_unique<ast::ReturnStmt>(rhsLoc, std::move(rhs)));
+
+            std::unique_ptr<ast::Type> retType; // inferred
+            auto lambda = std::make_unique<ast::LambdaExpr>(
+                loc, std::move(params), std::move(retType), std::move(body));
+
+            std::vector<std::unique_ptr<ast::Expr>> bindArgs;
+            bindArgs.push_back(std::move(expr));
+            bindArgs.push_back(std::move(lambda));
+
+            auto call = std::make_unique<ast::FunctionCallExpr>(
+                loc, "bind", std::move(bindArgs));
+            call->setDesugaredMonadicOp(true);
+            expr = std::move(call);
+            continue;
         }
 
         std::string funcName;
         switch (op) {
         case TokenKind::OpBind:  funcName = "bind";  break;
-        case TokenKind::OpThen:  funcName = "then";  break;
         case TokenKind::OpFmap:  funcName = "fmap";  break;
         case TokenKind::OpApply: funcName = "apply"; break;
         default:
@@ -2945,7 +2996,7 @@ std::unique_ptr<ast::Expr> FirstParser::parseDoBlockExpr() {
                 item.name,
                 std::make_unique<ast::GenericType>(item.loc, "Any")));
         } else if (item.kind == DoKind::Expr) {
-            funcName = "then";
+            funcName = "bind";
             // function(_) { return acc; }
             params.push_back(std::make_unique<ast::Parameter>(
                 item.loc,
