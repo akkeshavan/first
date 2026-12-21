@@ -130,6 +130,16 @@ cmake "$PROJECT" \
     -DCMAKE_INSTALL_PREFIX=/usr/local \
     -Wno-dev 2>&1 | tail -3
 
+# Seed ANTLR-generated parser files from the existing dev build so the
+# Release build does not regenerate them with a potentially newer (and
+# incompatible) antlr4-tools version.
+DEV_GEN="${PROJECT}/build/generated"
+if [[ -d "$DEV_GEN" && -f "$DEV_GEN/FirstParser.cpp" ]]; then
+    mkdir -p "$BUILD_RELEASE/generated"
+    cp "$DEV_GEN/"* "$BUILD_RELEASE/generated/"
+    echo "  (seeded ANTLR generated files from build/generated)"
+fi
+
 echo "  Building…"
 cmake --build "$BUILD_RELEASE" --parallel 2>&1 | tail -3
 
