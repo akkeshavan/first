@@ -66,7 +66,9 @@ First has a dedicated `interaction` keyword that makes the function/effect split
 | `>>=` for `Result<T,E>` | ✅ via Prelude `bind` overload | ✅ |
 | Auto-lift pure function into interaction | ✅ call site composes naturally | ✅ via `pure` / `return` |
 | `>>` evaluation order | ✅ deferred (RHS wrapped in thunk) | ✅ deferred (do-notation lambda) |
-| `mapInteraction` / HOF over interaction callbacks | Planned (needs first-class `Interaction<T>`) | ✅ via IO monad |
+| `Interaction<T>` first-class deferred computations | ✅ free monad + trampoline (`lib/Interaction.first`) | ✅ `IO` monad is first-class |
+| Stack-safe deeply recursive effects | ✅ trampoline in `runInteraction` | ✅ via stack frames / `IO` |
+| `mapInteraction` / HOF over interaction arrays | ⚠️ manual loop required (generic array indexing pending) | ✅ via `IO.forM` |
 
 ### Pattern matching
 

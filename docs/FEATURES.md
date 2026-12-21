@@ -1,6 +1,6 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-20 (Vec<T,n> preservation+progress proofs verified in first-self-verifier)  
+**Last updated:** 2026-12-21 (Interaction<T> first-class deferred computations with trampoline executor)  
 **Test suite:** passing (351/351 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.6.0-dev (LLVM backend)  
 **Package manager:** `fir` v0.5.7
@@ -67,6 +67,10 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `bind`/`fmap`/`apply` free functions for `Option<T>` in Prelude | ✅ | App C | — |
 | `bind`/`fmap`/`apply` overloads for `Result<T,E>` — `>>=` / `<$>` / `<*>` work for Result | ✅ | App C | — |
 | Functional core / interaction shell composition pattern | ✅ | Ch 2 | — |
+| `Interaction<T>` first-class deferred computations (free monad + trampoline) | ✅ | Ch 16 | — |
+| `pureInteraction`, `bindInteraction`, `runInteraction` built-in generics | ✅ | Ch 16 | — |
+| `printlnInteraction`, `readLineInteraction`, `noOpInteraction` stdlib primitives | ✅ | Ch 16 | — |
+| `>>=` / `mapI` / `thenI` / `whenI` combinators in `lib/Interaction.first` | ✅ | Ch 16 | — |
 | `intToString`, `floatToString` builtins | ✅ | Ch 4 | `int_to_string` |
 | `regexMatches/Search/Replace/ReplaceAll/Extract` | ✅ | Ch 4 | — |
 | `Char` builtins (`toInt`, `fromInt`, `isAlpha`, …) | ✅ | Ch 4 | `typesys_char_ops` |
