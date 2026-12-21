@@ -1,0 +1,82 @@
+// Interaction<T> — first-class deferred computations
+//
+// An Interaction<T> is a DATA STRUCTURE describing a computation that
+// may perform effects and eventually produces a value of type T.
+// Creating an Interaction<T> does nothing. Only runInteraction executes it.
+//
+// Usage: import * "Interaction"
+
+// ── Core constructors ──────────────────────────────────────────────────────────
+// pureInteraction, bindInteraction, runInteraction are built-in generics.
+// The type checker handles their type signatures; the IR generator handles code gen.
+// They cannot be declared as `extern function<T>` because First extern syntax
+// does not support type parameters.
+//
+// User code calls them directly — no declaration needed here.
+
+// ── Deferred I/O primitives ────────────────────────────────────────────────────
+// These create Interaction nodes. They do NOT execute the I/O.
+
+extern function printlnInteraction(s: String) -> Interaction<Unit>
+extern function printInteraction(s: String) -> Interaction<Unit>
+extern function readLineInteraction() -> Interaction<String>
+extern function readFileInteraction(path: String) -> Interaction<Result<String, String>>
+extern function writeFileInteraction(path: String, content: String) -> Interaction<Result<Unit, String>>
+extern function eprintlnInteraction(s: String) -> Interaction<Unit>
+
+// A pure interaction that returns Unit immediately, performing no effects.
+// Use as the base case when an Interaction<Unit> is needed with no action.
+extern function noOpInteraction() -> Interaction<Unit>
+
+// ── Monadic operator overloads ────────────────────────────────────────────────
+// These make >>= and <$> work on Interaction<T> values.
+
+function bind<A, B>(m: Interaction<A>, f: function(A) -> Interaction<B>) -> Interaction<B> {
+    return bindInteraction(m, f);
+}
+
+function fmap<A, B>(f: function(A) -> B, m: Interaction<A>) -> Interaction<B> {
+    return bindInteraction(m, function(a: A) -> Interaction<B> {
+        return pureInteraction(f(a));
+    });
+}
+
+// ── Combinators ───────────────────────────────────────────────────────────────
+
+// Lift a pure value (alias for pureInteraction, reads more naturally in pipelines)
+function lift<T>(value: T) -> Interaction<T> {
+    return pureInteraction(value);
+}
+
+// Map a pure function over Interaction<A> — produces Interaction<B>
+function mapI<A, B>(f: function(A) -> B, m: Interaction<A>) -> Interaction<B> {
+    return bindInteraction(m, function(a: A) -> Interaction<B> {
+        return pureInteraction(f(a));
+    });
+}
+
+// Apply an Interaction<function> to an Interaction<A>
+function applyI<A, B>(mf: Interaction<function(A) -> B>, ma: Interaction<A>) -> Interaction<B> {
+    return bindInteraction(mf, function(f: function(A) -> B) -> Interaction<B> {
+        return bindInteraction(ma, function(a: A) -> Interaction<B> {
+            return pureInteraction(f(a));
+        });
+    });
+}
+
+// Discard first result, run second (lazy >> for interactions)
+function thenI<A, B>(ma: Interaction<A>, mb: Interaction<B>) -> Interaction<B> {
+    return bindInteraction(ma, function(ignored: A) -> Interaction<B> {
+        return mb;
+    });
+}
+
+// Note: mapI_run, forI, sequenceI would need generic array indexing support in the
+// compiler's IR generator before they can be defined here as generic functions.
+// In the meantime, use explicit loop { if (cond) { break; } else { }; body } in
+// interaction bodies (First uses 'loop'+'break', not 'while').
+
+// Run a conditional interaction: execute m only when cond is true.
+function whenI(cond: Bool, m: Interaction<Unit>) -> Interaction<Unit> {
+    return if (cond) { m } else { noOpInteraction() };
+}

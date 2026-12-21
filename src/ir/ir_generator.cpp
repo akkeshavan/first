@@ -2662,6 +2662,18 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
         if (n == "readInt") return {"first_read_int", llvm::FunctionType::get(i64, {}, false)};
         if (n == "readFloat") return {"first_read_float", llvm::FunctionType::get(f64, {}, false)};
         if (n == "eprintln") return {"first_eprintln", llvm::FunctionType::get(voidTy, {i8ptr}, false)};
+        // Interaction<T> deferred constructors
+        if (n == "pureInteraction")    return {"first_interaction_pure",     llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "printlnInteraction") return {"first_interaction_println",  llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "printInteraction")   return {"first_interaction_print",    llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "readLineInteraction")  return {"first_interaction_readline",  llvm::FunctionType::get(i8ptr, {}, false)};
+        if (n == "readFileInteraction")  return {"first_interaction_readfile",  llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "writeFileInteraction") return {"first_interaction_writefile", llvm::FunctionType::get(i8ptr, {i8ptr, i8ptr}, false)};
+        if (n == "eprintlnInteraction")  return {"first_interaction_eprintln",  llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "sleepInteraction")     return {"first_interaction_sleep",     llvm::FunctionType::get(i8ptr, {i64}, false)};
+        if (n == "noOpInteraction")      return {"noOpInteraction",             llvm::FunctionType::get(i8ptr, {}, false)};
+        // runInteraction(m) — executes deferred computation; returns opaque ptr (the T value)
+        if (n == "runInteraction") return {"first_run_interaction", llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
         // IO
         if (n == "appendFile") return {"first_append_file", llvm::FunctionType::get(voidTy, {i8ptr, i8ptr}, false)};
         if (n == "fileExists") return {"first_file_exists", llvm::FunctionType::get(i64, {i8ptr}, false)};
@@ -3806,6 +3818,27 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
         arrayMetadata_[resultAlloca] = meta;
         arrayMetadata_[builder_->CreateBitCast(resultAlloca, i8ptr)] = meta;
         return builder_->CreateBitCast(resultAlloca, i8ptr, "filter_arr");
+    }
+
+    // bindInteraction(m, f) — extract funcptr/envptr from closure, call first_interaction_bind
+    if (funcName == "bindInteraction" && args.size() == 2) {
+        llvm::Value* m = args[0];
+        llvm::Value* closure = args[1];
+        llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
+        // Extract funcptr (slot 0) and envptr (slot 1) from closure struct
+        llvm::StructType* closureTy = llvm::StructType::get(context_, {ptrTy, ptrTy});
+        llvm::Value* closurePtr = builder_->CreateBitCast(closure, ptrTy, "bind_clos");
+        llvm::Value* fpSlot = builder_->CreateStructGEP(closureTy, closurePtr, 0, "bind_fp_slot");
+        llvm::Value* funcptr = builder_->CreateLoad(ptrTy, fpSlot, "bind_fp");
+        llvm::Value* epSlot = builder_->CreateStructGEP(closureTy, closurePtr, 1, "bind_ep_slot");
+        llvm::Value* envptr = builder_->CreateLoad(ptrTy, epSlot, "bind_ep");
+        // Call first_interaction_bind(m, funcptr, envptr)
+        llvm::FunctionType* bindFTy = llvm::FunctionType::get(ptrTy, {ptrTy, ptrTy, ptrTy}, false);
+        llvm::Function* bindFn = module_->getFunction("first_interaction_bind");
+        if (!bindFn)
+            bindFn = llvm::Function::Create(bindFTy, llvm::Function::ExternalLinkage,
+                                            "first_interaction_bind", module_.get());
+        return builder_->CreateCall(bindFn, {m, funcptr, envptr}, "bind_node");
     }
 
     // toString(x) dispatch: rewrite to type-specific function or identity (String)
@@ -6091,13 +6124,16 @@ llvm::Function* IRGenerator::generateClosureFunction(ast::LambdaExpr* expr,
         paramTypes.push_back(llvm::PointerType::get(context_, 0)); // env ptr first
     }
 
-    // Add lambda parameters
+    // Add lambda parameters (void/Unit → i8* since LLVM forbids void params)
     for (const auto& param : expr->getParameters()) {
         llvm::Type* paramType = convertType(param->getType());
-        if (paramType) {
+        if (paramType && !paramType->isVoidTy()) {
             paramTypes.push_back(paramType);
-        } else {
+        } else if (!paramType) {
             paramTypes.push_back(llvm::Type::getInt64Ty(context_));
+        } else {
+            // Unit param: use ptr (the caller passes null; we ignore it)
+            paramTypes.push_back(llvm::PointerType::get(context_, 0));
         }
     }
     
@@ -6169,10 +6205,12 @@ llvm::Function* IRGenerator::generateClosureFunction(ast::LambdaExpr* expr,
         llvm::Argument* arg = func->getArg(paramIndex++);
         arg->setName(param->getName());
 
-        // Allocate space for parameter
+        // Allocate space for parameter (Unit → ptr since LLVM cannot alloca void)
         llvm::Type* paramType = convertType(param->getType());
-        if (paramType) {
-            llvm::AllocaInst* alloca = builder_->CreateAlloca(paramType, nullptr, param->getName());
+        llvm::Type* allocaTy = (paramType && paramType->isVoidTy())
+            ? llvm::PointerType::get(context_, 0) : paramType;
+        if (allocaTy) {
+            llvm::AllocaInst* alloca = builder_->CreateAlloca(allocaTy, nullptr, param->getName());
             builder_->CreateStore(arg, alloca);
             setVariable(param->getName(), alloca, paramType);
             // Register record metadata so field access works on record-type parameters

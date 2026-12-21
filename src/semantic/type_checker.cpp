@@ -378,7 +378,7 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
                 }
             }
             if (name != "Array" && name != "Option" && name != "Range" && name != "Channel" &&
-                name != "Vec" && name != "Fin")
+                name != "Vec" && name != "Fin" && name != "Interaction")
                 errorReporter_.error(type->getLocation(), "Type not found: " + name);
         }
     };
@@ -2207,6 +2207,51 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
         if (n != 2) return err("writeFile(filename, content) expects 2 arguments");
         if (!arg(0) || !arg(1)) return nullptr;
         return createUnitType().release();
+    }
+    // ── Interaction<T> built-ins ───────────────────────────────────────────────
+    // These are generics that cannot be declared as `extern function<T>` in First.
+    // The type checker handles them here; the IR generator handles code generation.
+    if (name == "pureInteraction") {
+        if (n != 1) return err("pureInteraction(value) expects 1 argument");
+        ast::Type* valType = arg(0);
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        if (valType) typeArgs.push_back(copyType(valType));
+        else         typeArgs.push_back(createUnitType());
+        return new ast::ParameterizedType(expr->getLocation(), "Interaction", std::move(typeArgs));
+    }
+    if (name == "bindInteraction") {
+        // bindInteraction(m: Interaction<A>, f: function(A) -> Interaction<B>) -> Interaction<B>
+        if (n != 2) return err("bindInteraction(m, f) expects 2 arguments");
+        ast::Type* mType = arg(0);
+        auto* paramType = mType ? dynamic_cast<ast::ParameterizedType*>(getEffectiveType(mType)) : nullptr;
+        if (paramType && paramType->getBaseName() == "Interaction" && !paramType->getTypeArgs().empty()) {
+            // Try to infer B from f's return type
+            ast::Type* fType = arg(1);
+            if (auto* ft = dynamic_cast<ast::FunctionType*>(getEffectiveType(fType))) {
+                if (ft->getReturnType()) return copyType(ft->getReturnType()).release();
+            }
+        }
+        // Fall back: return Interaction<unknown-inferred-later>
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(std::make_unique<ast::GenericType>(expr->getLocation(), "_B"));
+        return new ast::ParameterizedType(expr->getLocation(), "Interaction", std::move(typeArgs));
+    }
+    if (name == "runInteraction") {
+        // runInteraction(m: Interaction<T>) -> T
+        if (n != 1) return err("runInteraction(m) expects 1 argument");
+        ast::Type* mType = arg(0);
+        auto* paramType = mType ? dynamic_cast<ast::ParameterizedType*>(getEffectiveType(mType)) : nullptr;
+        if (paramType && paramType->getBaseName() == "Interaction" && !paramType->getTypeArgs().empty()) {
+            if (paramType->getTypeArgs()[0])
+                return copyType(paramType->getTypeArgs()[0].get()).release();
+        }
+        return nullptr; // unknown T, type checker will infer from context
+    }
+    if (name == "noOpInteraction") {
+        if (n != 0) return err("noOpInteraction() takes no arguments");
+        std::vector<std::unique_ptr<ast::Type>> typeArgs;
+        typeArgs.push_back(createUnitType());
+        return new ast::ParameterizedType(expr->getLocation(), "Interaction", std::move(typeArgs));
     }
     // Channel operations (interactions only)
     if (name == "channel") {
@@ -5190,7 +5235,8 @@ std::unique_ptr<ast::Type> TypeChecker::resolveParameterizedType(ast::Parameteri
         // Array, Option, Range etc. are built-in or from Prelude; don't report if we have imports
         if (!fromImport && typeFunDecls_.find(baseName) == typeFunDecls_.end()
                         && baseName != "Array" && baseName != "Option" && baseName != "Range"
-                        && baseName != "Channel" && baseName != "Vec" && baseName != "Fin") {
+                        && baseName != "Channel" && baseName != "Vec" && baseName != "Fin"
+                        && baseName != "Interaction") {
             errorReporter_.error(
                 type->getLocation(),
                 "Type not found: " + baseName

@@ -1,0 +1,139 @@
+// Chapter 15b: Interaction<T> — first-class deferred computations
+// Run with: fir run
+
+import * "Prelude"
+import * "Interaction"
+
+// ── 1. Pure functions that DESCRIBE effects, without performing them ──────────
+
+// Returns an Interaction<Unit> — a recipe for printing, not the print itself.
+function greetingEffect(name: String) -> Interaction<Unit> {
+    return printlnInteraction("Hello, " + name + "!");
+}
+
+// Returns an Interaction<Unit> describing two sequential prints.
+function countDown2Effect() -> Interaction<Unit> {
+    return printlnInteraction("2")
+        >>= function(ignored: Unit) -> Interaction<Unit> {
+            return printlnInteraction("1");
+        };
+}
+
+// ── 2. Composing interactions with >>= (without running them) ─────────────────
+
+// Build a pipeline: read a line, then greet. Nothing runs until runInteraction.
+function readAndGreet() -> Interaction<Unit> {
+    return readLineInteraction()
+        >>= function(name: String) -> Interaction<Unit> {
+            return greetingEffect(name);
+        };
+}
+
+// ── 3. Storing interactions as values ────────────────────────────────────────
+
+// Returns an array of interactions — none have executed.
+function buildSteps() -> Array<Interaction<Unit>> {
+    return [
+        printlnInteraction("Step 1: initialise"),
+        printlnInteraction("Step 2: process"),
+        printlnInteraction("Step 3: finalise")
+    ];
+}
+
+// ── 4. Conditional execution ─────────────────────────────────────────────────
+
+// A pure function that returns either a print-effect or a no-op.
+// No I/O happens here.
+function maybeLog(msg: String, shouldLog: Bool) -> Interaction<Unit> {
+    return if (shouldLog) {
+        printlnInteraction("[LOG] " + msg)
+    } else {
+        noOpInteraction()
+    };
+}
+
+// ── 5. Interaction values in an Array<Interaction<String>> ───────────────────
+
+// A pure function returning a deferred Interaction<String>.
+// Because Interaction<T> is a first-class value, we can store it in an array,
+// pass it to functions, return it, and compose it — all without running it.
+function fetchSimulated(url: String) -> Interaction<String> {
+    return pureInteraction("content-of-" + url);
+}
+
+// Build an Array<Interaction<String>> from a list of URLs.
+// Nothing runs here — these are DATA values.
+function buildFetches(urls: Array<String>) -> Array<Interaction<String>> {
+    return [
+        fetchSimulated(urls[0]),
+        fetchSimulated(urls[1]),
+        fetchSimulated(urls[2])
+    ];
+}
+
+// ── 6. Recursive interactions (trampoline prevents stack overflow) ─────────────
+
+// countDown builds ONE Bind node per call, never recurses deeply during construction.
+// runInteraction's loop-based trampoline executes 1_000_000 steps without overflowing.
+function countDown(n: Int) -> Interaction<Unit> {
+    return if (n == 0) {
+        noOpInteraction()
+    } else {
+        printlnInteraction("count: " + intToString(n))
+            >>= function(ignored: Unit) -> Interaction<Unit> {
+                return countDown(n - 1);
+            }
+    };
+}
+
+// ── interaction main: the only place effects execute ─────────────────────────
+
+interaction main() -> Unit {
+    println("=== 1. Creating and running a greeting effect ===");
+    let greet = greetingEffect("World");   // nothing has run yet
+    runInteraction(greet);                  // now it runs
+
+    println("");
+    println("=== 2. Composing two effects with >>= ===");
+    let chain = countDown2Effect();
+    runInteraction(chain);
+
+    println("");
+    println("=== 3. Array of deferred interactions ===");
+    let steps = buildSteps();
+    let stepsLen = arrayLength(steps);
+    var i = 0;
+    loop {
+        if (i >= stepsLen) { break; } else { };
+        runInteraction(steps[i]);
+        i = i + 1;
+    };
+
+    println("");
+    println("=== 4. Conditional: shouldLog=true ===");
+    runInteraction(maybeLog("operation complete", true));
+    println("=== 4. Conditional: shouldLog=false (silent) ===");
+    runInteraction(maybeLog("this will not appear", false));
+    println("(nothing printed above — that is correct)");
+
+    println("");
+    println("=== 5. Interaction<T> values stored in an array, run on demand ===");
+    let urls = ["example.com/a", "example.com/b", "example.com/c"];
+    let fetches = buildFetches(urls);    // Array<Interaction<String>> — nothing runs yet
+    let fetchesLen = arrayLength(fetches);
+    println("Built " + intToString(fetchesLen) + " deferred fetches");
+    var j = 0;
+    loop {
+        if (j >= fetchesLen) { break; } else { };
+        let page = runInteraction(fetches[j]);   // runs each one now
+        println("  " + page);
+        j = j + 1;
+    };
+
+    println("");
+    println("=== 6. Recursive countdown via trampoline (n=5) ===");
+    runInteraction(countDown(5));
+    println("Countdown complete — no stack overflow.");
+
+    return;
+}
