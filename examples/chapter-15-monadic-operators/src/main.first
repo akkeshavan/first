@@ -45,9 +45,8 @@ function doubleIfPresent(opt: Option<Int>) -> Option<Int> {
 // 2. Pure Result error propagation inside a `function`
 // =============================================================================
 
-// andThen from Prelude propagates Result short-circuit; >>= can be used
-// once a function named `bind` is in scope for the Result variant.
-// Here we use andThen directly (2-param HKT not yet supported for auto-dispatch).
+// Result<T,E> overloads for bind/fmap/apply are in Prelude, so >>= and <$>
+// work for Result<T,E> just like they do for Option<T>.
 
 function parseInt(s: String) -> Result<Int, String> {
   return if (s == "0") { Ok(0) }
@@ -61,9 +60,24 @@ function requirePositive(n: Int) -> Result<Int, String> {
   return if (n > 0) { Ok(n) } else { Err("expected positive, got " + intToString(n)) };
 }
 
-// Pure function: parse then validate — no I/O.
+function doubleResult(n: Int) -> Result<Int, String> {
+  return Ok(n * 2);
+}
+
+// Pure function: chain Result stages with >>= (operator form of bind).
 function parseAndValidate(s: String) -> Result<Int, String> {
-  return andThen(parseInt(s), requirePositive);
+  return parseInt(s) >>= requirePositive;
+}
+
+// Pure function: multi-stage chain with >>= and <$>.
+function parseDoubleValidate(s: String) -> Result<Int, String> {
+  return parseInt(s) >>= doubleResult >>= requirePositive;
+}
+
+// >> sequences two Result operations, discarding the left value.
+// b is deferred — it only runs if a succeeds.
+function logAndParse(s: String) -> Result<Int, String> {
+  return Ok(0) >> parseInt(s);
 }
 
 // =============================================================================
@@ -114,13 +128,10 @@ interaction main() -> Unit {
     None    => println("unexpected None")
   };
 
-  // --- Section 2: pure Result chains ---
+  // --- Section 2: pure Result chains with >>= ---
   println("");
-  println("=== Result chains (pure function) ===");
+  println("=== Result chains with >>= (pure function) ===");
 
-  let cases = ["42", "0", "abc", "2"];
-  let i = 0;
-  // Note: for-in is interaction-only; iterate manually.
   let a0 = parseAndValidate("42");
   let a1 = parseAndValidate("0");
   let a2 = parseAndValidate("abc");
@@ -130,6 +141,20 @@ interaction main() -> Unit {
   match a1 { Ok(v) => println("\"0\"  -> Ok(" + intToString(v) + ")"), Err(e) => println("\"0\"  -> Err(" + e + ")") };
   match a2 { Ok(v) => println("\"abc\"-> Ok(" + intToString(v) + ")"), Err(e) => println("\"abc\"-> Err(" + e + ")") };
   match a3 { Ok(v) => println("\"2\"  -> Ok(" + intToString(v) + ")"), Err(e) => println("\"2\"  -> Err(" + e + ")") };
+
+  println("");
+  println("=== Result multi-stage chain: parseInt >>= doubleResult >>= requirePositive ===");
+  let b0 = parseDoubleValidate("42");
+  let b1 = parseDoubleValidate("0");
+  match b0 { Ok(v) => println("\"42\" doubled and validated -> Ok(" + intToString(v) + ")"), Err(e) => println("\"42\" -> Err(" + e + ")") };
+  match b1 { Ok(v) => println("\"0\" doubled then validate -> Ok(" + intToString(v) + ")"), Err(e) => println("\"0\" doubled -> Err(" + e + ") (0*2=0, not positive)") };
+
+  println("");
+  println("=== >> deferred sequencing (b only runs if a succeeds) ===");
+  let c0 = logAndParse("42");
+  let c1 = logAndParse("xyz");
+  match c0 { Ok(v) => println("Ok(0) >> parseInt(\"42\") = Ok(" + intToString(v) + ")"), Err(e) => println("Err: " + e) };
+  match c1 { Ok(v) => println("Ok(0) >> parseInt(\"xyz\") = Ok(" + intToString(v) + ")"), Err(e) => println("Ok(0) >> parseInt(\"xyz\") = Err(" + e + ")") };
 
   // --- Section 3: mixed pipeline ---
   println("");

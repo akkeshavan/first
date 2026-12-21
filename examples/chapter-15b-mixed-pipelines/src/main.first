@@ -1,0 +1,85 @@
+import * "Prelude"
+
+// ── Pure pipeline stages ───────────────────────────────────────────────────
+// These are ordinary pure functions. They are independently testable and
+// provable. The interaction boundary is at main().
+
+function parseInt(s: String) -> Option<Int> {
+  let n = strToInt(s);
+  // strToInt returns 0 for non-numeric strings; treat 0 as a valid parse only if s == "0"
+  return if (n != 0 || s == "0") { Some(n) } else { None() };
+}
+
+function validate(n: Int) -> Option<Int> {
+  return if (n >= 1 && n <= 100) { Some(n) } else { None() };
+}
+
+function clamp(n: Int) -> Int {
+  return if (n < 0) { 0 } else if (n > 100) { 100 } else { n };
+}
+
+function double(n: Int) -> Int { return n * 2; }
+function negate(n: Int) -> Int { return 0 - n; }
+
+// ── |> for plain function application ─────────────────────────────────────
+// a |> f  =>  f(a)   (purely syntactic, no monadic behaviour)
+function demonstratePipe() -> Int {
+  return 3 |> double |> double |> negate;  // -12
+}
+
+// ── >>= for monadic chaining (pure, over Option<T>) ───────────────────────
+// Short-circuits on None; every stage is a pure function.
+function safeParseAndValidate(s: String) -> Option<Int> {
+  return parseInt(s) >>= validate;
+}
+
+// ── Combining |> and >>= ───────────────────────────────────────────────────
+// Use |> to thread a plain value into a function;
+// use >>= to thread through a function that may fail.
+function pipeline(raw: String) -> Option<Int> {
+  return parseInt(raw)      // Option<Int>
+      >>= validate          // Option<Int>  (short-circuits outside 1–100)
+      >>= function(n: Int) -> Option<Int> { return Some(n |> double |> clamp); };
+}
+
+// ── Dependency injection ───────────────────────────────────────────────────
+// Pure functions accept their dependencies as arguments, avoiding
+// the function-colouring problem (no need to touch I/O for unit tests).
+function calculatePrice(basePrice: Int, taxRate: Int) -> Int {
+  return basePrice + (basePrice * taxRate / 100);
+}
+
+function formatPrice(price: Int) -> String {
+  return "$" + intToString(price);
+}
+
+// ── Interaction shell owns all I/O ────────────────────────────────────────
+interaction main() -> Unit {
+  // Plain |> pipeline — no monads, no effects.
+  let pipe_result = demonstratePipe();
+  println("3 |> double |> double |> negate = " + intToString(pipe_result));
+
+  // Monadic pipeline on a valid input.
+  match pipeline("42") {
+    Some(v) => println("pipeline(\"42\") = Some(" + intToString(v) + ")"),
+    None    => println("pipeline(\"42\") = None")
+  };
+
+  // Monadic pipeline — validation fails (200 > 100).
+  match pipeline("200") {
+    Some(v) => println("pipeline(\"200\") = Some(" + intToString(v) + ")"),
+    None    => println("pipeline(\"200\") = None (validation failed, as expected)")
+  };
+
+  // Monadic pipeline — parse fails (not a number).
+  match pipeline("hello") {
+    Some(v) => println("pipeline(\"hello\") = Some(" + intToString(v) + ")"),
+    None    => println("pipeline(\"hello\") = None (parse failed, as expected)")
+  };
+
+  // Dependency injection: calculatePrice is pure, fully testable without I/O.
+  let price = calculatePrice(100, 15);  // $115
+  println("calculatePrice(100, 15) = " + (price |> formatPrice));
+
+  return;
+}

@@ -1,19 +1,52 @@
 // Chapter 2: Functions and Interactions (first-book)
 // Run with: fir run
 
-// Pure function: no I/O, same inputs -> same output
+import * "Prelude"
+
+// ── Pure functions ─────────────────────────────────────────────────────────
+// No I/O. Same inputs always produce the same output.
+// These can be verified, tested in isolation, and used in both
+// function and interaction contexts.
+
 function greet(name: String) -> String {
     return "Hello, " + name + "!";
 }
 
-// Pure function: computation only
 function double(n: Int) -> Int {
     return n * 2;
 }
 
-// Interaction: can call print/println and call pure functions
+// ── Dependency injection ───────────────────────────────────────────────────
+// Pure functions accept external values as arguments instead of reading from
+// the environment. This avoids the function-colouring problem: calculatePrice
+// never needs to become an interaction just because tax rates come from a database.
+function calculatePrice(basePrice: Int, taxRate: Int) -> Int {
+    return basePrice + (basePrice * taxRate / 100);
+}
+
+function formatPrice(cents: Int) -> String {
+    return "$" + intToString(cents);
+}
+
+// ── Composing pure stages ──────────────────────────────────────────────────
+// Use |> to thread a value through a pipeline of pure functions.
+function priceDisplay(basePrice: Int, taxRate: Int) -> String {
+    return calculatePrice(basePrice, taxRate) |> formatPrice;
+}
+
+// ── Functional core / interaction shell ───────────────────────────────────
+// Pure functions form the "core" — all logic lives here.
+// The interaction is a thin shell that only owns I/O.
 interaction main() -> Unit {
+    // Pure functions called from an interaction.
     let msg = greet("First");
     println(msg);
     println("double(7) = " + intToString(double(7)));
+
+    // Dependency injection: taxRate is passed in, not fetched from I/O.
+    let taxRate = 15;
+    println("Price with 15% tax: " + priceDisplay(100, taxRate));
+    println("Price with 20% tax: " + priceDisplay(100, 20));
+
+    return;
 }
