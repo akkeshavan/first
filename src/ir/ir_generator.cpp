@@ -235,17 +235,11 @@ void IRGenerator::visitProgram(ast::Program* node) {
         if (impl) impl->accept(*this);
     }
 
-    // Generate IR for all declarations in the program
-    // Functions and interactions are generated with appropriate linkage
-    for (const auto& func : node->getFunctions()) {
-        func->accept(*this);
-    }
-
-    for (const auto& interaction : node->getInteractions()) {
-        interaction->accept(*this);
-    }
-
-    // Generate IR for instance methods (mangled names to avoid collisions)
+    // Generate IR for instance methods FIRST (before regular functions) so that
+    // type class dispatch calls (e.g. show(n) -> __inst_Show_Int_show) find the
+    // correct return type already declared.  Without this, a forward declaration
+    // with the default i64 return type is emitted, then eraseFromParent() removes
+    // it while it still has uses — a use-after-free that crashes LLVM 15 on Linux.
     for (const auto& inst : node->getInstances()) {
         if (!inst) continue;
         std::string typeKey;
@@ -273,6 +267,15 @@ void IRGenerator::visitProgram(ast::Program* node) {
             nextFuncNameOverride_ = mangled;
             method->accept(*this);
         }
+    }
+
+    // Generate IR for all regular functions and interactions
+    for (const auto& func : node->getFunctions()) {
+        func->accept(*this);
+    }
+
+    for (const auto& interaction : node->getInteractions()) {
+        interaction->accept(*this);
     }
 
     // Generate IR for type declarations (if needed)
