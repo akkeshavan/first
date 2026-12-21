@@ -47,6 +47,7 @@ set(RUNTIME_SOURCES
     src/runtime/channel.cpp
     src/runtime/json.cpp
     src/runtime/hashmap.cpp
+    src/runtime/interaction.cpp
 )
 
 # Create runtime library
