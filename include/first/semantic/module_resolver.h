@@ -47,8 +47,11 @@ public:
     // Note: The returned AST is owned by an internal Compiler instance
     ast::Program* loadModule(const std::string& moduleName, const std::string& filePath);
     
-    // Get function declaration from a module by name
+    // Get function declaration from a module by name (returns first match)
     ast::FunctionDecl* getFunction(const std::string& moduleName, const std::string& functionName) const;
+
+    // Get all function declarations from a module with the given name (for overload resolution)
+    std::vector<ast::FunctionDecl*> getAllFunctions(const std::string& moduleName, const std::string& functionName) const;
     
     // Get interaction declaration from a module by name
     ast::InteractionDecl* getInteraction(const std::string& moduleName, const std::string& interactionName) const;

@@ -1463,7 +1463,15 @@ llvm::Function* IRGenerator::createTaskThunk(ast::Expr* operand) {
 
 void IRGenerator::emitRefinementChecksForParams(const std::vector<ast::Parameter*>& params, llvm::Function* func, llvm::BasicBlock* entryBlock) {
     llvm::BasicBlock* currentBlock = entryBlock;
-    llvm::Function* refinementFailFn = nullptr;  // lazily declared when first needed
+    // Look up (or declare once) the external runtime symbol.
+    llvm::FunctionType* failFnType = llvm::FunctionType::get(
+        llvm::Type::getVoidTy(context_),
+        llvm::PointerType::get(context_, 0),
+        false
+    );
+    llvm::Function* refinementFailFn = llvm::cast<llvm::Function>(
+        module_->getOrInsertFunction("__first_refinement_fail", failFnType).getCallee()
+    );
     for (ast::Parameter* param : params) {
         ast::Type* paramType = param->getType();
         auto* refType = dynamic_cast<ast::RefinementType*>(paramType);
@@ -1515,19 +1523,6 @@ void IRGenerator::emitRefinementChecksForParams(const std::vector<ast::Parameter
         builder_->SetInsertPoint(currentBlock);
         builder_->CreateCondBr(predVal, nextBlock, failBlock);
         builder_->SetInsertPoint(failBlock);
-        if (!refinementFailFn) {
-            llvm::FunctionType* failFnType = llvm::FunctionType::get(
-                llvm::Type::getVoidTy(context_),
-                llvm::PointerType::get(context_, 0),
-                false
-            );
-            refinementFailFn = llvm::Function::Create(
-                failFnType,
-                llvm::Function::ExternalLinkage,
-                "__first_refinement_fail",
-                module_.get()
-            );
-        }
         llvm::Value* msgPtr = builder_->CreateGlobalString(messageStr, "refinement.fail.msg", 0);
         builder_->CreateCall(refinementFailFn, msgPtr);
         builder_->CreateUnreachable();

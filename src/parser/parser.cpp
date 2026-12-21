@@ -2815,8 +2815,12 @@ std::unique_ptr<ast::Expr> FirstParser::parseExpression() {
         // evaluates b when a fails.  All other operators desugar directly.
         if (op == TokenKind::OpThen) {
             std::vector<std::unique_ptr<ast::Parameter>> params;
+            // Use nullptr (inferred) for the parameter type so the type checker
+            // can unify it from the bind overload's first-argument type (A from Option<A>,
+            // Result<T,E>, Interaction<A>, etc.) without an explicit "Any" annotation
+            // that would block unification.
             params.push_back(std::make_unique<ast::Parameter>(
-                loc, "_", std::make_unique<ast::GenericType>(loc, "Any")));
+                loc, "_", nullptr));
 
             SourceLocation rhsLoc = rhs->getLocation();
             std::vector<std::unique_ptr<ast::Stmt>> body;

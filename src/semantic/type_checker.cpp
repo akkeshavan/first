@@ -1315,11 +1315,35 @@ ast::Type* TypeChecker::inferExpression(ast::Expr* expr) {
     } else if (auto* lambdaExpr = dynamic_cast<ast::LambdaExpr*>(expr)) {
         std::vector<std::unique_ptr<ast::Type>> paramTypes;
         for (const auto& p : lambdaExpr->getParameters()) {
-            if (!p || !p->getType()) return nullptr;
-            paramTypes.push_back(copyType(p->getType()));
+            if (!p || !p->getType()) {
+                // Unknown parameter type (e.g. the _ placeholder from >> desugaring).
+                // Use Any as a stand-in so inferType returns a non-null result.
+                paramTypes.push_back(std::make_unique<ast::GenericType>(expr->getLocation(), "Any"));
+            } else {
+                paramTypes.push_back(copyType(p->getType()));
+            }
         }
-        if (!lambdaExpr->getReturnType()) return nullptr;
-        std::unique_ptr<ast::Type> retType = copyType(lambdaExpr->getReturnType());
+        std::unique_ptr<ast::Type> retType;
+        if (lambdaExpr->getReturnType()) {
+            retType = copyType(lambdaExpr->getReturnType());
+        } else {
+            // No explicit return type — try to infer it from the first return statement.
+            // This handles the >> desugar: function(_) { return <expr>; } where the
+            // body never uses the parameter, so inference works without parameter types.
+            for (const auto& stmt : lambdaExpr->getBody()) {
+                if (auto* ret = dynamic_cast<ast::ReturnStmt*>(stmt.get())) {
+                    if (ret->getValue()) {
+                        ast::Type* inferred = inferType(ret->getValue());
+                        if (inferred) {
+                            retType = copyType(inferred);
+                            // Also set on the AST node so the IR generator can use it.
+                            lambdaExpr->setReturnType(copyType(inferred));
+                        }
+                    }
+                    break;
+                }
+            }
+        }
         if (!retType) return nullptr;
         return createFunctionType(std::move(paramTypes), std::move(retType), false).release();
     }
@@ -3458,7 +3482,11 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                 if (!moduleResolver_->isModuleLoaded(modName)) {
                     continue;
                 }
-                if (auto* f = moduleResolver_->getFunction(modName, expr->getName())) {
+                // Collect ALL overloads of this function name so we can try each one
+                // before reporting a type mismatch (e.g. bind has Option, Result, Interaction overloads).
+                auto allCandidateFuncs = moduleResolver_->getAllFunctions(modName, expr->getName());
+                for (auto* f : allCandidateFuncs) {
+                    if (!f) continue;
                     const auto& params = f->getParameters();
                     if (params.size() != argTypes.size()) continue;
                     // Infer generic type args from param/arg pairs so return type is concrete (e.g. some(42) -> Option<Int>).
@@ -3552,6 +3580,35 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                                 if (gp.name == name) return true;
                             return false;
                         };
+                        // Quick structural compatibility: same base type, ignoring generic args.
+                        // Used to decide whether to skip isAssignable for generic-param types.
+                        // e.g. Option<A> vs Option<Int> → compatible; Option<A> vs Interaction<Unit> → not.
+                        auto structurallyCompatible = [&](ast::Type* at2, ast::Type* pt2) -> bool {
+                            if (!at2 || !pt2) return false;
+                            // Both plain FunctionType → compatible (arity checked elsewhere)
+                            if (dynamic_cast<ast::FunctionType*>(at2) &&
+                                dynamic_cast<ast::FunctionType*>(pt2)) return true;
+                            auto* pPt = dynamic_cast<ast::ParameterizedType*>(pt2);
+                            auto* pAt = dynamic_cast<ast::ParameterizedType*>(at2);
+                            if (pPt && pAt) return pPt->getBaseName() == pAt->getBaseName();
+                            return false;
+                        };
+                        std::function<bool(ast::Type*)> typeContainsGenericParam;
+                        typeContainsGenericParam = [&](ast::Type* t) -> bool {
+                            if (!t) return false;
+                            if (auto* g = dynamic_cast<ast::GenericType*>(t))
+                                return isGenericParam(g->getName());
+                            if (auto* p = dynamic_cast<ast::ParameterizedType*>(t)) {
+                                for (const auto& arg : p->getTypeArgs())
+                                    if (typeContainsGenericParam(arg.get())) return true;
+                            }
+                            if (auto* ft = dynamic_cast<ast::FunctionType*>(t)) {
+                                for (const auto& pt2 : ft->getParamTypes())
+                                    if (typeContainsGenericParam(pt2.get())) return true;
+                                if (typeContainsGenericParam(ft->getReturnType())) return true;
+                            }
+                            return false;
+                        };
                         bool argsMismatch = false;
                         for (size_t i = 0; i < params.size() && i < argTypes.size(); ++i) {
                             ast::Type* pt = params[i]->getType();
@@ -3563,17 +3620,23 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                                 // it may be a cross-module generic we can't resolve here.
                                 if (typeDecls_.find(gen->getName()) == typeDecls_.end()) continue;
                             }
+                            // Skip compound types (function/parameterized) that:
+                            //   1. contain generic params (e.g. Option<A>, function(A)->Option<B>)
+                            //   2. AND are structurally compatible with the arg (same base type)
+                            // This correctly skips Option<A> vs Option<Int> but NOT Option<A> vs Interaction<Unit>.
+                            if (typeContainsGenericParam(pt) && structurallyCompatible(argTypes[i], pt)) continue;
                             if (!isAssignable(argTypes[i], pt)) {
-                                std::string argStr = typeToString(argTypes[i]);
-                                std::string paramStr = typeToString(pt);
-                                errorReporter_.error(
-                                    expr->getArgs()[i]->getLocation(),
-                                    "Argument type mismatch: cannot pass " + argStr +
-                                    " to parameter of type " + paramStr);
                                 argsMismatch = true;
+                                break;
                             }
                         }
-                        if (argsMismatch) return nullptr;
+                        if (argsMismatch) {
+                            // This overload doesn't match — try the next candidate.
+                            expr->setInferredTypeArgs({});
+                            continue;
+                        }
+                        // All args match this overload — emit deferred type-mismatch diagnostics
+                        // only when this is the sole candidate (handled after loop exhaustion).
                     }
                     // Static safety check: head(Vec<T, 0>) is always a crash.
                     if (f->getName() == "head" && !argTypes.empty()) {

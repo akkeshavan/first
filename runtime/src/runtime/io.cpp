@@ -247,5 +247,10 @@ extern "C" void sleepMs(int64_t ms) {
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
 
+extern "C" void first_sleep(int64_t ms) {
+    if (ms <= 0) return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
 } // namespace runtime
 } // namespace first

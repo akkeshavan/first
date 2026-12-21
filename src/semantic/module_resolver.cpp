@@ -175,7 +175,7 @@ std::string ModuleResolver::findModulePath(const std::string& moduleName) {
         pathsToTry.push_back(base + cleanName + ".first");
         pathsToTry.push_back(base + pathName + ".first");
     }
-    
+
     // Pattern 4c: Extra lib paths from --lib-path / fir package deps
     for (const auto& extra : extraLibPaths_) {
         std::string base = extra;
@@ -192,7 +192,7 @@ std::string ModuleResolver::findModulePath(const std::string& moduleName) {
         pathsToTry.push_back(base + cleanName + ".first");
         pathsToTry.push_back(base + pathName + ".first");
     }
-    
+
     // Check if any of these files exist
     for (const auto& path : pathsToTry) {
         std::ifstream file(path);
@@ -348,14 +348,26 @@ ast::FunctionDecl* ModuleResolver::getFunction(const std::string& moduleName, co
     if (!program) {
         return nullptr;
     }
-    
+
     for (const auto& func : program->getFunctions()) {
         if (func->getName() == functionName) {
             return func.get();
         }
     }
-    
+
     return nullptr;
+}
+
+std::vector<ast::FunctionDecl*> ModuleResolver::getAllFunctions(const std::string& moduleName, const std::string& functionName) const {
+    std::vector<ast::FunctionDecl*> result;
+    ast::Program* program = getModule(moduleName);
+    if (!program) return result;
+    for (const auto& func : program->getFunctions()) {
+        if (func->getName() == functionName) {
+            result.push_back(func.get());
+        }
+    }
+    return result;
 }
 
 ast::InteractionDecl* ModuleResolver::getInteraction(const std::string& moduleName, const std::string& interactionName) const {

@@ -393,6 +393,7 @@ public:
     
     const std::vector<std::unique_ptr<Parameter>>& getParameters() const { return parameters_; }
     Type* getReturnType() const { return returnType_.get(); }
+    void setReturnType(std::unique_ptr<Type> t) { returnType_ = std::move(t); }
     const std::vector<std::unique_ptr<Stmt>>& getBody() const { return body_; }
     
     void accept(ASTVisitor& visitor) override {
