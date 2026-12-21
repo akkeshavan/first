@@ -16,6 +16,9 @@ on:
     tags:
       - 'v[0-9]*'
 
+permissions:
+  contents: write
+
 jobs:
   # ── Build Linux-x86_64 ───────────────────────────────────────────────────────
   build-linux:
