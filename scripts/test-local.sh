@@ -24,6 +24,7 @@
 #   FIRST_EXAMPLES   path to first-examples repo
 #   FIRST_MATHLIB    path to first-mathlib repo
 #   FIRST_PACKAGES   path to first-packages repo
+#   FIRST_BOOK       path to first-book repo
 #
 # Exit code: 0 = all tests passed, 1 = one or more failures.
 
@@ -37,11 +38,13 @@ PACKAGES_TESTS="${PACKAGES_TESTS:-$PROJECT/../packages-tests}"
 FIRST_EXAMPLES="${FIRST_EXAMPLES:-$PROJECT/../first-examples}"
 FIRST_MATHLIB="${FIRST_MATHLIB:-$PROJECT/../first-mathlib}"
 FIRST_PACKAGES="${FIRST_PACKAGES:-$PROJECT/../first-packages}"
+FIRST_BOOK="${FIRST_BOOK:-$PROJECT/../first-book}"
 # Resolve to absolute paths
 PACKAGES_TESTS="$(cd "$PACKAGES_TESTS" 2>/dev/null && pwd || echo "$PACKAGES_TESTS")"
 FIRST_EXAMPLES="$(cd "$FIRST_EXAMPLES" 2>/dev/null && pwd || echo "$FIRST_EXAMPLES")"
 FIRST_MATHLIB="$(cd "$FIRST_MATHLIB" 2>/dev/null && pwd || echo "$FIRST_MATHLIB")"
 FIRST_PACKAGES="$(cd "$FIRST_PACKAGES" 2>/dev/null && pwd || echo "$FIRST_PACKAGES")"
+FIRST_BOOK="$(cd "$FIRST_BOOK" 2>/dev/null && pwd || echo "$FIRST_BOOK")"
 
 # ── Build directory (overridable so Docker inner runs use the Linux binary) ───
 BUILD_DIR="${BUILD_DIR:-$PROJECT/build}"
@@ -276,9 +279,73 @@ else
   done
 fi
 
-# ── 6. first-mathlib ──────────────────────────────────────────────────────────
+# ── 6. first-book examples ────────────────────────────────────────────────────
+FIRST_BOOK="${FIRST_BOOK:-$PROJECT/../first-book}"
+FIRST_BOOK="$(cd "$FIRST_BOOK" 2>/dev/null && pwd || echo "$FIRST_BOOK")"
+section "6. first-book examples"
+if [[ ! -d "$FIRST_BOOK/examples" ]]; then
+  skip "first-book examples" "not found at $FIRST_BOOK/examples"
+else
+  for dir in "$FIRST_BOOK/examples"/*/; do
+    [[ -d "$dir" ]] || continue
+    name="$(basename "$dir")"
+    bk_out="$TMPDIR/bk_$name"
+    bk_err="$TMPDIR/bk_$name.err"
+    # Use fir build — examples use relative imports that need cwd = project root
+    if (cd "$dir" && env \
+          PATH="$BUILD_DIR/bin:$PATH" \
+          FIRST_LIB_PATH="$LIB_DIR" \
+          "$FIR_BIN" build -o "$bk_out" 2>"$bk_err" >/dev/null); then
+      pass "$name"
+    else
+      # Linker-only failure acceptable for library-style examples (no main)
+      NLINK_BK=$(grep -c "Linking failed\|_main.*referenced\|linker command failed" "$bk_err" 2>/dev/null || true)
+      NERR_BK=$(grep "^error" "$bk_err" | grep -vc "Linking failed" 2>/dev/null || true)
+      if [[ $NERR_BK -eq 0 && $NLINK_BK -gt 0 ]]; then
+        pass "$name (typecheck OK)"
+      else
+        fail "$name: $(grep "^error" "$bk_err" | grep -v "Linking failed" | head -1 | sed 's|.*\[||;s|\].*: || ')"
+      fi
+    fi
+  done
+fi
+
+# ── 7. first-packages in-package unit tests ───────────────────────────────────
+section "7. first-packages (in-package tests)"
+if [[ ! -d "$FIRST_PACKAGES" ]]; then
+  skip "first-packages in-package" "not found at $FIRST_PACKAGES"
+else
+  for pkg_dir in "$FIRST_PACKAGES"/first-*/; do
+    [[ -d "$pkg_dir/tests" ]] || continue
+    pkg_name="$(basename "$pkg_dir")"
+    # Skip packages that require C FFI compilation (covered by packages-tests)
+    if [[ -d "$pkg_dir/c" ]]; then
+      skip "$pkg_name" "C FFI (covered by packages-tests)"
+      continue
+    fi
+    extra_lib=""
+    [[ "$pkg_name" == "first-check" ]] && extra_lib="--lib-path $FIRST_PACKAGES/first-rand/src"
+    [[ "$pkg_name" == "first-uuid"  ]] && extra_lib="--lib-path $FIRST_PACKAGES/first-rand/src"
+    for test_src in "$pkg_dir/tests"/*.first; do
+      [[ -f "$test_src" ]] || continue
+      t_name="$(basename "$test_src" .first)"
+      t_out="$TMPDIR/pkg_${pkg_name}_${t_name}"
+      t_err="$TMPDIR/pkg_${pkg_name}_${t_name}.err"
+      # shellcheck disable=SC2086
+      if FIRST_LIB_PATH="$LIB_DIR" "$FIRSTC" "$test_src" \
+           --lib-path "$pkg_dir/src" $extra_lib \
+           -o "$t_out" 2>"$t_err" && "$t_out" >/dev/null 2>&1; then
+        pass "$pkg_name/$t_name"
+      else
+        fail "$pkg_name/$t_name: $(head -1 "$t_err" | sed 's/^error //')"
+      fi
+    done
+  done
+fi
+
+# ── 8. first-mathlib ──────────────────────────────────────────────────────────
 if [[ $RUN_MATHLIB -eq 1 ]]; then
-  section "6. first-mathlib modules"
+  section "8. first-mathlib modules"
   if [[ ! -d "$FIRST_MATHLIB" ]]; then
     skip "first-mathlib" "not found at $FIRST_MATHLIB"
   else
@@ -357,6 +424,7 @@ _docker_ci_distro() {
   [[ -d "$FIRST_EXAMPLES"  ]] && mounts+=(-v "$FIRST_EXAMPLES:$FIRST_EXAMPLES")
   [[ -d "$FIRST_MATHLIB"   ]] && mounts+=(-v "$FIRST_MATHLIB:$FIRST_MATHLIB")
   [[ -d "$FIRST_PACKAGES"  ]] && mounts+=(-v "$FIRST_PACKAGES:$FIRST_PACKAGES")
+  [[ -d "$FIRST_BOOK"      ]] && mounts+=(-v "$FIRST_BOOK:$FIRST_BOOK")
 
   echo "  Building compiler from source + running full suite in $tag..."
   if docker run --rm \
@@ -366,6 +434,7 @@ _docker_ci_distro() {
        -e "FIRST_EXAMPLES=$FIRST_EXAMPLES" \
        -e "FIRST_MATHLIB=$FIRST_MATHLIB" \
        -e "FIRST_PACKAGES=$FIRST_PACKAGES" \
+       -e "FIRST_BOOK=$FIRST_BOOK" \
        "$tag" \
        bash -c "
          set -eo pipefail

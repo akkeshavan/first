@@ -47,8 +47,19 @@ if git rev-parse "v${VERSION}" &>/dev/null; then
     exit 1
 fi
 
+# ── 0. Pre-flight: full local test suite ─────────────────────────────────────
+step "0/5  Pre-flight: test-local.sh --no-docker"
+
+echo "  Running full local test suite (no Docker)…"
+if ! bash "$SCRIPT_DIR/test-local.sh" --no-docker; then
+  echo ""
+  echo "  Pre-flight FAILED. Fix the failures above before releasing."
+  exit 1
+fi
+pass "All local tests passed"
+
 # ── 1. Version bump ──────────────────────────────────────────────────────────
-step "1/5  Bumping version to $VERSION"
+step "1/6  Bumping version to $VERSION"
 
 OLD_VERSION="$(grep -m1 'project(FirstCompiler VERSION' CMakeLists.txt | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
 if [[ "$OLD_VERSION" == "$VERSION" ]]; then
@@ -63,7 +74,7 @@ else
 fi
 
 # ── 2. Commit ────────────────────────────────────────────────────────────────
-step "2/3  Committing version bump"
+step "2/6  Committing version bump"
 
 git add CMakeLists.txt fir.json homebrew/first-compiler.rb src/main.cpp scripts/install-linux.sh 2>/dev/null || true
 if git diff --cached --quiet; then
@@ -74,7 +85,7 @@ else
 fi
 
 # ── 3. Tag + push ────────────────────────────────────────────────────────────
-step "3/3  Tagging v${VERSION} and pushing"
+step "3/6  Tagging v${VERSION} and pushing"
 
 git tag "v${VERSION}"
 git push origin main
@@ -87,7 +98,7 @@ echo "  Waiting for CI… (this takes ~10 minutes)"
 echo ""
 
 # ── 4. Wait for CI ────────────────────────────────────────────────────────────
-step "4/5  Waiting for CI to finish"
+step "4/6  Waiting for CI to finish"
 
 # Give Actions a moment to register the new run from the tag push
 sleep 10
@@ -112,7 +123,7 @@ gh run watch "$RUN_ID" --repo akkeshavan/first --exit-status 2>&1 | sed 's/^/  /
 pass "CI passed"
 
 # ── 5. Push Homebrew ──────────────────────────────────────────────────────────
-step "5/5  Updating Homebrew tap (akkeshavan/homebrew-first)"
+step "5/6  Updating Homebrew tap (akkeshavan/homebrew-first)"
 
 HB_TMPDIR=$(mktemp -d)
 trap 'rm -rf "$HB_TMPDIR"' EXIT
@@ -143,10 +154,24 @@ git commit -m "homebrew: update formula to v${VERSION}"
 git push
 pass "Pushed Homebrew tap → v${VERSION}"
 
+# ── 6. Post-release sanity ────────────────────────────────────────────────────
+step "6/6  Post-release sanity check"
+
+echo "  Running post-release-sanity.sh ${VERSION} --no-docker…"
+echo "  (use 'scripts/post-release-sanity.sh ${VERSION}' to also run Docker)"
+if bash "$SCRIPT_DIR/post-release-sanity.sh" "${VERSION}" --no-docker; then
+  pass "Post-release sanity passed"
+else
+  echo ""
+  echo "  WARNING: post-release sanity detected failures."
+  echo "  The release tag v${VERSION} is already pushed — investigate and patch if needed."
+fi
+
 echo ""
 echo "══════════════════════════════════════════════"
 echo "  Release v${VERSION} complete."
 echo ""
 echo "  Release:  https://github.com/akkeshavan/first/releases/tag/v${VERSION}"
 echo "  Homebrew: brew upgrade first-compiler  → installs v${VERSION}"
+echo "  Sanity:   scripts/post-release-sanity.sh ${VERSION}  (re-run with Docker)"
 echo "══════════════════════════════════════════════"
