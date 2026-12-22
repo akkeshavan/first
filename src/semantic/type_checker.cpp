@@ -462,7 +462,7 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
                 }
             }
             if (name != "Array" && name != "Option" && name != "Range" && name != "Channel" &&
-                name != "Vec" && name != "Fin" && name != "Interaction")
+                name != "Vec" && name != "Fin" && name != "Interaction" && name != "Handler")
                 errorReporter_.error(type->getLocation(), "Type not found: " + name);
         }
     };
@@ -3486,6 +3486,19 @@ ast::Type* TypeChecker::inferStdlibCall(ast::FunctionCallExpr* expr) {
 
 ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
     const std::string& name = expr->getName();
+
+    // Built-in effect proof helpers — handled before any symbol lookup.
+    // pureInteraction(x) has the same type as x (identity wrapper for theorem proving).
+    if (name == "pureInteraction" && expr->getArgs().size() == 1) {
+        return inferType(expr->getArgs()[0].get());
+    }
+    // simulate(action, handler) -> same type as action (pure interpreter, proof-irrelevant).
+    if (name == "simulate" && expr->getArgs().size() == 2) {
+        ast::Type* actType = inferType(expr->getArgs()[0].get());
+        inferType(expr->getArgs()[1].get()); // type-check handler arg
+        return actType;
+    }
+
     auto cit = constructorToADT_.find(name);
     if (cit != constructorToADT_.end()) {
         ast::ADTType* adt = cit->second;
@@ -6869,6 +6882,21 @@ static bool normExprLinear(ast::Expr* e,
 static bool exprsNormEqual(ast::Expr* a, ast::Expr* b) {
     if (!a && !b) return true;
     if (!a || !b) return false;
+    // simulate(pureInteraction(x), _) reduces to x for proof purposes.
+    {
+        auto* fa = dynamic_cast<ast::FunctionCallExpr*>(a);
+        if (fa && fa->getName() == "simulate" && fa->getArgs().size() == 2) {
+            auto* inner = dynamic_cast<ast::FunctionCallExpr*>(fa->getArgs()[0].get());
+            if (inner && inner->getName() == "pureInteraction" && inner->getArgs().size() == 1)
+                return exprsNormEqual(inner->getArgs()[0].get(), b);
+        }
+        auto* fb = dynamic_cast<ast::FunctionCallExpr*>(b);
+        if (fb && fb->getName() == "simulate" && fb->getArgs().size() == 2) {
+            auto* inner = dynamic_cast<ast::FunctionCallExpr*>(fb->getArgs()[0].get());
+            if (inner && inner->getName() == "pureInteraction" && inner->getArgs().size() == 1)
+                return exprsNormEqual(a, inner->getArgs()[0].get());
+        }
+    }
     // Try concrete evaluation (handles 1+1 == 2, etc.)
     std::map<std::string, int64_t> emptyEnv;
     bool okA = false, okB = false;
@@ -6894,6 +6922,21 @@ static bool exprsNormEqual(ast::Expr* a, ast::Expr* b) {
 static bool exprsEqual(ast::Expr* a, ast::Expr* b) {
     if (!a && !b) return true;
     if (!a || !b) return false;
+    // simulate(pureInteraction(x), _) reduces to x for proof purposes.
+    {
+        auto* fa = dynamic_cast<ast::FunctionCallExpr*>(a);
+        if (fa && fa->getName() == "simulate" && fa->getArgs().size() == 2) {
+            auto* inner = dynamic_cast<ast::FunctionCallExpr*>(fa->getArgs()[0].get());
+            if (inner && inner->getName() == "pureInteraction" && inner->getArgs().size() == 1)
+                return exprsEqual(inner->getArgs()[0].get(), b);
+        }
+        auto* fb = dynamic_cast<ast::FunctionCallExpr*>(b);
+        if (fb && fb->getName() == "simulate" && fb->getArgs().size() == 2) {
+            auto* inner = dynamic_cast<ast::FunctionCallExpr*>(fb->getArgs()[0].get());
+            if (inner && inner->getName() == "pureInteraction" && inner->getArgs().size() == 1)
+                return exprsEqual(a, inner->getArgs()[0].get());
+        }
+    }
     // Same pointer
     if (a == b) return true;
     if (a->getNodeType() != b->getNodeType()) return false;
