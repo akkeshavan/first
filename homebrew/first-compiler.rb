@@ -16,7 +16,7 @@
 class FirstCompiler < Formula
   desc "First programming language compiler — functional, proven, native"
   homepage "https://github.com/akkeshavan/first"
-  version "0.6.1"
+  version "0.7.0"
 
   # Pre-built binaries — no C++ toolchain required.
   on_macos do
