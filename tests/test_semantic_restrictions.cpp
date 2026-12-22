@@ -1,4 +1,5 @@
 #include "first/semantic/semantic_checker.h"
+#include "first/compiler.h"
 #include "first/ast/declarations.h"
 #include "first/ast/statements.h"
 #include "first/ast/expressions.h"
@@ -9,34 +10,42 @@
 
 using namespace first;
 
-TEST(semantic_checker_mutable_var_in_pure_function) {
-    ErrorReporter reporter;
-    semantic::SemanticChecker checker(reporter);
-
-    SourceLocation loc(1, 1);
-
-    // `var` in a pure function is now allowed: local mutation does not escape
-    // the stack frame, so the function remains referentially transparent.
+// Helper: build a FunctionDecl with one `var x: Int = 10` in its body
+static std::unique_ptr<ast::FunctionDecl> makeFuncWithVar(const SourceLocation& loc) {
     std::vector<std::unique_ptr<ast::Parameter>> params;
     auto returnType = std::make_unique<ast::PrimitiveType>(loc, ast::PrimitiveType::Kind::Int);
-
     std::vector<std::unique_ptr<ast::Stmt>> body;
-    auto mutableVar = std::make_unique<ast::VariableDecl>(
+    body.push_back(std::make_unique<ast::VariableDecl>(
         loc, "x", ast::VariableDecl::Mutability::Mutable,
         std::make_unique<ast::PrimitiveType>(loc, ast::PrimitiveType::Kind::Int),
         std::make_unique<ast::LiteralExpr>(loc, ast::LiteralExpr::LiteralType::Int, "10")
+    ));
+    return std::make_unique<ast::FunctionDecl>(
+        loc, "test", std::vector<ast::GenericParam>(),
+        std::move(params), std::move(returnType), std::move(body)
     );
-    body.push_back(std::move(mutableVar));
+}
 
-    auto func = std::make_unique<ast::FunctionDecl>(
-        loc, "test", std::vector<ast::GenericParam>(), std::move(params),
-        std::move(returnType), std::move(body)
-    );
-
+TEST(semantic_checker_mutable_var_in_pure_function_default_mode) {
+    ErrorReporter reporter;
+    semantic::SemanticChecker checker(reporter);
+    SourceLocation loc(1, 1);
+    // Default mode: `var` in a pure function is allowed (local mutation is
+    // referentially transparent — same as let mut in Rust).
+    auto func = makeFuncWithVar(loc);
     checker.checkFunction(func.get());
+    ASSERT(!reporter.hasErrors(), "Default mode: var allowed in pure function");
+}
 
-    // Should NOT report an error — var is allowed in pure functions
-    ASSERT(!reporter.hasErrors(), "Should allow mutable variable in pure function");
+TEST(semantic_checker_mutable_var_in_pure_function_strict_mode) {
+    ErrorReporter reporter;
+    semantic::SemanticChecker checker(reporter);
+    checker.setStrictMode(true);
+    SourceLocation loc(1, 1);
+    // Strict mode: `var` in a pure function is an error — enforces FP style.
+    auto func = makeFuncWithVar(loc);
+    checker.checkFunction(func.get());
+    ASSERT(reporter.hasErrors(), "Strict mode: var in pure function should be an error");
 }
 
 TEST(semantic_checker_mutable_var_in_interaction) {
@@ -139,4 +148,71 @@ TEST(semantic_checker_immutable_var_in_pure_function) {
     
     // Should NOT have reported an error
     ASSERT(!reporter.hasErrors(), "Should not report error for immutable variable in pure function");
+}
+
+// --- End-to-end strict mode tests (use the full Compiler API) ---
+
+TEST(strict_mode_var_in_pure_function_is_error) {
+    first::Compiler compiler;
+    compiler.setStrictEffects(true);
+    // var in a pure function must fail in strict mode
+    const char* src =
+        "function f() -> Int {\n"
+        "  var x: Int = 10;\n"
+        "  return x;\n"
+        "}\n";
+    compiler.compileFromString(src, "test_strict_var.first");
+    ASSERT(compiler.getErrorReporter().hasErrors(),
+           "Strict mode: var in pure function must be an error");
+}
+
+TEST(strict_mode_var_in_pure_function_allowed_by_default) {
+    first::Compiler compiler;
+    // Default (no --strict): var in a pure function is fine
+    const char* src =
+        "function f() -> Int {\n"
+        "  var x: Int = 10;\n"
+        "  return x;\n"
+        "}\n";
+    compiler.compileFromString(src, "test_default_var.first");
+    ASSERT(!compiler.getErrorReporter().hasErrors(),
+           "Default mode: var in pure function should compile cleanly");
+}
+
+TEST(strict_mode_for_in_allowed_in_pure_function) {
+    first::Compiler compiler;
+    compiler.setStrictEffects(true);
+    // for-in in a pure function is allowed even in strict mode
+    const char* src =
+        "function f() -> Unit {\n"
+        "  for i in 1..5 { let _ = i; };\n"
+        "  return;\n"
+        "}\n";
+    compiler.compileFromString(src, "test_strict_forin.first");
+    ASSERT(!compiler.getErrorReporter().hasErrors(),
+           "Strict mode: for-in in pure function is still allowed");
+}
+
+TEST(strict_mode_var_in_interaction_always_allowed) {
+    // Test at SemanticChecker level: var in an interaction is never restricted,
+    // regardless of strict mode.
+    ErrorReporter reporter;
+    semantic::SemanticChecker checker(reporter);
+    checker.setStrictMode(true);
+    SourceLocation loc(1, 1);
+    std::vector<std::unique_ptr<ast::Parameter>> params;
+    auto returnType = std::make_unique<ast::PrimitiveType>(loc, ast::PrimitiveType::Kind::Int);
+    std::vector<std::unique_ptr<ast::Stmt>> body;
+    body.push_back(std::make_unique<ast::VariableDecl>(
+        loc, "x", ast::VariableDecl::Mutability::Mutable,
+        std::make_unique<ast::PrimitiveType>(loc, ast::PrimitiveType::Kind::Int),
+        std::make_unique<ast::LiteralExpr>(loc, ast::LiteralExpr::LiteralType::Int, "10")
+    ));
+    auto interaction = std::make_unique<ast::InteractionDecl>(
+        loc, "f", std::vector<ast::GenericParam>(),
+        std::move(params), std::move(returnType), std::move(body)
+    );
+    checker.checkInteraction(interaction.get());
+    ASSERT(!reporter.hasErrors(),
+           "Strict mode: var in interaction is always allowed");
 }

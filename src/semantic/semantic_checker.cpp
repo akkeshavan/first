@@ -137,10 +137,14 @@ void SemanticChecker::checkExpression(ast::Expr* expr) {
 void SemanticChecker::checkVariableDecl(ast::VariableDecl* varDecl) {
     if (!varDecl) return;
     
-    // Local `var` is allowed in pure functions — mutation is confined to the
-    // stack frame and does not escape, so the function remains referentially
-    // transparent (same as `let mut` in Rust or a local ST action in Haskell).
-    (void)varDecl;
+    // In strict mode, `var` in a pure function is an error — enforces FP style.
+    // In default mode it is allowed (local mutation is referentially transparent).
+    if (strictMode_ && inPureFunction_ && varDecl->getMutability() == ast::VariableDecl::Mutability::Mutable) {
+        reportViolation(
+            varDecl->getLocation(),
+            "Mutable variables (`var`) are not allowed in pure functions in strict mode"
+        );
+    }
 }
 
 void SemanticChecker::checkWhileLoop(ast::Stmt* stmt) {

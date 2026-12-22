@@ -106,11 +106,16 @@ extern void test_type_checker_function_call_with_promotion();
 extern void test_type_checker_higher_order_function_type();
 extern void test_type_checker_generic_params_must_appear_in_parameter_types();
 extern void test_type_checker_generic_params_in_parameter_types_allowed();
-extern void test_semantic_checker_mutable_var_in_pure_function();
+extern void test_semantic_checker_mutable_var_in_pure_function_default_mode();
+extern void test_semantic_checker_mutable_var_in_pure_function_strict_mode();
 extern void test_semantic_checker_mutable_var_in_interaction();
 extern void test_semantic_checker_io_in_pure_function();
 extern void test_semantic_checker_io_in_interaction();
 extern void test_semantic_checker_immutable_var_in_pure_function();
+extern void test_strict_mode_var_in_pure_function_is_error();
+extern void test_strict_mode_var_in_pure_function_allowed_by_default();
+extern void test_strict_mode_for_in_allowed_in_pure_function();
+extern void test_strict_mode_var_in_interaction_always_allowed();
 extern void test_simple_function();
 extern void test_arithmetic();
 extern void test_variables();
@@ -330,11 +335,16 @@ void run_all_tests() {
     test_type_checker_generic_params_in_parameter_types_allowed();
     
     std::cout << "Testing Semantic Restrictions...\n";
-    test_semantic_checker_mutable_var_in_pure_function();
+    test_semantic_checker_mutable_var_in_pure_function_default_mode();
+    test_semantic_checker_mutable_var_in_pure_function_strict_mode();
     test_semantic_checker_mutable_var_in_interaction();
     test_semantic_checker_io_in_pure_function();
     test_semantic_checker_io_in_interaction();
     test_semantic_checker_immutable_var_in_pure_function();
+    test_strict_mode_var_in_pure_function_is_error();
+    test_strict_mode_var_in_pure_function_allowed_by_default();
+    test_strict_mode_for_in_allowed_in_pure_function();
+    test_strict_mode_var_in_interaction_always_allowed();
     
     std::cout << "Testing IR Generator...\n";
     test_simple_function();

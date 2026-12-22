@@ -68,7 +68,7 @@ void printUsage(const char* programName) {
     std::cout << "  --link-lib <lib>  Add -l<lib> to the linker command (repeatable)\n";
     std::cout << "  --link-obj <path> Add an extra .o file to the link step (repeatable)\n";
     std::cout << "  --verbose        Enable verbose output\n";
-    std::cout << "  --strict         Require effect row on every interaction (bare 'interaction' is an error)\n";
+    std::cout << "  --strict         Strict FP mode: effect row required on every interaction; `var` in pure functions is an error\n";
     std::cout << "  --format         Pretty-print source file to stdout (AST-based formatter)\n";
     std::cout << "  --ai-errors           Use an LLM to add friendly explanations to errors\n";
     std::cout << "  --ai-provider <name>  Select provider: anthropic (default), openai, deepseek, kimi\n";

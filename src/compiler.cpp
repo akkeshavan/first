@@ -301,6 +301,7 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
         }
 
         semantic::SemanticChecker semanticChecker(*errorReporter_);
+        semanticChecker.setStrictMode(strictEffects_);
         for (const auto& func : ast_->getFunctions()) {
             semanticChecker.checkFunction(func.get());
         }
