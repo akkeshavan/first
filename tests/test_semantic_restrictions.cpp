@@ -12,13 +12,14 @@ using namespace first;
 TEST(semantic_checker_mutable_var_in_pure_function) {
     ErrorReporter reporter;
     semantic::SemanticChecker checker(reporter);
-    
+
     SourceLocation loc(1, 1);
-    
-    // Create a pure function with mutable variable (should fail)
+
+    // `var` in a pure function is now allowed: local mutation does not escape
+    // the stack frame, so the function remains referentially transparent.
     std::vector<std::unique_ptr<ast::Parameter>> params;
     auto returnType = std::make_unique<ast::PrimitiveType>(loc, ast::PrimitiveType::Kind::Int);
-    
+
     std::vector<std::unique_ptr<ast::Stmt>> body;
     auto mutableVar = std::make_unique<ast::VariableDecl>(
         loc, "x", ast::VariableDecl::Mutability::Mutable,
@@ -26,16 +27,16 @@ TEST(semantic_checker_mutable_var_in_pure_function) {
         std::make_unique<ast::LiteralExpr>(loc, ast::LiteralExpr::LiteralType::Int, "10")
     );
     body.push_back(std::move(mutableVar));
-    
+
     auto func = std::make_unique<ast::FunctionDecl>(
         loc, "test", std::vector<ast::GenericParam>(), std::move(params),
         std::move(returnType), std::move(body)
     );
-    
+
     checker.checkFunction(func.get());
-    
-    // Should have reported an error
-    ASSERT(reporter.hasErrors(), "Should report error for mutable variable in pure function");
+
+    // Should NOT report an error — var is allowed in pure functions
+    ASSERT(!reporter.hasErrors(), "Should allow mutable variable in pure function");
 }
 
 TEST(semantic_checker_mutable_var_in_interaction) {

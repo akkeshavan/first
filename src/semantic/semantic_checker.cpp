@@ -57,12 +57,8 @@ void SemanticChecker::checkStatement(ast::Stmt* stmt) {
             }
         }
     } else if (auto* forIn = dynamic_cast<ast::ForInStmt*>(stmt)) {
-        if (inPureFunction_) {
-            errorReporter_.error(
-                forIn->getLocation(),
-                "for-in loops are only allowed in interaction functions"
-            );
-        }
+        // for-in over a range or array is a pure construct (equivalent to a fold);
+        // the type checker catches any interaction calls inside the body
         checkExpression(forIn->getIterable());
         for (const auto& s : forIn->getBody()) {
             checkStatement(s.get());
@@ -141,13 +137,10 @@ void SemanticChecker::checkExpression(ast::Expr* expr) {
 void SemanticChecker::checkVariableDecl(ast::VariableDecl* varDecl) {
     if (!varDecl) return;
     
-    // Check if mutable variable is declared in pure function
-    if (inPureFunction_ && varDecl->getMutability() == ast::VariableDecl::Mutability::Mutable) {
-        reportViolation(
-            varDecl->getLocation(),
-            "Mutable variables (`var`) can only be used in interaction functions, not in pure functions"
-        );
-    }
+    // Local `var` is allowed in pure functions — mutation is confined to the
+    // stack frame and does not escape, so the function remains referentially
+    // transparent (same as `let mut` in Rust or a local ST action in Haskell).
+    (void)varDecl;
 }
 
 void SemanticChecker::checkWhileLoop(ast::Stmt* stmt) {

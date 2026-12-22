@@ -125,9 +125,9 @@ fail typecheck undefined_function
 fail typecheck generic_constraint_violation
 fail typecheck missing_interface_impl
 fail typecheck arraybuf_in_function
-# fail typecheck for_in_in_function
+pass typecheck for_in_in_function
 fail typecheck io_in_pure_function
-fail typecheck mutable_in_pure_function
+pass typecheck mutable_in_pure_function
 fail typecheck field_not_in_record
 fail typecheck index_not_array
 fail typecheck wrong_constructor_type
