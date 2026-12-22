@@ -34,10 +34,12 @@ FIRST_EXAMPLES="${FIRST_EXAMPLES:-$PROJECT/../first-examples}"
 FIRST_BOOK="${FIRST_BOOK:-$PROJECT/../first-book}"
 FIRST_PACKAGES="${FIRST_PACKAGES:-$PROJECT/../first-packages}"
 FIRST_PACKAGES_TESTS="${FIRST_PACKAGES_TESTS:-$PROJECT/../packages-tests}"
+FIRST_MATHLIB="${FIRST_MATHLIB:-$PROJECT/../first-mathlib}"
 FIRST_EXAMPLES="$(cd "$FIRST_EXAMPLES" 2>/dev/null && pwd || echo "$FIRST_EXAMPLES")"
 FIRST_BOOK="$(cd "$FIRST_BOOK" 2>/dev/null && pwd || echo "$FIRST_BOOK")"
 FIRST_PACKAGES="$(cd "$FIRST_PACKAGES" 2>/dev/null && pwd || echo "$FIRST_PACKAGES")"
 FIRST_PACKAGES_TESTS="$(cd "$FIRST_PACKAGES_TESTS" 2>/dev/null && pwd || echo "$FIRST_PACKAGES_TESTS")"
+FIRST_MATHLIB="$(cd "$FIRST_MATHLIB" 2>/dev/null && pwd || echo "$FIRST_MATHLIB")"
 
 # ── Flags ─────────────────────────────────────────────────────────────────────
 VERSION=""
@@ -396,6 +398,11 @@ FIRST
       local pt_pass=0 pt_fail=0
       local pt_tmp="$WORK/pkg_tests_run"
       mkdir -p "$pt_tmp"
+      # Symlink first-mathlib into the work dir so relative paths like
+      # ../../first-mathlib resolve correctly from $pt_tmp/test-*/
+      if [[ -d "$FIRST_MATHLIB" ]]; then
+        ln -sfn "$FIRST_MATHLIB" "$WORK/first-mathlib"
+      fi
       for src_dir in "$FIRST_PACKAGES_TESTS"/test-*/; do
         [[ -f "$src_dir/fir.json" ]] || continue
         local pt_name
@@ -479,12 +486,14 @@ run_docker_sanity() {
   [[ -d "$FIRST_BOOK"           ]] && mounts+=(-v "$FIRST_BOOK:/first-book:ro")
   [[ -d "$FIRST_PACKAGES"       ]] && mounts+=(-v "$FIRST_PACKAGES:/first-packages:ro")
   [[ -d "$FIRST_PACKAGES_TESTS" ]] && mounts+=(-v "$FIRST_PACKAGES_TESTS:/packages-tests:ro")
+  [[ -d "$FIRST_MATHLIB"        ]] && mounts+=(-v "$FIRST_MATHLIB:/first-mathlib:ro")
 
   local env_vars=(
     -e "FIRST_EXAMPLES=/first-examples"
     -e "FIRST_BOOK=/first-book"
     -e "FIRST_PACKAGES=/first-packages"
     -e "FIRST_PACKAGES_TESTS=/packages-tests"
+    -e "FIRST_MATHLIB=/first-mathlib"
   )
 
   local run_log="$WORK/docker_sanity.log"
