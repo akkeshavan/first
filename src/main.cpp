@@ -79,7 +79,7 @@ void printUsage(const char* programName) {
 }
 
 void printVersion() {
-    std::cout << "firstc version 0.7.0\n";
+    std::cout << "firstc version 0.7.1\n";
     std::cout << "First Programming Language Compiler\n";
 }
 

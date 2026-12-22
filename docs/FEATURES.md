@@ -1,8 +1,8 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-22 (algebraic effect rows — `effect` declarations, `interaction<IO>` row annotations, effect leak errors)  
+**Last updated:** 2026-12-22 (v0.7.1 — algebraic effect handlers: `Handler<E>`, `withHandler`, explicit handler passing, dynamic dispatch)  
 **Test suite:** passing (351/351 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
-**Compiler:** `firstc` v0.6.0-dev (LLVM backend)  
+**Compiler:** `firstc` v0.7.1 (LLVM backend)  
 **Package manager:** `fir` v0.5.7
 
 This document is the authoritative source of truth for what is implemented.
@@ -226,6 +226,18 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | Effect leak compile error when op not in declared row | ✅ | 28 | `effect_leak_caught` |
 | Bare `interaction name(...)` remains unrestricted | ✅ | 28 | `bare_interaction_unrestricted` |
 | `export effect` for module-level effect declarations | ✅ | 28 | — |
+
+## Algebraic Effect Handlers (Phase 2)
+
+| Feature | Status | Book ch. | Notes |
+|---|---|---|---|
+| `Handler<E>` structural record type derived from effect `E` | ✅ | 29 | Compiler auto-derives from effect decl |
+| Build handler as plain record literal `{ op: function(...){} }` | ✅ | 29 | Standard First record syntax |
+| Call handler field directly: `h.logMsg(...)` | ✅ | 29 | Record field method call |
+| Explicit handler passing `function foo(h: Handler<E>, ...)` | ✅ | 29 | Pure function, fully testable |
+| `withHandler(h, body)` — dynamic scoped injection | ✅ | 29 | Thread-local handler stack |
+| Effect op dispatch inside `withHandler` body | ✅ | 29 | `first_effect_dispatch` runtime |
+| Handler stacking — nest `withHandler` for multiple effects | ✅ | 29 | Stack searched top→bottom |
 
 ## Standard Library (`lib/`)
 

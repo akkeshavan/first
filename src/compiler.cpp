@@ -12,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 #include <iostream>
+#include <unordered_set>
 #include <llvm/IR/Module.h>
 #include <llvm/IRReader/IRReader.h>
 #include <llvm/Linker/Linker.h>
@@ -246,6 +247,10 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
         return false;
     }
     
+    // Effect metadata captured from TypeChecker for use by IRGenerator
+    std::unordered_map<std::string, std::vector<std::string>> capturedEffectDecls;
+    std::unordered_set<std::string> capturedUserEffectOps;
+
     // Phase 3: Semantic analysis — run when generating IR or in typeCheckOnly mode (LSP).
     semantic::ModuleResolver* moduleResolverPtr = nullptr;
     std::unique_ptr<semantic::ModuleResolver> moduleResolver;
@@ -312,23 +317,32 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
         if (errorReporter_->hasErrors()) {
             return false;
         }
+
+        // Capture effect metadata for IRGenerator before typeChecker goes out of scope
+        capturedEffectDecls = typeChecker.getEffectDecls();
+        for (const auto& [opName, _] : typeChecker.getEffectOpMap())
+            capturedUserEffectOps.insert(opName);
     }
-    
+
     // Phase 5: Generate LLVM IR for main module
     // Skip IR generation if this is a module being loaded (to avoid recursion and complexity)
     if (resolveModules && generateIR_) {
         ir::IRGenerator irGenerator(*errorReporter_, *irContext_, virtualFile);
-        
+
         // Set module resolver for IR generation (for import handling)
         if (moduleResolverPtr) {
             irGenerator.setModuleResolver(moduleResolverPtr);
         }
-        
+
+        // Pass effect metadata captured from type checker
+        irGenerator.setEffectDecls(capturedEffectDecls);
+        irGenerator.setUserEffectOps(capturedUserEffectOps);
+
         if (!irGenerator.generate(ast_.get())) {
             // IR generation errors already reported
             return false;
         }
-        
+
         // Take ownership of the generated IR module.
         // This is safe because we passed an external LLVMContext owned by Compiler.
         irModule_ = irGenerator.takeModule();

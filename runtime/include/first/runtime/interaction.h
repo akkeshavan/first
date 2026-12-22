@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <vector>
+#include <string>
 
 namespace first { namespace runtime {
 
@@ -30,6 +31,22 @@ struct InteractionNode {
     union { ReturnData ret; EffectData eff; BindData bind; };
 };
 
+// ── Phase 2: User-defined effect handler stack ────────────────────────────────
+//
+// A HandlerEntry pairs an op name with the closure that implements it.
+// A HandlerFrame is pushed by withHandler and popped on exit.
+// first_effect_dispatch searches the top frame by op name.
+
+struct HandlerEntry {
+    const char* opName;   // null-terminated op name (points to IR constant data)
+    void* closurePtr;     // pointer to { funcptr: ptr, envptr: ptr } closure struct
+};
+
+struct HandlerFrame {
+    HandlerEntry* entries;
+    int32_t count;
+};
+
 } } // namespace first::runtime
 
 extern "C" {
@@ -41,6 +58,20 @@ extern "C" {
 
     // Trampoline executor — loop-based, never recursive
     void* first_run_interaction(first::runtime::InteractionNode* m);
+
+    // ── Phase 2: effect handler stack ────────────────────────────────────────
+    // Push a handler frame containing op_count entries onto the thread-local stack.
+    // entries: array of { opName, closurePtr } pairs (closurePtr → { funcptr, envptr }).
+    void first_push_handler(first::runtime::HandlerEntry* entries, int32_t op_count);
+    // Pop the most recently pushed handler frame.
+    void first_pop_handler(void);
+    // Dispatch to the current handler's closure for op_name.
+    // num_args: 0, 1, or 2.  Returns the closure's return value.
+    void* first_effect_dispatch(const char* op_name, int32_t num_args, void* arg0, void* arg1);
+    // All-in-one: push handler, call body closure, pop, return result.
+    // entries/op_count describe the handler's ops; body_{funcptr,envptr} is the body closure.
+    void* first_with_handler(first::runtime::HandlerEntry* entries, int32_t op_count,
+                              void* body_funcptr, void* body_envptr);
 
     // Deferred I/O constructors — create nodes, do NOT execute
     first::runtime::InteractionNode* first_interaction_println(void* str);

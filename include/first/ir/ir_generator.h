@@ -57,6 +57,14 @@ public:
     
     // Set module resolver (for symbol lookup during IR generation)
     void setModuleResolver(semantic::ModuleResolver* resolver) { moduleResolver_ = resolver; }
+
+    // Phase 2 effect handler support: pass effect metadata from type checker
+    void setEffectDecls(const std::unordered_map<std::string, std::vector<std::string>>& decls) {
+        effectDecls_ = decls;
+    }
+    void setUserEffectOps(const std::unordered_set<std::string>& ops) {
+        userEffectOps_ = ops;
+    }
     
     // Visitor methods for AST nodes
     void visitProgram(ast::Program* node) override;
@@ -174,7 +182,11 @@ private:
 
     // True when generating the top-level `main` interaction (C entry point must be `i32 main()`).
     bool generatingMainEntry_ = false;
-    
+
+    // Phase 2 effect handler metadata (from type checker)
+    std::unordered_map<std::string, std::vector<std::string>> effectDecls_; // effectName → [op0, op1, ...]
+    std::unordered_set<std::string> userEffectOps_; // names of user-defined effect ops
+
     // Helper methods
     void enterFunction(llvm::Function* func);
     void exitFunction();

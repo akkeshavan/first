@@ -12,7 +12,7 @@ Both First and Lean 4 are functional languages with dependent types and built-in
 | Compilation | LLVM → native binary | LLVM → native binary |
 | Proof irrelevance | Yes — all proofs erase to `i64 1` | No — proofs are first-class values |
 | Type universe | Simple (Type/Prop, no universe levels in user code) | Stratified `Sort u` / `Prop` / `Type u` hierarchy |
-| Effect system | `function` (pure) vs `interaction` (effects); **effect rows** (`interaction<IO>`) enforce which effects an interaction may use | Monadic IO; `do`-notation |
+| Effect system | `function` (pure) vs `interaction` (effects); **effect rows** (`interaction<IO>`) + **effect handlers** (`Handler<E>`, `withHandler`) | Monadic IO; `do`-notation |
 | Package manager | `fir` (registry, FFI via `linkLibs`/`cSources`) | `lake` |
 | Stdlib | `lib/` modules (Nat, Int, Real, …) | `Mathlib4` (100k+ theorems) |
 | Metaprogramming | ✅ `macro`/`quote`/`$` written in First | Full macro/elaborator system in Lean 4 itself |

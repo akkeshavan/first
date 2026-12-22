@@ -733,6 +733,92 @@ void IRGenerator::visitMethodCallExpr(ast::MethodCallExpr* node) {
     if (!receiver) {
         return;
     }
+
+    // Record field call: if receiver is a known record and methodName is a function field,
+    // do field access + closure invocation instead of a named function call.
+    // This is how h.query(sql), h.logMsg(msg), etc. work on Handler<E> values.
+    {
+        const std::string& methodName = node->getMethodName();
+        auto mit = recordMetadata_.find(receiver);
+        // Also try through alloca if receiver is a load
+        if (mit == recordMetadata_.end()) {
+            if (auto* varExpr = dynamic_cast<ast::VariableExpr*>(node->getReceiver())) {
+                llvm::AllocaInst* va = getVariable(varExpr->getName());
+                if (va) mit = recordMetadata_.find(va);
+            }
+        }
+        if (mit != recordMetadata_.end()) {
+            const std::vector<std::string>& fieldNames = mit->second.fieldNames;
+            size_t fieldIdx = fieldNames.size();
+            for (size_t i = 0; i < fieldNames.size(); ++i) {
+                if (fieldNames[i] == methodName) { fieldIdx = i; break; }
+            }
+            if (fieldIdx < fieldNames.size()) {
+                // Load the closure pointer from the record field
+                llvm::StructType* st = mit->second.structType;
+                llvm::Value* base = mit->second.alloca ? mit->second.alloca : receiver;
+                llvm::Value* fieldPtr = builder_->CreateStructGEP(st, base, static_cast<unsigned>(fieldIdx), "meth.field");
+                llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
+                llvm::Value* closurePtr = builder_->CreateLoad(ptrTy, fieldPtr, "meth.clos");
+                // Extract funcptr and envptr from the closure struct {funcptr, envptr}
+                llvm::StructType* closTy = llvm::StructType::get(context_, {ptrTy, ptrTy});
+                llvm::Value* fpSlot = builder_->CreateStructGEP(closTy, closurePtr, 0, "meth.fp.slot");
+                llvm::Value* funcptr = builder_->CreateLoad(ptrTy, fpSlot, "meth.fp");
+                llvm::Value* epSlot  = builder_->CreateStructGEP(closTy, closurePtr, 1, "meth.ep.slot");
+                llvm::Value* envptr  = builder_->CreateLoad(ptrTy, epSlot, "meth.ep");
+                // Build arg list (without receiver — these are field-call args, not method args)
+                std::vector<llvm::Value*> callArgs;
+                for (const auto& argExpr : node->getArgs()) {
+                    llvm::Value* av = evaluateExpr(argExpr.get());
+                    if (av) callArgs.push_back(av);
+                }
+                // Invoke the closure: funcptr(envptr?, args...)
+                // Build LLVM function type: (ptr?, arg0, arg1, ...) -> ptr
+                std::vector<llvm::Type*> paramTys;
+                llvm::Value* hasEnv = builder_->CreateICmpNE(
+                    envptr, llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptrTy)), "has.ep");
+                // We call via two paths: with env or without. Use a simple conditional.
+                // Simpler: always pass env (the callClosure runtime uses it only when non-null).
+                // Build a variadic-style call: funcptr(envptr, arg0, arg1, ...)
+                std::vector<llvm::Type*> withEnvParamTys = {ptrTy};
+                for (auto* av : callArgs) withEnvParamTys.push_back(av->getType());
+                llvm::FunctionType* withEnvFt = llvm::FunctionType::get(ptrTy, withEnvParamTys, false);
+                // If envptr is null, call without env; else call with env.
+                llvm::BasicBlock* curBB = builder_->GetInsertBlock();
+                llvm::Function* curFn   = curBB->getParent();
+                llvm::BasicBlock* withEnvBB    = llvm::BasicBlock::Create(context_, "clos.env", curFn);
+                llvm::BasicBlock* withoutEnvBB = llvm::BasicBlock::Create(context_, "clos.noenv", curFn);
+                llvm::BasicBlock* mergeBB      = llvm::BasicBlock::Create(context_, "clos.merge", curFn);
+                builder_->CreateCondBr(hasEnv, withEnvBB, withoutEnvBB);
+
+                // With env path
+                builder_->SetInsertPoint(withEnvBB);
+                std::vector<llvm::Value*> withEnvArgs = {envptr};
+                for (auto* av : callArgs) withEnvArgs.push_back(av);
+                llvm::Value* withEnvResult = builder_->CreateCall(withEnvFt, funcptr, withEnvArgs, "clos.r.env");
+                builder_->CreateBr(mergeBB);
+                llvm::BasicBlock* withEnvEndBB = builder_->GetInsertBlock();
+
+                // Without env path
+                builder_->SetInsertPoint(withoutEnvBB);
+                std::vector<llvm::Type*> noEnvParamTys;
+                for (auto* av : callArgs) noEnvParamTys.push_back(av->getType());
+                llvm::FunctionType* noEnvFt = llvm::FunctionType::get(ptrTy, noEnvParamTys, false);
+                llvm::Value* noEnvResult = builder_->CreateCall(noEnvFt, funcptr, callArgs, "clos.r.noenv");
+                builder_->CreateBr(mergeBB);
+                llvm::BasicBlock* noEnvEndBB = builder_->GetInsertBlock();
+
+                // Merge
+                builder_->SetInsertPoint(mergeBB);
+                llvm::PHINode* phi = builder_->CreatePHI(ptrTy, 2, "clos.result");
+                phi->addIncoming(withEnvResult, withEnvEndBB);
+                phi->addIncoming(noEnvResult, noEnvEndBB);
+                currentValue_ = phi;
+                return;
+            }
+        }
+    }
+
     std::vector<llvm::Value*> args;
     args.push_back(receiver);
     for (const auto& argExpr : node->getArgs()) {
@@ -2781,6 +2867,33 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
         return {"", nullptr};
     };
 
+    // Phase 2: user-defined effect op dispatch via first_effect_dispatch.
+    // Only route through the handler stack when userEffectOps_ is populated and name matches.
+    if (!userEffectOps_.empty() && userEffectOps_.count(name)) {
+        llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
+        llvm::Type* i32Ty = llvm::Type::getInt32Ty(context_);
+        // Create global string constant for op name
+        llvm::Constant* opNameConst = llvm::ConstantDataArray::getString(context_, name);
+        llvm::GlobalVariable* opNameGv = new llvm::GlobalVariable(
+            *module_, opNameConst->getType(), /*isConst=*/true,
+            llvm::GlobalValue::PrivateLinkage, opNameConst, ".effop." + name);
+        opNameGv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+        llvm::Value* opNamePtr = builder_->CreateBitCast(opNameGv, ptrTy, "effop.name");
+        int32_t numArgs = static_cast<int32_t>(args.size());
+        llvm::Value* arg0 = numArgs >= 1 && args[0] ? args[0] : llvm::ConstantPointerNull::get(llvm::PointerType::get(context_, 0));
+        llvm::Value* arg1 = numArgs >= 2 && args[1] ? args[1] : llvm::ConstantPointerNull::get(llvm::PointerType::get(context_, 0));
+        // Bitcast args to ptr for the ABI
+        if (arg0->getType() != ptrTy) arg0 = builder_->CreateIntToPtr(arg0, ptrTy, "effarg0");
+        if (arg1->getType() != ptrTy) arg1 = builder_->CreateIntToPtr(arg1, ptrTy, "effarg1");
+        llvm::FunctionType* dispFTy = llvm::FunctionType::get(ptrTy, {ptrTy, i32Ty, ptrTy, ptrTy}, false);
+        llvm::Function* dispFn = module_->getFunction("first_effect_dispatch");
+        if (!dispFn)
+            dispFn = llvm::Function::Create(dispFTy, llvm::Function::ExternalLinkage,
+                                             "first_effect_dispatch", module_.get());
+        llvm::Value* numArgsVal = llvm::ConstantInt::get(i32Ty, numArgs);
+        return builder_->CreateCall(dispFn, {opNamePtr, numArgsVal, arg0, arg1}, "effdisp");
+    }
+
     if (!func) {
         // Check stdlib C symbol mapping first so Date/Math functions resolve to their
         // C runtime names (e.g. "format" -> "first_date_format") before the astFunc
@@ -3837,6 +3950,96 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
             bindFn = llvm::Function::Create(bindFTy, llvm::Function::ExternalLinkage,
                                             "first_interaction_bind", module_.get());
         return builder_->CreateCall(bindFn, {m, funcptr, envptr}, "bind_node");
+    }
+
+    // withHandler(handler, body) — Phase 2 effect handler injection.
+    // 1. Build a HandlerEntry array in the IR from the handler record's metadata.
+    // 2. Extract funcptr+envptr from body closure.
+    // 3. Call first_with_handler(entries, op_count, body_funcptr, body_envptr).
+    if (funcName == "withHandler" && expr->getArgs().size() == 2) {
+        llvm::Type* ptrTy  = llvm::PointerType::get(context_, 0);
+        llvm::Type* i32Ty  = llvm::Type::getInt32Ty(context_);
+        llvm::Type* i64Ty  = llvm::Type::getInt64Ty(context_);
+        llvm::Value* handlerVal = args[0]; // record pointer {closure0, closure1, ...}
+        llvm::Value* bodyVal    = args[1]; // closure pointer {funcptr, envptr}
+
+        // Determine effect name from the inferred type arg set by the type checker.
+        std::string effectName;
+        const auto& typeArgs = expr->getInferredTypeArgs();
+        if (!typeArgs.empty() && typeArgs[0]) {
+            if (auto* g = dynamic_cast<ast::GenericType*>(typeArgs[0].get()))
+                effectName = g->getName();
+        }
+
+        // Find ordered op names for this effect.
+        std::vector<std::string> opNames;
+        auto eit = effectDecls_.find(effectName);
+        if (eit != effectDecls_.end()) {
+            opNames = eit->second;
+        } else if (handlerVal) {
+            // Fallback: use metadata from a record literal evaluated in this scope
+            auto mit = recordMetadata_.find(handlerVal);
+            if (mit != recordMetadata_.end())
+                opNames = mit->second.fieldNames;
+        }
+
+        int32_t opCount = static_cast<int32_t>(opNames.size());
+
+        // Build HandlerEntry struct type: { i8* opName, ptr closurePtr }
+        // In the IR we lay this out as [opCount x { ptr, ptr }] on the stack.
+        llvm::StructType* entryTy = llvm::StructType::get(context_, {ptrTy, ptrTy});
+
+        // Stack-allocate the entries array.
+        llvm::Value* entriesAlloca = builder_->CreateAlloca(
+            llvm::ArrayType::get(entryTy, opCount), nullptr, "handler_entries");
+
+        // The handler record stores closure pointers (one per op, in op-name order).
+        // Build a struct type with opCount ptr fields to GEP into it.
+        std::vector<llvm::Type*> recFieldTys(opCount, ptrTy);
+        llvm::StructType* recTy = llvm::StructType::get(context_, recFieldTys);
+
+        for (int32_t i = 0; i < opCount; ++i) {
+            // Create global string constant for op name.
+            std::string opName = i < (int32_t)opNames.size() ? opNames[i] : ("op" + std::to_string(i));
+            llvm::Constant* opNameConst = llvm::ConstantDataArray::getString(context_, opName);
+            llvm::GlobalVariable* opNameGv = new llvm::GlobalVariable(
+                *module_, opNameConst->getType(), /*isConst=*/true,
+                llvm::GlobalValue::PrivateLinkage, opNameConst, ".op." + opName);
+            opNameGv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+            llvm::Value* opNamePtr = builder_->CreateBitCast(opNameGv, ptrTy, "opname");
+
+            // Get the i-th closure pointer from the handler record.
+            llvm::Value* closureFieldPtr = builder_->CreateStructGEP(recTy, handlerVal, i, "clos.field");
+            llvm::Value* closurePtr      = builder_->CreateLoad(ptrTy, closureFieldPtr, "clos.ptr");
+
+            // Store into entries[i].opName and entries[i].closurePtr.
+            llvm::Value* entryPtr = builder_->CreateConstGEP2_32(
+                llvm::ArrayType::get(entryTy, opCount), entriesAlloca, 0, i, "entry");
+            llvm::Value* nameSlot = builder_->CreateStructGEP(entryTy, entryPtr, 0, "entry.name");
+            builder_->CreateStore(opNamePtr, nameSlot);
+            llvm::Value* closSlot = builder_->CreateStructGEP(entryTy, entryPtr, 1, "entry.clos");
+            builder_->CreateStore(closurePtr, closSlot);
+        }
+
+        // Flatten entries pointer to ptr.
+        llvm::Value* entriesPtr = builder_->CreateBitCast(entriesAlloca, ptrTy, "entries.ptr");
+
+        // Extract funcptr and envptr from body closure.
+        llvm::StructType* closTy = llvm::StructType::get(context_, {ptrTy, ptrTy});
+        llvm::Value* fpSlot  = builder_->CreateStructGEP(closTy, bodyVal, 0, "body.fp.slot");
+        llvm::Value* bodyFp  = builder_->CreateLoad(ptrTy, fpSlot, "body.fp");
+        llvm::Value* epSlot  = builder_->CreateStructGEP(closTy, bodyVal, 1, "body.ep.slot");
+        llvm::Value* bodyEp  = builder_->CreateLoad(ptrTy, epSlot, "body.ep");
+
+        // Call first_with_handler(entries, op_count, body_funcptr, body_envptr) -> ptr
+        llvm::FunctionType* whFTy = llvm::FunctionType::get(ptrTy, {ptrTy, i32Ty, ptrTy, ptrTy}, false);
+        llvm::Function* whFn = module_->getFunction("first_with_handler");
+        if (!whFn)
+            whFn = llvm::Function::Create(whFTy, llvm::Function::ExternalLinkage,
+                                           "first_with_handler", module_.get());
+        llvm::Value* opCountVal = llvm::ConstantInt::get(i32Ty, opCount);
+        (void)i64Ty;
+        return builder_->CreateCall(whFn, {entriesPtr, opCountVal, bodyFp, bodyEp}, "with_handler");
     }
 
     // toString(x) dispatch: rewrite to type-specific function or identity (String)
@@ -6255,16 +6458,19 @@ llvm::Function* IRGenerator::generateClosureFunction(ast::LambdaExpr* expr,
         generateStatement(stmt);
     }
 
-    // Add default return if function is non-void and no return statement
-    if (!returnType->isVoidTy()) {
+    // Add default return if no return statement yet
+    {
         llvm::BasicBlock* currentBB = builder_->GetInsertBlock();
         if (currentBB && !bbHasTerminator(currentBB)) {
-            // No return statement - add default return
-            llvm::Value* defaultRet = getDefaultValue(returnType);
-            builder_->CreateRet(defaultRet);
+            if (returnType->isVoidTy()) {
+                builder_->CreateRetVoid();
+            } else {
+                llvm::Value* defaultRet = getDefaultValue(returnType);
+                builder_->CreateRet(defaultRet ? defaultRet : llvm::Constant::getNullValue(returnType));
+            }
         }
     }
-    
+
     // Restore function context, variable scope, and builder insert point
     currentFunction_ = oldFunction;
     localVars_ = std::move(savedLocalVars);

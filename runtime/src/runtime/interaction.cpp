@@ -6,9 +6,15 @@
 #include <chrono>
 #include <thread>
 #include <iostream>
+#include <vector>
 
 using Node = first::runtime::InteractionNode;
 using ET   = first::runtime::EffectTag;
+using HandlerEntry = first::runtime::HandlerEntry;
+using HandlerFrame = first::runtime::HandlerFrame;
+
+// ── Phase 2: Thread-local handler stack ──────────────────────────────────────
+static thread_local std::vector<HandlerFrame> g_handlerStack;
 
 // ── Constructors ──────────────────────────────────────────────────────────────
 
@@ -163,4 +169,63 @@ extern "C" Node* first_interaction_sleep(int64_t ms_as_int) {
     // Sleep takes ms as int64_t but stored as void*; reinterpret for storage
     return first_interaction_effect((int32_t)ET::Sleep,
         reinterpret_cast<void*>(ms_as_int), nullptr);
+}
+
+// ── Phase 2: User-defined effect handler stack ────────────────────────────────
+
+// Helper: call a closure with 0, 1, or 2 args.
+// closurePtr points to { funcptr: ptr, envptr: ptr }.
+static void* callClosure(void* closurePtr, int32_t numArgs, void* arg0, void* arg1) {
+    auto** slots = reinterpret_cast<void**>(closurePtr);
+    void* fp = slots[0];
+    void* ep = slots[1];
+    switch (numArgs) {
+        case 0:
+            if (ep) return reinterpret_cast<void* (*)(void*)>(fp)(ep);
+            else    return reinterpret_cast<void* (*)()>(fp)();
+        case 1:
+            if (ep) return reinterpret_cast<void* (*)(void*, void*)>(fp)(ep, arg0);
+            else    return reinterpret_cast<void* (*)(void*)>(fp)(arg0);
+        case 2:
+            if (ep) return reinterpret_cast<void* (*)(void*, void*, void*)>(fp)(ep, arg0, arg1);
+            else    return reinterpret_cast<void* (*)(void*, void*)>(fp)(arg0, arg1);
+        default:
+            return nullptr;
+    }
+}
+
+extern "C" void first_push_handler(HandlerEntry* entries, int32_t op_count) {
+    g_handlerStack.push_back(HandlerFrame{entries, op_count});
+}
+
+extern "C" void first_pop_handler(void) {
+    if (!g_handlerStack.empty())
+        g_handlerStack.pop_back();
+}
+
+extern "C" void* first_effect_dispatch(const char* op_name, int32_t num_args, void* arg0, void* arg1) {
+    // Search the handler stack from top to bottom
+    for (int si = static_cast<int>(g_handlerStack.size()) - 1; si >= 0; --si) {
+        HandlerFrame& frame = g_handlerStack[si];
+        for (int32_t i = 0; i < frame.count; ++i) {
+            if (frame.entries[i].opName && strcmp(frame.entries[i].opName, op_name) == 0) {
+                return callClosure(frame.entries[i].closurePtr, num_args, arg0, arg1);
+            }
+        }
+    }
+    std::cerr << "first: effect op '" << op_name
+              << "' called outside withHandler context\n";
+    std::abort();
+}
+
+extern "C" void* first_with_handler(HandlerEntry* entries, int32_t op_count,
+                                      void* body_funcptr, void* body_envptr) {
+    first_push_handler(entries, op_count);
+    void* result;
+    if (body_envptr)
+        result = reinterpret_cast<void* (*)(void*)>(body_funcptr)(body_envptr);
+    else
+        result = reinterpret_cast<void* (*)()>(body_funcptr)();
+    first_pop_handler();
+    return result;
 }

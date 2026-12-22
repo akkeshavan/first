@@ -68,6 +68,10 @@ public:
     // Same parameter types (for redefinition check)
     bool sameParameterTypes(ast::FunctionDecl* a, ast::FunctionDecl* b);
 
+    // Effect metadata (for IR generator to implement withHandler dispatch)
+    const std::unordered_map<std::string, std::vector<std::string>>& getEffectDecls() const { return effectDecls_; }
+    const std::unordered_map<std::string, std::string>& getEffectOpMap() const { return effectOpMap_; }
+
 private:
     ErrorReporter& errorReporter_;
     SymbolTable symbolTable_;

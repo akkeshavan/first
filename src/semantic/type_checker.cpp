@@ -1975,6 +1975,35 @@ ast::Type* TypeChecker::inferMethodCall(ast::MethodCallExpr* expr) {
         return copyType(returnType).release();
     }
 
+    // Record field call: if receiver is a record type (or resolves to one, e.g. Handler<E>),
+    // and methodName matches a field whose type is a FunctionType, treat as field-access + call.
+    {
+        ast::Type* resolvedRec = receiverType;
+        // Try resolving parameterized record (e.g. Handler<E> → { op: function(...) → T, ... })
+        if (auto* pt = dynamic_cast<ast::ParameterizedType*>(resolvedRec)) {
+            auto res = resolveParameterizedType(pt);
+            if (res) {
+                substitutedReturnTypes_.push_back(std::move(res));
+                resolvedRec = substitutedReturnTypes_.back().get();
+            }
+        }
+        if (auto* recTy = dynamic_cast<ast::RecordType*>(resolvedRec)) {
+            ast::RecordField* field = recTy->getField(methodName);
+            if (field && field->getType()) {
+                ast::Type* ft = getEffectiveType(field->getType());
+                if (auto* funcTy = dynamic_cast<ast::FunctionType*>(ft)) {
+                    // Type-check args against function parameter types
+                    const auto& paramTys = funcTy->getParamTypes();
+                    const auto& callArgs = expr->getArgs();
+                    for (size_t i = 0; i < callArgs.size() && i < paramTys.size(); ++i)
+                        inferType(callArgs[i].get());
+                    // Return type of the field's function type
+                    return funcTy->getReturnType();
+                }
+            }
+        }
+    }
+
     errorReporter_.error(
         expr->getLocation(),
         "No interface method '" + methodName + "' for type (method call only resolves interface methods)"
@@ -3497,6 +3526,40 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         ast::Type* actType = inferType(expr->getArgs()[0].get());
         inferType(expr->getArgs()[1].get()); // type-check handler arg
         return actType;
+    }
+    // withHandler<E>(handler, body) -> return type of body()
+    // handler : Handler<E>  (record of closures implementing E's ops)
+    // body    : function() -> T  (zero-arg lambda/interaction; may perform E's ops)
+    // Returns T — the result of running body with handler installed.
+    if (name == "withHandler" && expr->getArgs().size() == 2) {
+        inferType(expr->getArgs()[0].get()); // type-check handler arg
+        // Try to extract effect name from handler's declared type (Handler<E> → E)
+        // and stash it as an inferred type arg so the IR generator can find it.
+        std::string effectName;
+        if (auto* varExpr = dynamic_cast<ast::VariableExpr*>(expr->getArgs()[0].get())) {
+            auto* sym = symbolTable_.lookup(varExpr->getName());
+            if (sym && sym->getType()) {
+                ast::Type* hType = sym->getType();
+                if (auto* pt = dynamic_cast<ast::ParameterizedType*>(hType)) {
+                    if (pt->getBaseName() == "Handler" && pt->getTypeArgs().size() == 1) {
+                        if (auto* g = dynamic_cast<ast::GenericType*>(pt->getTypeArgs()[0].get()))
+                            effectName = g->getName();
+                    }
+                }
+            }
+        }
+        if (!effectName.empty()) {
+            std::vector<std::unique_ptr<ast::Type>> typeArgs;
+            typeArgs.push_back(std::make_unique<ast::GenericType>(expr->getLocation(), effectName));
+            expr->setInferredTypeArgs(std::move(typeArgs));
+        }
+        ast::Type* bodyType = inferType(expr->getArgs()[1].get());
+        // body is function() -> T or interaction() -> T; unwrap the return type
+        if (auto* ft = dynamic_cast<ast::FunctionType*>(bodyType)) {
+            return ft->getReturnType();
+        }
+        // Fallback: return the body type as-is (e.g. already resolved T)
+        return bodyType;
     }
 
     auto cit = constructorToADT_.find(name);
@@ -5390,6 +5453,81 @@ std::unique_ptr<ast::Type> TypeChecker::resolveParameterizedType(ast::Parameteri
     if (baseName == "|") {
         return nullptr;
     }
+    // Handler<E> — resolve to a structural record type derived from effect E's operations.
+    // Handler<SQL> with effect SQL { query(sql: String) -> String; execute(sql: String) -> Unit; }
+    // resolves to: { query: function(String) -> String, execute: function(String) -> Unit }
+    if (baseName == "Handler" && typeArgs.size() == 1) {
+        std::string effectName;
+        if (typeArgs[0]) {
+            if (auto* g = dynamic_cast<ast::GenericType*>(typeArgs[0].get()))
+                effectName = g->getName();
+            else if (auto* pt2 = dynamic_cast<ast::ParameterizedType*>(typeArgs[0].get()))
+                effectName = pt2->getBaseName();
+        }
+        // Look for the effect in effectDecls_ (registered from all loaded modules + current)
+        // We need to find the actual EffectDecl to get parameter types.
+        auto buildHandlerRecord = [&](ast::Program* prog) -> std::unique_ptr<ast::RecordType> {
+            for (const auto& eff : prog->getEffects()) {
+                if (!eff || eff->getName() != effectName) continue;
+                std::vector<std::unique_ptr<ast::RecordField>> fields;
+                for (const auto& op : eff->getOperations()) {
+                    // Build function type: function(paramTypes...) -> retType
+                    std::vector<std::unique_ptr<ast::Type>> paramTypes;
+                    for (const auto& p : op.params)
+                        if (p && p->getType()) paramTypes.push_back(copyType(p->getType()));
+                    std::unique_ptr<ast::Type> retType;
+                    if (op.returnType) retType = copyType(op.returnType.get());
+                    else retType = createUnitType();
+                    auto fnType = std::make_unique<ast::FunctionType>(
+                        op.loc, std::move(paramTypes), std::move(retType), /*isInteraction=*/false);
+                    auto field = std::make_unique<ast::RecordField>(op.loc, op.name, std::move(fnType));
+                    fields.push_back(std::move(field));
+                }
+                return std::make_unique<ast::RecordType>(eff->getLocation(), std::move(fields));
+            }
+            return nullptr;
+        };
+        // Search imported modules first, then current program
+        // (program_ is not stored; use effectDecls_ + moduleResolver_)
+        if (!effectName.empty()) {
+            if (moduleResolver_) {
+                for (const std::string& modName : moduleResolver_->getLoadedModuleNames()) {
+                    ast::Program* mod = moduleResolver_->getModule(modName);
+                    if (!mod) continue;
+                    auto rec = buildHandlerRecord(mod);
+                    if (rec) return rec;
+                }
+            }
+            // Also check if it's defined in the effectDecls_ cache (registered from current program)
+            auto eit = effectDecls_.find(effectName);
+            if (eit != effectDecls_.end()) {
+                // Build from effectOpDecls_ cache - find ops for this effect
+                std::vector<std::unique_ptr<ast::RecordField>> fields;
+                for (const auto& opDecl : effectOpDecls_) {
+                    if (!opDecl) continue;
+                    auto omit = effectOpMap_.find(opDecl->getName());
+                    if (omit == effectOpMap_.end() || omit->second != effectName) continue;
+                    std::vector<std::unique_ptr<ast::Type>> paramTypes;
+                    for (const auto& p : opDecl->getParameters())
+                        if (p && p->getType()) paramTypes.push_back(copyType(p->getType()));
+                    std::unique_ptr<ast::Type> retType;
+                    if (opDecl->getReturnType()) retType = copyType(opDecl->getReturnType());
+                    else retType = createUnitType();
+                    auto fnType = std::make_unique<ast::FunctionType>(
+                        opDecl->getLocation(), std::move(paramTypes), std::move(retType), false);
+                    auto field = std::make_unique<ast::RecordField>(
+                        opDecl->getLocation(), opDecl->getName(), std::move(fnType));
+                    fields.push_back(std::move(field));
+                }
+                if (!fields.empty()) {
+                    return std::make_unique<ast::RecordType>(type->getLocation(), std::move(fields));
+                }
+            }
+        }
+        // Unknown effect — return an empty record (will cause later type errors)
+        std::vector<std::unique_ptr<ast::RecordField>> emptyFields;
+        return std::make_unique<ast::RecordType>(type->getLocation(), std::move(emptyFields));
+    }
     // Type-level function expansion: typefun Foo<n: Int> = SomeType<n>
     // Expand Foo<5> → SomeType<5> (concrete) or Foo<m> → SomeType<m> (symbolic).
     {
@@ -5449,7 +5587,7 @@ std::unique_ptr<ast::Type> TypeChecker::resolveParameterizedType(ast::Parameteri
         if (!fromImport && typeFunDecls_.find(baseName) == typeFunDecls_.end()
                         && baseName != "Array" && baseName != "Option" && baseName != "Range"
                         && baseName != "Channel" && baseName != "Vec" && baseName != "Fin"
-                        && baseName != "Interaction") {
+                        && baseName != "Interaction" && baseName != "Handler") {
             errorReporter_.error(
                 type->getLocation(),
                 "Type not found: " + baseName
