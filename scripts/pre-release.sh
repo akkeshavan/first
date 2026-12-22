@@ -14,6 +14,15 @@
 #   ./scripts/pre-release.sh --build-images    # rebuild Docker CI images before testing
 #   ./scripts/pre-release.sh --quick           # unit + feature tests only (~2s), no Docker
 #
+# Release targets tested:
+#   macOS Apple Silicon (Darwin arm64)   — sections 1-9 on host
+#   Linux x86-64 (Linux-x86_64)         — sections 1-9 in Docker (Ubuntu + Debian)
+#
+# NOT a release target (not tested here):
+#   Linux ARM64 — no Linux-arm64 dist; add Docker arm64 when that changes
+#   macOS Intel — no Darwin-x86_64 dist; dropped after Rosetta support window
+#   Windows     — not planned
+#
 # Sections:
 #   1. Build               cmake --build on Mac host
 #   2. Unit tests          ctest (all test_* binaries)
@@ -24,8 +33,8 @@
 #   7. first-book          examples that have fir.json
 #   8. first-packages      in-package unit tests
 #   9. first-mathlib       15 math modules (type-check)
-#  10. Docker Ubuntu 22.04 Linux/amd64 — full suite from source
-#  11. Docker Debian 12    Linux/amd64 — full suite from source
+#  10. Docker Ubuntu 22.04 Linux/amd64 — full suite from source  [→ Linux-x86_64 dist]
+#  11. Docker Debian 12    Linux/amd64 — full suite from source  [→ Linux-x86_64 dist, glibc compat]
 #
 # Docker runs build the compiler FROM SOURCE inside each container, then run all
 # sections 1–9. This catches build breakage across distros before CI.
