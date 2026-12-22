@@ -136,6 +136,7 @@ cmake "$PROJECT" \
     -DBUILD_TESTS=OFF \
     -DBUILD_EXAMPLES=OFF \
     -DCMAKE_INSTALL_PREFIX=/usr/local \
+    -DCMAKE_PREFIX_PATH="/opt/homebrew" \
     -Wno-dev 2>&1 | tail -3
 
 # Seed ANTLR-generated parser files from the existing dev build so the
