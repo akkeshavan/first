@@ -101,21 +101,29 @@ mkdir -p "$BUILD_RELEASE"
 # Find the LLVM cmake dir via Homebrew (versioned formulae, newest first)
 LLVM_DIR=""
 for llvm_ver in 22 21 20 19 18 17 16; do
-    candidate="$(brew --prefix "llvm@${llvm_ver}" 2>/dev/null)/lib/cmake/llvm"
-    if [[ -f "${candidate}/LLVMConfig.cmake" ]]; then
-        LLVM_DIR="$candidate"
-        echo "  LLVM: llvm@${llvm_ver}"
-        break
-    fi
+    for pfx in "$(brew --prefix "llvm@${llvm_ver}" 2>/dev/null)" \
+               "/opt/homebrew/opt/llvm@${llvm_ver}" \
+               "/usr/local/opt/llvm@${llvm_ver}"; do
+        candidate="${pfx}/lib/cmake/llvm"
+        if [[ -f "${candidate}/LLVMConfig.cmake" ]]; then
+            LLVM_DIR="$candidate"
+            echo "  LLVM: llvm@${llvm_ver} (${pfx})"
+            break 2
+        fi
+    done
 done
 if [[ -z "$LLVM_DIR" ]]; then
-    candidate="$(brew --prefix llvm 2>/dev/null)/lib/cmake/llvm"
-    if [[ -f "${candidate}/LLVMConfig.cmake" ]]; then
-        LLVM_DIR="$candidate"
-        echo "  LLVM: llvm (unversioned)"
-    fi
+    for pfx in "$(brew --prefix llvm 2>/dev/null)" \
+               "/opt/homebrew/opt/llvm" "/usr/local/opt/llvm"; do
+        candidate="${pfx}/lib/cmake/llvm"
+        if [[ -f "${candidate}/LLVMConfig.cmake" ]]; then
+            LLVM_DIR="$candidate"
+            echo "  LLVM: llvm (unversioned)"
+            break
+        fi
+    done
 fi
-[[ -n "$LLVM_DIR" ]] || fail "LLVM not found via Homebrew. Install: brew install llvm@17"
+[[ -n "$LLVM_DIR" ]] || fail "LLVM not found via Homebrew. Install: brew install llvm@22"
 
 echo "  Configuring…"
 cmake "$PROJECT" \
