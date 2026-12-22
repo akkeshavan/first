@@ -49,6 +49,7 @@
     KwExtern,
     KwLoop,
     KwBreak,
+    KwEffect,
 
     // Primitive types / builtins
      KwInt,

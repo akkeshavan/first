@@ -45,6 +45,8 @@ public:
     void addTacticDecl(std::unique_ptr<TacticDecl> t) { tacticDecls_.push_back(std::move(t)); }
     void addMacro(std::unique_ptr<MacroDecl> m) { macros_.push_back(std::move(m)); }
     const std::vector<std::unique_ptr<MacroDecl>>& getMacros() const { return macros_; }
+    void addEffect(std::unique_ptr<EffectDecl> e) { effects_.push_back(std::move(e)); }
+    const std::vector<std::unique_ptr<EffectDecl>>& getEffects() const { return effects_; }
     
     void setModuleName(const std::string& name) { moduleName_ = name; }
     const std::string& getModuleName() const { return moduleName_; }
@@ -77,6 +79,7 @@ private:
     std::vector<std::unique_ptr<InstanceDecl>> instances_;
     std::vector<std::unique_ptr<TacticDecl>> tacticDecls_;
     std::vector<std::unique_ptr<MacroDecl>> macros_;
+    std::vector<std::unique_ptr<EffectDecl>> effects_;
 };
 
 } // namespace ast

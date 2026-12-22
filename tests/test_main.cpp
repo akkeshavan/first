@@ -184,6 +184,7 @@ extern void test_compliance_simple_first_compiles();
 extern void test_compliance_semantic_restriction_pure_io();
 extern void test_compliance_error_messages_undefined_function();
 extern void test_test_suite_parser_and_typecheck();
+extern void test_effect_rows_all();
 
 // Run a single test by name (e.g. "multimodule_end_to_end_linking").
 // Returns true if the test was found and run, false if unknown name.
@@ -434,4 +435,6 @@ void run_all_tests() {
 
     std::cout << "Testing test-suite (parser + typecheck)...\n";
     test_test_suite_parser_and_typecheck();
+
+    test_effect_rows_all();
 }

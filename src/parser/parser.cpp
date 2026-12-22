@@ -417,6 +417,24 @@
         SourceLocation loc = current().loc;
         expect(TokenKind::KwInteraction, "expected 'interaction'");
 
+        // Optional effect row: interaction<IO, DB> name(...)
+        // Effect rows appear BEFORE the function name (distinct from generic type params
+        // which appear after the name: interaction name<T>(...)).
+        std::vector<std::string> effectRowNames;
+        if (current().kind == TokenKind::OpLt) {
+            advance(); // consume '<'
+            while (current().kind == TokenKind::Identifier) {
+                effectRowNames.push_back(current().lexeme);
+                advance();
+                if (!match(TokenKind::Comma)) break;
+            }
+            if (current().kind == TokenKind::OpGt) {
+                advance(); // consume '>'
+            } else {
+                reportSyntaxError("expected '>' after effect row");
+            }
+        }
+
         if (current().kind != TokenKind::Identifier) {
             reportSyntaxError("expected interaction name");
             return;
@@ -533,9 +551,14 @@
             expect(TokenKind::RBrace, "expected '}' at end of interaction body");
         }
 
-        program.addInteraction(std::make_unique<ast::InteractionDecl>(
-            loc, name, std::move(genericParams), std::move(params),
-            std::move(retType), std::move(body), false));
+        {
+            auto decl = std::make_unique<ast::InteractionDecl>(
+                loc, name, std::move(genericParams), std::move(params),
+                std::move(retType), std::move(body), false);
+            if (!effectRowNames.empty())
+                decl->setEffectRow(std::move(effectRowNames));
+            program.addInteraction(std::move(decl));
+        }
         break;
     }
     case TokenKind::KwType:
@@ -644,6 +667,12 @@
             if (kw == "macro") {
                 advance(); // consume 'macro'
                 parseMacroDecl(program, false);
+                break;
+            }
+            // effect — algebraic effect declaration
+            if (kw == "effect") {
+                advance(); // consume 'effect'
+                parseEffectDecl(program, false);
                 break;
             }
             // typefun — experimental type-level function (nat -> Type)
@@ -875,6 +904,9 @@
      } else if (current().kind == TokenKind::Identifier && current().lexeme == "typefun") {
          advance(); // consume 'typefun'
          parseTypeFunDecl(program, true);
+     } else if (current().kind == TokenKind::Identifier && current().lexeme == "effect") {
+         advance(); // consume 'effect'
+         parseEffectDecl(program, true);
      } else if (current().kind == TokenKind::KwType) {
          parseTypeDecl(program, {}, /*isExported=*/true);
      } else {
@@ -4802,6 +4834,76 @@ void FirstParser::parseInfixDecl(bool isLeft) {
     match(TokenKind::Semicolon);
 
     userOps_[opName] = UserOp{funcName, prec, isLeft};
+}
+
+void FirstParser::parseEffectDecl(ast::Program& program, bool isExported) {
+    // effect Name { op(params) -> RetType; ... }
+    SourceLocation loc = current().loc;
+
+    if (current().kind != TokenKind::Identifier) {
+        reportSyntaxError("expected effect name after 'effect'");
+        return;
+    }
+    std::string effectName = current().lexeme;
+    advance(); // consume effect name
+
+    if (!expect(TokenKind::LBrace, "expected '{' after effect name")) return;
+
+    std::vector<ast::EffectOperation> operations;
+
+    while (current().kind != TokenKind::RBrace && current().kind != TokenKind::EndOfFile) {
+        // op(params) -> RetType;
+        if (current().kind != TokenKind::Identifier) {
+            reportSyntaxError("expected operation name in effect declaration");
+            advance();
+            continue;
+        }
+        ast::EffectOperation op;
+        op.loc = current().loc;
+        op.name = current().lexeme;
+        advance(); // consume op name
+
+        if (!expect(TokenKind::LParen, "expected '(' after operation name")) break;
+
+        // Parse parameters
+        if (current().kind != TokenKind::RParen) {
+            while (true) {
+                if (current().kind != TokenKind::Identifier) {
+                    reportSyntaxError("expected parameter name in effect operation");
+                    break;
+                }
+                std::string paramName = current().lexeme;
+                SourceLocation paramLoc = current().loc;
+                advance();
+
+                std::unique_ptr<ast::Type> ty;
+                if (match(TokenKind::Colon)) {
+                    ty = parseType();
+                }
+                if (!ty) {
+                    ty = std::make_unique<ast::PrimitiveType>(paramLoc, ast::PrimitiveType::Kind::Unit);
+                }
+                op.params.push_back(std::make_unique<ast::Parameter>(paramLoc, paramName, std::move(ty)));
+                if (!match(TokenKind::Comma)) break;
+            }
+        }
+        expect(TokenKind::RParen, "expected ')' after operation parameters");
+
+        if (match(TokenKind::OpArrow)) {
+            op.returnType = parseType();
+        }
+        if (!op.returnType) {
+            op.returnType = std::make_unique<ast::PrimitiveType>(op.loc, ast::PrimitiveType::Kind::Unit);
+        }
+
+        match(TokenKind::Semicolon);
+        operations.push_back(std::move(op));
+    }
+
+    expect(TokenKind::RBrace, "expected '}' at end of effect declaration");
+
+    program.addEffect(std::make_unique<ast::EffectDecl>(
+        loc, effectName, std::move(operations), isExported));
 }
 
 } // namespace parser

@@ -131,7 +131,38 @@ private:
     std::vector<ClassConstraint> constraints_;
 };
 
-// Interaction declaration  
+// Effect operation signature (inside an effect declaration)
+struct EffectOperation {
+    SourceLocation loc;
+    std::string name;
+    std::vector<std::unique_ptr<Parameter>> params;
+    std::unique_ptr<Type> returnType;
+};
+
+// effect Name { op(params) -> RetType; ... }
+class EffectDecl : public ASTNode {
+public:
+    EffectDecl(const SourceLocation& location,
+               const std::string& name,
+               std::vector<EffectOperation> operations,
+               bool isExported = false)
+        : ASTNode(location), name_(name),
+          operations_(std::move(operations)), isExported_(isExported) {}
+
+    const std::string& getName() const { return name_; }
+    const std::vector<EffectOperation>& getOperations() const { return operations_; }
+    bool isExported() const { return isExported_; }
+
+    void accept(ASTVisitor& visitor) override { visitor.visitEffectDecl(this); }
+    std::string getNodeType() const override { return "EffectDecl"; }
+
+private:
+    std::string name_;
+    std::vector<EffectOperation> operations_;
+    bool isExported_;
+};
+
+// Interaction declaration
 class InteractionDecl : public ASTNode {
 public:
     InteractionDecl(const SourceLocation& location,
@@ -160,6 +191,12 @@ public:
     bool isExported() const { return isExported_; }
     bool isExtern() const { return isExtern_; }
 
+    // Effect row: names of declared effects this interaction is restricted to.
+    // Empty means unrestricted (bare `interaction`).
+    void setEffectRow(std::vector<std::string> row) { effectRow_ = std::move(row); }
+    const std::vector<std::string>& getEffectRow() const { return effectRow_; }
+    bool hasEffectRow() const { return !effectRow_.empty(); }
+
     void accept(ASTVisitor& visitor) override {
         visitor.visitInteractionDecl(this);
     }
@@ -174,6 +211,7 @@ private:
     std::vector<std::unique_ptr<Stmt>> body_;
     bool isExported_;
     bool isExtern_;
+    std::vector<std::string> effectRow_; // empty = unrestricted
 };
 
 // Type declaration: type Name = Type; or type Name<T,...> = Type; (alias or sum type)

@@ -105,6 +105,7 @@
     void parseImplementationDecl(ast::Program& program);
     void parseTypeDecl(ast::Program& program, const std::vector<std::string>& derivedInterfaces = {}, bool isExported = false);
     void parseTypeFunDecl(ast::Program& program, bool isExported = false);
+    void parseEffectDecl(ast::Program& program, bool isExported = false);
     void parseMutualBlock(ast::Program& program);
     void parseInfixDecl(bool isLeft);
 

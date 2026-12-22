@@ -33,6 +33,7 @@ add_executable(test_compiler
     test_ir_adts.cpp
     test_ir_closures.cpp
     test_ir_generics.cpp
+    test_ir_effects.cpp
     test_integration.cpp
     test_compliance.cpp
 )

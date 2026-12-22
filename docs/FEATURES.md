@@ -1,6 +1,6 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-21 (Interaction<T> first-class deferred computations with trampoline executor)  
+**Last updated:** 2026-12-22 (algebraic effect rows — `effect` declarations, `interaction<IO>` row annotations, effect leak errors)  
 **Test suite:** passing (351/351 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.6.0-dev (LLVM backend)  
 **Package manager:** `fir` v0.5.7
@@ -215,6 +215,17 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 `lib/Macro.first` exports the `Syntax` ADT definition and a `SNode` tag reference.
 
 ---
+
+## Algebraic Effect Rows (Phase 1)
+
+| Feature | Status | Book ch. | Test tag |
+|---|---|---|---|
+| `effect Name { op(params) -> RetType; }` declaration | ✅ | 28 | `effect_declaration` |
+| `interaction<IO> name(...)` — effect row annotation | ✅ | 28 | `effect_row_valid` |
+| `interaction<IO, DB> name(...)` — multiple effects in row | ✅ | 28 | `multiple_effects_in_row` |
+| Effect leak compile error when op not in declared row | ✅ | 28 | `effect_leak_caught` |
+| Bare `interaction name(...)` remains unrestricted | ✅ | 28 | `bare_interaction_unrestricted` |
+| `export effect` for module-level effect declarations | ✅ | 28 | — |
 
 ## Standard Library (`lib/`)
 

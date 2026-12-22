@@ -1,0 +1,38 @@
+// Phase 1: effect row tracking — valid programs
+
+effect IO {
+    testReadLine() -> String;
+    testPrintln(s: String) -> Unit;
+}
+
+effect DB {
+    testQuery(sql: String) -> String;
+}
+
+// OK: row matches ops used
+interaction<IO> greetUser() -> Unit {
+    testPrintln("hello");
+}
+
+// OK: multiple effects, all used ops are in row
+interaction<IO, DB> doWork() -> Unit {
+    testPrintln("working");
+    testQuery("SELECT 1");
+}
+
+// OK: bare interaction uses any op — no enforcement
+interaction anyOp() -> Unit {
+    testPrintln("fine");
+    testQuery("also fine");
+}
+
+// OK: row declared but no effect ops called (pure-ish interaction)
+interaction<IO> doNothing() -> Unit {
+}
+
+interaction main() -> Unit {
+    greetUser();
+    doWork();
+    anyOp();
+    doNothing();
+}

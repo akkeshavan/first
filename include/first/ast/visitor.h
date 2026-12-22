@@ -39,6 +39,7 @@ namespace ast {
     class BreakStmt;
     class FunctionDecl;
     class InteractionDecl;
+    class EffectDecl;
     class TypeDecl;
     class InterfaceDecl;
     class ImplementationDecl;
@@ -109,6 +110,7 @@ public:
     // Declaration nodes
     virtual void visitFunctionDecl(FunctionDecl* node) {}
     virtual void visitInteractionDecl(InteractionDecl* node) {}
+    virtual void visitEffectDecl(EffectDecl* node) { (void)node; }
     virtual void visitTypeDecl(TypeDecl* node) {}
     virtual void visitInterfaceDecl(InterfaceDecl* node) {}
     virtual void visitImplementationDecl(ImplementationDecl* node) {}

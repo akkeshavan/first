@@ -1,0 +1,18 @@
+// Phase 1: effect row tracking — effect leak should be a compile error
+
+effect IO {
+    testReadLine2() -> String;
+}
+
+effect DB {
+    testQuery2(sql: String) -> String;
+}
+
+// ERROR: query2 belongs to DB, but row declares <IO>
+interaction<IO> leaky() -> Unit {
+    testQuery2("SELECT 1");
+}
+
+interaction main() -> Unit {
+    leaky();
+}

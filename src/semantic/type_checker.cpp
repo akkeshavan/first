@@ -88,6 +88,57 @@ bool TypeChecker::check(ast::Program* program) {
     return true; // callers check errorReporter_ for actual failures
 }
 
+void TypeChecker::registerEffects(ast::Program* program) {
+    effectDecls_.clear();
+    effectOpMap_.clear();
+    effectOpDecls_.clear();
+
+    auto registerFromProgram = [this](ast::Program* prog) {
+        for (const auto& eff : prog->getEffects()) {
+            if (!eff) continue;
+            const std::string& effName = eff->getName();
+            std::vector<std::string> opNames;
+            for (const auto& op : eff->getOperations()) {
+                opNames.push_back(op.name);
+                effectOpMap_[op.name] = effName;
+                // Create a signature-only InteractionDecl so the type checker can resolve calls
+                std::vector<ast::GenericParam> noGeneric;
+                std::vector<std::unique_ptr<ast::Parameter>> params;
+                for (const auto& p : op.params) {
+                    std::unique_ptr<ast::Type> typeCopy = copyType(p->getType());
+                    if (typeCopy)
+                        params.push_back(std::make_unique<ast::Parameter>(
+                            p->getLocation(), p->getName(), std::move(typeCopy)));
+                }
+                std::unique_ptr<ast::Type> retCopy = copyType(op.returnType.get());
+                if (!retCopy)
+                    retCopy = std::make_unique<ast::PrimitiveType>(
+                        op.loc, ast::PrimitiveType::Kind::Unit);
+                // body is empty → isSignature() == true (extern-style)
+                auto decl = std::make_unique<ast::InteractionDecl>(
+                    op.loc, op.name, std::move(noGeneric), std::move(params),
+                    std::move(retCopy), std::vector<std::unique_ptr<ast::Stmt>>{},
+                    /*isExported=*/false, /*isExtern=*/true);
+                // Register in symbol table
+                auto sym = std::make_unique<InteractionSymbol>(
+                    op.name, op.loc, decl.get());
+                symbolTable_.insert(std::move(sym));
+                effectOpDecls_.push_back(std::move(decl));
+            }
+            effectDecls_[effName] = std::move(opNames);
+        }
+    };
+
+    // Register effects from imported modules first
+    if (moduleResolver_) {
+        for (const std::string& modName : moduleResolver_->getLoadedModuleNames()) {
+            ast::Program* mod = moduleResolver_->getModule(modName);
+            if (mod) registerFromProgram(mod);
+        }
+    }
+    registerFromProgram(program);
+}
+
 void TypeChecker::checkProgram(ast::Program* program) {
     typeDecls_.clear();
     typeDeclParams_.clear();
@@ -132,6 +183,9 @@ void TypeChecker::checkProgram(ast::Program* program) {
         }
     }
     for (const auto& typeDecl : program->getTypeDecls()) registerTypeDecl(typeDecl.get());
+    // Register algebraic effect declarations (Phase 1) — must run before first-pass
+    // symbol registration so effect op symbols are present when call sites are resolved.
+    registerEffects(program);
     // Register type classes and instances before function symbol registration
     classRegistry_.clear();
     instanceRegistry_.clear();
@@ -510,6 +564,7 @@ void TypeChecker::checkInteraction(ast::InteractionDecl* interaction) {
 
     currentFunction_ = nullptr;
     currentInteraction_ = interaction;
+    currentEffectRow_ = interaction->getEffectRow();
     symbolTable_.enterScope();
 
     for (const auto& param : interaction->getParameters()) {
@@ -531,6 +586,7 @@ void TypeChecker::checkInteraction(ast::InteractionDecl* interaction) {
 
     symbolTable_.exitScope();
     currentInteraction_ = nullptr;
+    currentEffectRow_.clear();
 }
 
 void TypeChecker::collectTypeParamNamesInType(ast::Type* type, std::set<std::string>& out) {
@@ -3815,6 +3871,32 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                                     "ArrayBuf is only allowed in interactions (cannot call interaction that returns ArrayBuf from a function)"
                                 );
                                 return nullptr;
+                            }
+                            // Effect row enforcement: if the caller declared an effect row
+                            // and this call is an effect operation, verify the effect is in the row.
+                            if (!currentEffectRow_.empty()) {
+                                auto opIt = effectOpMap_.find(name);
+                                if (opIt != effectOpMap_.end()) {
+                                    const std::string& requiredEffect = opIt->second;
+                                    bool inRow = false;
+                                    for (const auto& e : currentEffectRow_) {
+                                        if (e == requiredEffect) { inRow = true; break; }
+                                    }
+                                    if (!inRow) {
+                                        std::string rowStr;
+                                        for (size_t i = 0; i < currentEffectRow_.size(); ++i) {
+                                            if (i > 0) rowStr += ", ";
+                                            rowStr += currentEffectRow_[i];
+                                        }
+                                        errorReporter_.error(
+                                            expr->getLocation(),
+                                            "Effect leak in '" + currentInteraction_->getName() +
+                                            "': '" + name + "' belongs to effect '" + requiredEffect +
+                                            "' but row declares <" + rowStr + ">"
+                                        );
+                                        return nullptr;
+                                    }
+                                }
                             }
                             return returnType;
                         }

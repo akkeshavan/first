@@ -100,6 +100,15 @@ private:
     std::unordered_map<std::string, ast::InstanceDecl*> instanceRegistry_; // key: "ClassName_TypeArgStr"
     // User-defined tactic registry: tactic name -> decl (pointer stable for program lifetime)
     std::unordered_map<std::string, const ast::TacticDecl*> tacticRegistry_;
+    // Algebraic effect registries (Phase 1 — effect row tracking)
+    // effectName -> list of operation names it declares
+    std::unordered_map<std::string, std::vector<std::string>> effectDecls_;
+    // opName -> effectName (reverse lookup: which effect owns this op?)
+    std::unordered_map<std::string, std::string> effectOpMap_;
+    // current interaction's declared effect row; empty = unrestricted
+    std::vector<std::string> currentEffectRow_;
+    // Owned InteractionDecl nodes synthesised for effect operations (extern signatures)
+    std::vector<std::unique_ptr<ast::InteractionDecl>> effectOpDecls_;
     // Maps FunctionDecl* (instance method) -> mangled IR name
     std::map<ast::FunctionDecl*, std::string> instanceMangledNames_;
 
@@ -115,6 +124,7 @@ private:
         const std::map<std::string, ast::Type*>& substitutions);
     
     // Helper methods
+    void registerEffects(ast::Program* program);
     void checkProgram(ast::Program* program);
     void checkFunction(ast::FunctionDecl* func);
     void checkInteraction(ast::InteractionDecl* interaction);
