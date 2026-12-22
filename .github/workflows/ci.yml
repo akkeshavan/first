@@ -36,7 +36,7 @@ jobs:
         run: cmake --build build --parallel
 
       - name: Test
-        run: cd build && ./bin/test_compiler
+        run: FIRST_LIB_PATH=lib build/bin/test_compiler
 
   build-test-linux:
     name: Build & Test (Linux x86_64)
@@ -83,4 +83,4 @@ jobs:
         run: cmake --build build --parallel
 
       - name: Test
-        run: cd build && ./bin/test_compiler
+        run: FIRST_LIB_PATH=lib build/bin/test_compiler

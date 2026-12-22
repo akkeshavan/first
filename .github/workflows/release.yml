@@ -60,7 +60,7 @@ jobs:
         run: cmake --build build --parallel
 
       - name: Test (unit)
-        run: cd build && ./bin/test_compiler
+        run: FIRST_LIB_PATH=lib build/bin/test_compiler
 
       - name: Package (CPack)
         run: cd build && cpack -G "TGZ;ZIP"
