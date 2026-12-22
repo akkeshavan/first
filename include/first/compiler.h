@@ -63,6 +63,9 @@ public:
     // Used by the LSP server to get full diagnostics without emitting LLVM IR.
     void setTypeCheckOnly(bool b) { typeCheckOnly_ = b; }
 
+    // When true, bare `interaction` (no effect row) is a type error.
+    void setStrictEffects(bool b) { strictEffects_ = b; }
+
     // Position-keyed (1-based line, 1-based col) → hover type text.
     // Populated after a successful type-check pass (typeCheckOnly or generateIR mode).
     using HoverIndex = std::map<std::pair<size_t, size_t>, std::string>;
@@ -108,6 +111,7 @@ private:
     std::unique_ptr<ast::Program> ast_;
     bool generateIR_;
     bool typeCheckOnly_ = false;
+    bool strictEffects_ = false;
     HoverIndex hoverIndex_;
     // Shared LLVM context for all modules produced/linked by this Compiler instance.
     // Must outlive any llvm::Module owned by this Compiler.

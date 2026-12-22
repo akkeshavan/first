@@ -196,6 +196,8 @@ public:
     void setEffectRow(std::vector<std::string> row) { effectRow_ = std::move(row); }
     const std::vector<std::string>& getEffectRow() const { return effectRow_; }
     bool hasEffectRow() const { return !effectRow_.empty(); }
+    // Called by type checker to strip resolved effect names from genericParams_
+    void setGenericParamsFiltered(std::vector<GenericParam> params) { genericParams_ = std::move(params); }
 
     void accept(ASTVisitor& visitor) override {
         visitor.visitInteractionDecl(this);

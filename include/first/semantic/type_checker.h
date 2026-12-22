@@ -30,6 +30,7 @@ public:
         , currentProgram_(nullptr) {}
 
     void setModuleResolver(ModuleResolver* resolver) { moduleResolver_ = resolver; }
+    void setStrictEffects(bool strict) { strictEffects_ = strict; }
     
     // Maps (1-based line, 1-based col) → hover text for every inferred expression.
     // Populated during check(); valid until the TypeChecker is destroyed.
@@ -109,6 +110,10 @@ private:
     std::vector<std::string> currentEffectRow_;
     // Owned InteractionDecl nodes synthesised for effect operations (extern signatures)
     std::vector<std::unique_ptr<ast::InteractionDecl>> effectOpDecls_;
+    // --strict mode: bare interaction (no effect row) is an error
+    bool strictEffects_ = false;
+    // row size warning threshold
+    static constexpr int kEffectRowWarnThreshold = 3;
     // Maps FunctionDecl* (instance method) -> mangled IR name
     std::map<ast::FunctionDecl*, std::string> instanceMangledNames_;
 

@@ -186,6 +186,36 @@ void TypeChecker::checkProgram(ast::Program* program) {
     // Register algebraic effect declarations (Phase 1) — must run before first-pass
     // symbol registration so effect op symbols are present when call sites are resolved.
     registerEffects(program);
+
+    // Resolve effect rows: for each InteractionDecl, separate genericParams that name
+    // declared effects from true type parameters, and store them as the effect row.
+    auto resolveEffectRow = [this](ast::InteractionDecl* interaction) {
+        if (!interaction) return;
+        std::vector<std::string> effectRow;
+        std::vector<ast::GenericParam> typeParams;
+        for (const auto& gp : interaction->getGenericParams()) {
+            if (effectDecls_.count(gp.name) &&
+                gp.kind == ast::GenericParamKind::Star &&
+                gp.constraint.empty()) {
+                effectRow.push_back(gp.name);
+            } else {
+                typeParams.push_back(gp);
+            }
+        }
+        if (!effectRow.empty()) {
+            interaction->setEffectRow(std::move(effectRow));
+            interaction->setGenericParamsFiltered(std::move(typeParams));
+        }
+    };
+    for (const auto& inter : program->getInteractions()) resolveEffectRow(inter.get());
+    if (moduleResolver_) {
+        for (const std::string& modName : moduleResolver_->getLoadedModuleNames()) {
+            ast::Program* mod = moduleResolver_->getModule(modName);
+            if (!mod) continue;
+            for (const auto& inter : mod->getInteractions()) resolveEffectRow(inter.get());
+        }
+    }
+
     // Register type classes and instances before function symbol registration
     classRegistry_.clear();
     instanceRegistry_.clear();
@@ -561,6 +591,31 @@ void TypeChecker::checkInteraction(ast::InteractionDecl* interaction) {
 
     // Signature (bodyless) interactions: validate signature only
     if (interaction->isSignature()) return;
+
+    // --strict: bare interaction (no effect row) is an error
+    if (strictEffects_ && !interaction->hasEffectRow()) {
+        errorReporter_.error(
+            interaction->getLocation(),
+            "interaction '" + interaction->getName() +
+            "' has no effect row (--strict requires interaction<Effect,...>)"
+        );
+    }
+
+    // Warn when the row is unusually long (design smell)
+    const auto& row = interaction->getEffectRow();
+    if ((int)row.size() > kEffectRowWarnThreshold) {
+        std::string rowStr;
+        for (size_t i = 0; i < row.size(); ++i) {
+            if (i) rowStr += ", ";
+            rowStr += row[i];
+        }
+        errorReporter_.warning(
+            interaction->getLocation(),
+            "interaction '" + interaction->getName() +
+            "' declares " + std::to_string(row.size()) +
+            " effects <" + rowStr + "> — consider splitting into smaller interactions"
+        );
+    }
 
     currentFunction_ = nullptr;
     currentInteraction_ = interaction;

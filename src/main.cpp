@@ -68,6 +68,7 @@ void printUsage(const char* programName) {
     std::cout << "  --link-lib <lib>  Add -l<lib> to the linker command (repeatable)\n";
     std::cout << "  --link-obj <path> Add an extra .o file to the link step (repeatable)\n";
     std::cout << "  --verbose        Enable verbose output\n";
+    std::cout << "  --strict         Require effect row on every interaction (bare 'interaction' is an error)\n";
     std::cout << "  --format         Pretty-print source file to stdout (AST-based formatter)\n";
     std::cout << "  --ai-errors           Use an LLM to add friendly explanations to errors\n";
     std::cout << "  --ai-provider <name>  Select provider: anthropic (default), openai, deepseek, kimi\n";
@@ -110,6 +111,7 @@ int main(int argc, char* argv[]) {
     bool verbose = false;
     bool formatMode = false;
     bool aiErrors = false;
+    bool strictEffects = false;
     std::string aiProvider;
     std::string aiModel;
     std::vector<std::string> libPaths;
@@ -128,6 +130,8 @@ int main(int argc, char* argv[]) {
             return 0;
         } else if (arg == "--verbose") {
             verbose = true;
+        } else if (arg == "--strict") {
+            strictEffects = true;
         } else if (arg == "--ai-errors") {
             aiErrors = true;
         } else if (arg == "--ai-provider" && i + 1 < argc) {
@@ -284,6 +288,7 @@ int main(int argc, char* argv[]) {
     for (const auto& p : libPaths) compiler.addLibPath(p);
     for (const auto& l : linkLibs) compiler.addLinkLib(l);
     for (const auto& o : linkObjs) compiler.addLinkObj(o);
+    compiler.setStrictEffects(strictEffects);
 
     if (verbose) {
         std::cout << "Compiling: " << sourceFile << "\n";
@@ -324,6 +329,8 @@ int main(int argc, char* argv[]) {
     }
 
     if (success && !compiler.getErrorReporter().hasErrors()) {
+        // Print warnings even on success
+        compiler.getErrorReporter().printErrors();
         if (verbose) {
             std::cout << "Compilation successful!\n";
         }
