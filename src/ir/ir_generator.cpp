@@ -2606,9 +2606,28 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
                 }
             }
         }
+        // For let-bound lambdas without an explicit type annotation on the VarDecl,
+        // fall back to the lambda expression's own return type annotation.
         if (!retTy) {
-            // Fallback: i64 is the most common scalar; better than emitting invalid IR.
-            retTy = llvm::Type::getInt64Ty(context_);
+            auto itDecl = currentFunctionVarDecls_.find(name);
+            if (itDecl != currentFunctionVarDecls_.end() && itDecl->second) {
+                if (auto* lambda = dynamic_cast<ast::LambdaExpr*>(itDecl->second->getInitializer())) {
+                    if (ast::Type* lambdaRet = lambda->getReturnType()) {
+                        retTy = convertType(lambdaRet);
+                    }
+                }
+            }
+        }
+        if (!retTy) {
+            // Try the enclosing function's return type — in a monomorphized body the
+            // closure we are calling almost always returns the same type as the outer fn.
+            if (currentFunction_) {
+                llvm::Type* fnRet = currentFunction_->getReturnType();
+                if (fnRet && !fnRet->isVoidTy())
+                    retTy = fnRet;
+            }
+            if (!retTy)
+                retTy = llvm::Type::getInt64Ty(context_);
         }
         llvm::Value* result = invokeClosure(closure, args, retTy);
         if (!result && retTy->isVoidTy()) {
@@ -2623,23 +2642,45 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
 
     // Call monomorphized generic when we have inferred type args or can infer from context
     ast::FunctionDecl* astFunc = nullptr;
+    size_t inferredCount = inferred.size();
     if (currentProgram_) {
+        ast::FunctionDecl* firstMatch = nullptr;
         for (const auto& f : currentProgram_->getFunctions()) {
             if (f && f->getName() == name) {
-                if (!astFunc)
+                // Prefer the overload whose generic param count matches inferred type args.
+                size_t gp = f->getGenericParams().size();
+                bool sizeMatch = (inferredCount == 0 || gp == inferredCount);
+                if (!firstMatch && (f->isSignature() || !firstMatch)) firstMatch = f.get();
+                if (sizeMatch) {
+                    if (!astFunc || (astFunc->isSignature() && !f->isSignature()))
+                        astFunc = f.get();
+                    if (!astFunc->isSignature()) break;
+                } else if (!astFunc) {
                     astFunc = f.get();
-                else if (astFunc->isSignature() && !f->isSignature())
+                } else if (astFunc->isSignature() && !f->isSignature()) {
                     astFunc = f.get();
-                if (astFunc && !astFunc->isSignature())
-                    break;
+                }
             }
         }
     }
     // Imported generic (e.g. optionMap, some from Prelude): resolve from loaded modules to monomorphize
     if (!astFunc && moduleResolver_) {
         for (const std::string& modName : moduleResolver_->getLoadedModuleNames()) {
-            astFunc = moduleResolver_->getFunction(modName, name);
-            if (astFunc) break;
+            if (inferredCount > 0) {
+                // Pick the overload whose generic param count matches the inferred type args.
+                auto allOverloads = moduleResolver_->getAllFunctions(modName, name);
+                for (auto* f : allOverloads) {
+                    if (f && f->getGenericParams().size() == inferredCount) {
+                        astFunc = f;
+                        break;
+                    }
+                }
+                if (astFunc) break;
+            }
+            if (!astFunc) {
+                astFunc = moduleResolver_->getFunction(modName, name);
+                if (astFunc) break;
+            }
         }
     }
     if (astFunc && !astFunc->getGenericParams().empty()) {
@@ -3007,8 +3048,28 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
     };
 
     // Phase 2: user-defined effect op dispatch via first_effect_dispatch.
-    // Only route through the handler stack when userEffectOps_ is populated and name matches.
-    if (!userEffectOps_.empty() && userEffectOps_.count(name)) {
+    // Only route through the handler stack when:
+    //   (a) this op is a user-declared effect operation, AND
+    //   (b) the enclosing interaction declares a row that contains the owning effect.
+    // Without check (b), ANY interaction calling e.g. the built-in `println` would be
+    // routed to the handler stack if a user effect happens to declare an op also named
+    // `println`, causing a spurious "called outside withHandler context" abort (Bug #11).
+    auto opOwnerInRow = [&](const std::string& opName) -> bool {
+        if (!currentInteractionDecl_ || !currentInteractionDecl_->hasEffectRow())
+            return false;
+        const auto& row = currentInteractionDecl_->getEffectRow();
+        for (const auto& [effName, ops] : effectDecls_) {
+            for (const auto& op : ops) {
+                if (op == opName) {
+                    // Check whether this effect is in the interaction's row annotation.
+                    for (const auto& r : row)
+                        if (r == effName) return true;
+                }
+            }
+        }
+        return false;
+    };
+    if (!userEffectOps_.empty() && userEffectOps_.count(name) && opOwnerInRow(name)) {
         llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
         llvm::Type* i32Ty = llvm::Type::getInt32Ty(context_);
         // Create global string constant for op name
@@ -4612,6 +4673,12 @@ void IRGenerator::generateReturnStmt(ast::ReturnStmt* stmt) {
                     } else if (expectedRetTy->isIntegerTy(64) && actualTy->isIntegerTy(1)) {
                         // Bool (i1) returned where i64 expected: zext
                         returnValue = builder_->CreateZExt(returnValue, expectedRetTy, "bool2i64");
+                    } else if (expectedRetTy->isPointerTy() && actualTy->isIntegerTy(64)) {
+                        // i64 returned where ptr expected (e.g. match PHI chose i64 for ADT arm)
+                        returnValue = builder_->CreateIntToPtr(returnValue, expectedRetTy, "i64toptr");
+                    } else if (expectedRetTy->isIntegerTy(64) && actualTy->isPointerTy()) {
+                        // ptr returned where i64 expected
+                        returnValue = builder_->CreatePtrToInt(returnValue, expectedRetTy, "ptrtoi64");
                     }
                 }
             }
@@ -5386,6 +5453,16 @@ llvm::Value* IRGenerator::evaluateMatch(ast::MatchExpr* expr) {
         return nullptr;
     }
     llvm::Type* resultType = caseResults[0]->getType();
+    // If the first case is i64 but other cases produce a real (non-null) pointer,
+    // prefer ptr — this handles Result<T,E> bind where Ok arm returns a closure result.
+    if (resultType->isIntegerTy(64)) {
+        for (llvm::Value* v : caseResults) {
+            if (v && v->getType()->isPointerTy() && !llvm::isa<llvm::ConstantPointerNull>(v)) {
+                resultType = llvm::PointerType::get(context_, 0);
+                break;
+            }
+        }
+    }
     bool hasI64 = false, hasNullPtr = false;
     for (llvm::Value* v : caseResults) {
         if (v->getType()->isIntegerTy(64)) hasI64 = true;
