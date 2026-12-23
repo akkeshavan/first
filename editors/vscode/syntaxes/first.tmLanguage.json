@@ -62,7 +62,7 @@
       "patterns": [
         {
           "name": "entity.name.tag.attribute.first",
-          "match": "#\\[\\s*[a-z_][a-zA-Z0-9_]*\\s*\\]"
+          "match": "@derive\\b|@\\[\\s*[a-zA-Z_][a-zA-Z0-9_,\\s]*\\s*\\]|#\\[\\s*[a-z_][a-zA-Z0-9_]*\\s*\\]"
         }
       ]
     },
@@ -78,7 +78,7 @@
       "patterns": [
         {
           "name": "keyword.declaration.first",
-          "match": "\\b(function|interaction|theorem|axiom|tactic|class|instance|type|module|import|export|interface|implementation)\\b"
+          "match": "\\b(function|interaction|theorem|axiom|tactic|class|instance|type|module|import|export|interface|implementation|effect|macro)\\b"
         }
       ]
     },
@@ -86,7 +86,7 @@
       "patterns": [
         {
           "name": "keyword.control.first",
-          "match": "\\b(let|var|return|match|if|else|for|while|loop|break|continue|by|fun)\\b"
+          "match": "\\b(let|var|return|match|if|else|for|while|loop|break|continue|by|fun|in|withHandler|total)\\b"
         }
       ]
     },
@@ -94,7 +94,7 @@
       "patterns": [
         {
           "name": "support.type.first",
-          "match": "\\b(Int|Float|Bool|String|Char|Unit|Null|Real|Nat|Option|List|Array|Vec|Set|Prop|Eq)\\b"
+          "match": "\\b(Int|Float|Bool|String|Char|Unit|Null|Real|Nat|Option|List|Array|Vec|Set|Prop|Eq|Result|Interaction|Handler|Refinement)\\b"
         }
       ]
     },
@@ -102,7 +102,7 @@
       "patterns": [
         {
           "name": "constant.language.first",
-          "match": "\\b(true|false|null|none|some|None|Some)\\b"
+          "match": "\\b(true|false|null|none|some|None|Some|Ok|Err)\\b"
         }
       ]
     },
@@ -127,6 +127,10 @@
         {
           "name": "keyword.operator.arithmetic.first",
           "match": "\\+|-|\\*|/|%"
+        },
+        {
+          "name": "keyword.operator.monadic.first",
+          "match": ">>=|>>|<\\$>|<\\*>"
         },
         {
           "name": "keyword.operator.tactic-seq.first",
