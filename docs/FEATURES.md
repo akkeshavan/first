@@ -1,8 +1,8 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-22 (v0.7.1 — algebraic effect handlers: `Handler<E>`, `withHandler`, explicit handler passing, dynamic dispatch)  
+**Last updated:** 2026-12-23 (v0.7.2 — IR bug fixes: `Result >>= ` LLVM type, lambda param scope, effect op shadowing; VSCode extension v0.2.0 with dynamic LSP symbol index)  
 **Test suite:** passing (351/351 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
-**Compiler:** `firstc` v0.7.1 (LLVM backend)  
+**Compiler:** `firstc` v0.7.2 (LLVM backend)  
 **Package manager:** `fir` v0.5.7
 
 This document is the authoritative source of truth for what is implemented.
@@ -313,8 +313,8 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | Transitive dependency resolution (recursive) | ✅ | Ch 15 | |
 | Dep cache at `~/.fir/cache/` | ✅ | Ch 15 | |
 | `firstc --format` formatter | ✅ | — | |
-| `first-lsp` LSP server (diagnostics, hover, go-to-def, completion) | ✅ | — | |
-| VS Code extension (bundles `first-lsp`) | ✅ | — | `editors/vscode/` |
+| `first-lsp` LSP server v0.2.0 (diagnostics, hover, go-to-def, completion) | ✅ | — | Dynamic symbol index: Prelude always available; stdlib modules injected on import; fir-installed packages auto-discovered from `~/.fir/cache/` |
+| VS Code extension v0.2.0 (bundles `first-lsp`) | ✅ | — | Grammar updated for `effect`, `withHandler`, `Handler`/`Result`/`Interaction` types, `Ok`/`Err`, `>>=`/`>>`/`<$>`/`<*>` operators, `@derive`/`@[...]` attributes |
 | `firstc --ai-errors` AI-powered error explanations | ✅ | — | Anthropic/OpenAI/DeepSeek |
 | `.firlib` compiled library format | 📋 Designed | — | meta.json + module.bc |
 | Interactive proof state panel (LSP extension) | 📋 Planned | — | |
