@@ -8,6 +8,39 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <regex>
+#include <dirent.h>
+
+// ── file-system helpers (file-scope) ─────────────────────────────────────────
+
+static std::vector<std::string> listFiles(const std::string& dir, const std::string& ext) {
+    std::vector<std::string> out;
+    DIR* d = opendir(dir.c_str());
+    if (!d) return out;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string name(ent->d_name);
+        if (name.size() > ext.size() &&
+            name.compare(name.size() - ext.size(), ext.size(), ext) == 0)
+            out.push_back(dir + "/" + name);
+    }
+    closedir(d);
+    return out;
+}
+
+static std::vector<std::string> listDirs(const std::string& dir) {
+    std::vector<std::string> out;
+    DIR* d = opendir(dir.c_str());
+    if (!d) return out;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string name(ent->d_name);
+        if (name == "." || name == "..") continue;
+        if (ent->d_type == DT_DIR) out.push_back(name);
+    }
+    closedir(d);
+    return out;
+}
 
 namespace first {
 namespace lsp {
@@ -159,6 +192,8 @@ json FirstLspServer::handleInitialize(const json& params) {
         std::ifstream probe("/usr/local/lib/first/Prelude.first");
         if (probe.good()) libPath_ = "/usr/local/lib/first";
     }
+
+    buildSymbolIndex();
 
     return {
         {"serverInfo", {{"name","first-lsp"}, {"version","0.1.0"}}},
@@ -365,6 +400,110 @@ json FirstLspServer::handleHover(const json& params) {
     return nullptr;
 }
 
+// ── symbol index ──────────────────────────────────────────────────────────────
+
+std::string FirstLspServer::moduleLower(const std::string& name) {
+    std::string s = name;
+    for (char& c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
+std::vector<std::string> FirstLspServer::parseImports(const std::string& content) const {
+    std::vector<std::string> mods;
+    static const std::regex re(R"rx(^\s*import\s+(?:\*|\{[^}]*\})\s+"([^"]+)")rx",
+                                std::regex::multiline);
+    for (auto it = std::sregex_iterator(content.begin(), content.end(), re);
+         it != std::sregex_iterator(); ++it)
+        mods.push_back((*it)[1].str());
+    return mods;
+}
+
+void FirstLspServer::indexFile(const std::string& path,
+                               const std::string& key, bool always) {
+    std::ifstream f(path);
+    if (!f.good()) return;
+    std::string src((std::istreambuf_iterator<char>(f)), {});
+
+    static const std::regex fnRe(
+        R"(^\s*(?:export\s+)?(?:function|interaction)\s+([A-Za-z_][A-Za-z0-9_]*))"
+        R"(\s*(?:<[^>]*>)?\s*\(([^)]*)\)\s*->\s*([A-Za-z_<>\[\],\s*&]+?)(?:\s*[\{;]))",
+        std::regex::multiline);
+    static const std::regex typeRe(
+        R"(^\s*(?:export\s+)?type\s+([A-Za-z_][A-Za-z0-9_]*))",
+        std::regex::multiline);
+    static const std::regex effectRe(
+        R"(^\s*(?:export\s+)?effect\s+([A-Za-z_][A-Za-z0-9_]*))",
+        std::regex::multiline);
+
+    auto& bucket = symbolIndex_[key];
+
+    for (auto it = std::sregex_iterator(src.begin(), src.end(), fnRe);
+         it != std::sregex_iterator(); ++it) {
+        const auto& m = *it;
+        std::string nm  = m[1].str();
+        std::string ret = m[3].str();
+        while (!ret.empty() && std::isspace((unsigned char)ret.back())) ret.pop_back();
+        std::string sig = nm + "(" + m[2].str() + ") -> " + ret;
+        SymbolEntry e{nm, sig, 3};
+        bucket.push_back(e);
+        if (always) alwaysAvailable_.push_back(e);
+    }
+    for (auto it = std::sregex_iterator(src.begin(), src.end(), typeRe);
+         it != std::sregex_iterator(); ++it) {
+        std::string nm = (*it)[1].str();
+        SymbolEntry e{nm, "type " + nm, 7};
+        bucket.push_back(e);
+        if (always) alwaysAvailable_.push_back(e);
+    }
+    for (auto it = std::sregex_iterator(src.begin(), src.end(), effectRe);
+         it != std::sregex_iterator(); ++it) {
+        std::string nm = (*it)[1].str();
+        SymbolEntry e{nm, "effect " + nm, 7};
+        bucket.push_back(e);
+        if (always) alwaysAvailable_.push_back(e);
+    }
+}
+
+void FirstLspServer::buildSymbolIndex() {
+    if (libPath_.empty()) return;
+
+    // Index all standard library .first files
+    for (const auto& path : listFiles(libPath_, ".first")) {
+        auto sep = path.rfind('/');
+        std::string base = (sep != std::string::npos) ? path.substr(sep + 1) : path;
+        std::string modName = base.substr(0, base.size() - 6); // strip ".first"
+        indexFile(path, moduleLower(modName), modName == "Prelude");
+    }
+
+    // Index installed packages from ~/.fir/cache/{publisher}/{pkg}/{version}/src/
+    const char* home = std::getenv("HOME");
+    if (home) {
+        std::string cacheBase = std::string(home) + "/.fir/cache";
+        for (const auto& publisher : listDirs(cacheBase)) {
+            std::string pubDir = cacheBase + "/" + publisher;
+            for (const auto& pkgName : listDirs(pubDir)) {
+                std::string pkgDir = pubDir + "/" + pkgName;
+                for (const auto& ver : listDirs(pkgDir)) {
+                    std::string srcDir = pkgDir + "/" + ver + "/src";
+                    for (const auto& path : listFiles(srcDir, ".first")) {
+                        auto sep2 = path.rfind('/');
+                        std::string base2 = (sep2 != std::string::npos) ? path.substr(sep2 + 1) : path;
+                        std::string modName = base2.substr(0, base2.size() - 6);
+                        // Capitalise first letter to match import convention
+                        if (!modName.empty())
+                            modName[0] = (char)std::toupper((unsigned char)modName[0]);
+                        indexFile(path, moduleLower(modName), false);
+                    }
+                }
+            }
+        }
+    }
+
+    logInfo("Symbol index built: " + std::to_string(symbolIndex_.size()) +
+            " modules, " + std::to_string(alwaysAvailable_.size()) +
+            " always-available symbols");
+}
+
 // ── completion ───────────────────────────────────────────────────────────────
 
 const std::vector<std::string>& FirstLspServer::keywords() {
@@ -430,145 +569,16 @@ json FirstLspServer::handleCompletion(const json& params) {
         }
     }
 
-    // 3. Import-aware package completions
-    auto docIt = documents_.find(uri);
-    const std::string& content = (docIt != documents_.end()) ? docIt->second.content : std::string{};
+    // 3. Dynamic symbol index — Prelude (always) + explicitly imported modules
+    for (const auto& sym : alwaysAvailable_)
+        items.push_back({{"label", sym.name}, {"kind", sym.kind}, {"detail", sym.signature}});
 
-    struct PkgFn { const char* label; const char* detail; };
-    struct Pkg {
-        const char* importName;
-        std::vector<PkgFn> fns;
-    };
-    static const std::vector<Pkg> pkgs = {
-        { "Base64", {
-            {"encode", "encode(s: String) -> String"},
-            {"decode", "decode(s: String) -> Option<String>"},
-        }},
-        { "Hash", {
-            {"sha256sum", "sha256sum(s: String) -> String"},
-            {"djb2",      "djb2(s: String) -> Int"},
-            {"sdbm",      "sdbm(s: String) -> Int"},
-        }},
-        { "Log", {
-            {"debug",     "debug(msg: String) -> Unit"},
-            {"info",      "info(msg: String) -> Unit"},
-            {"warn",      "warn(msg: String) -> Unit"},
-            {"logError",  "logError(msg: String) -> Unit"},
-            {"logAt",     "logAt(lvl: Level, minLvl: Level, msg: String) -> Unit"},
-            {"logField",  "logField(msg: String, key: String, value: String) -> Unit"},
-            {"logFields", "logFields(msg: String, pairs: Array<String>) -> Unit"},
-        }},
-        { "Rand", {
-            {"seedRand",  "seedRand(s: Int) -> Unit"},
-            {"nextInt",   "nextInt() -> Int"},
-            {"nextBool",  "nextBool() -> Bool"},
-            {"nextRange", "nextRange(lo: Int, hi: Int) -> Int"},
-            {"choiceInt", "choiceInt(arr: Array<Int>) -> Int"},
-            {"choiceStr", "choiceStr(arr: Array<String>) -> String"},
-        }},
-        { "UUID", {
-            {"uuidV4",      "uuidV4() -> String"},
-            {"isValidUUID", "isValidUUID(s: String) -> Bool"},
-        }},
-        { "Check", {
-            {"genInt",      "genInt(lo: Int, hi: Int) -> Int"},
-            {"genBool",     "genBool() -> Bool"},
-            {"genString",   "genString(maxLen: Int) -> String"},
-            {"checkReport", "checkReport(name: String, passed: Bool) -> Bool"},
-            {"shrinkInt",   "shrinkInt(n: Int) -> Int"},
-            {"shrinkString","shrinkString(s: String) -> String"},
-        }},
-        { "Cli", {
-            {"argParse",          "argParse(argv: Array<String>) -> ArgResult"},
-            {"argFlag",           "argFlag(r: ArgResult, name: String) -> String"},
-            {"argHasFlag",        "argHasFlag(r: ArgResult, name: String) -> Bool"},
-            {"argPositionals",    "argPositionals(r: ArgResult) -> Array<String>"},
-            {"argPositionalCount","argPositionalCount(r: ArgResult) -> Int"},
-            {"argFlagCount",      "argFlagCount(r: ArgResult) -> Int"},
-        }},
-        { "Collections", {
-            {"dmInsert",   "dmInsert<V>(m: DMap<V>, k: String, v: V) -> DMap<V>"},
-            {"dmGet",      "dmGet<V>(m: DMap<V>, k: String) -> Option<V>"},
-            {"dmContains", "dmContains<V>(m: DMap<V>, k: String) -> Bool"},
-            {"dmSize",     "dmSize<V>(m: DMap<V>) -> Int"},
-            {"dmRemove",   "dmRemove<V>(m: DMap<V>, k: String) -> DMap<V>"},
-            {"dsInsert",   "dsInsert(s: DSet, k: String) -> DSet"},
-            {"dsMember",   "dsMember(s: DSet, k: String) -> Bool"},
-            {"dsSize",     "dsSize(s: DSet) -> Int"},
-            {"imInsert",   "imInsert<V>(m: IMap<V>, k: Int, v: V) -> IMap<V>"},
-            {"imGet",      "imGet<V>(m: IMap<V>, k: Int) -> Option<V>"},
-            {"imContains", "imContains<V>(m: IMap<V>, k: Int) -> Bool"},
-            {"imSize",     "imSize<V>(m: IMap<V>) -> Int"},
-            {"imRemove",   "imRemove<V>(m: IMap<V>, k: Int) -> IMap<V>"},
-            {"isInsert",   "isInsert(s: ISet, k: Int) -> ISet"},
-            {"isMember",   "isMember(s: ISet, k: Int) -> Bool"},
-            {"isSize",     "isSize(s: ISet) -> Int"},
-        }},
-        { "Parsec", {
-            {"pChar",   "pChar(c: String) -> BPar"},
-            {"pStr",    "pStr(s: String) -> BPar"},
-            {"pDigit",  "pDigit() -> BPar"},
-            {"pLetter", "pLetter() -> BPar"},
-            {"pInt",    "pInt() -> BPar"},
-            {"pMany",   "pMany(p: BPar) -> BPar"},
-            {"pMany1",  "pMany1(p: BPar) -> BPar"},
-            {"pAlt",    "pAlt(p1: BPar, p2: BPar) -> BPar"},
-            {"pSpaces", "pSpaces() -> BPar"},
-            {"pLexeme", "pLexeme(p: BPar) -> BPar"},
-            {"brIsOk",  "brIsOk(r: BRes) -> Bool"},
-            {"brIsFail","brIsFail(r: BRes) -> Bool"},
-            {"brGet",   "brGet(r: BRes, default: String) -> String"},
-            {"brGetInt","brGetInt(r: BRes, default: Int) -> Int"},
-        }},
-        { "Regex", {
-            {"parse",      "parse(pattern: String) -> BRe"},
-            {"matches",    "matches(pattern: String, text: String) -> Bool"},
-            {"search",     "search(pattern: String, text: String) -> Bool"},
-            {"findSpan",   "findSpan(pattern: String, text: String) -> Option<Array<Int>>"},
-            {"replace",    "replace(pattern: String, repl: String, text: String) -> String"},
-            {"replaceAll", "replaceAll(pattern: String, repl: String, text: String) -> String"},
-        }},
-        { "Serde", {
-            {"serdeNull",   "serdeNull() -> SerdeValue"},
-            {"serdeBool",   "serdeBool(b: Bool) -> SerdeValue"},
-            {"serdeInt",    "serdeInt(n: Int) -> SerdeValue"},
-            {"serdeFloat",  "serdeFloat(f: Float) -> SerdeValue"},
-            {"serdeStr",    "serdeStr(s: String) -> SerdeValue"},
-            {"serdeArr",    "serdeArr(items: Array<SerdeValue>) -> SerdeValue"},
-            {"serdeObj",    "serdeObj(fields: Array<{key: String, value: SerdeValue}>) -> SerdeValue"},
-            {"serdeIsNull", "serdeIsNull(v: SerdeValue) -> Bool"},
-            {"serdeIsStr",  "serdeIsStr(v: SerdeValue) -> Bool"},
-            {"serdeIsInt",  "serdeIsInt(v: SerdeValue) -> Bool"},
-            {"fromSerdeBool","fromSerdeBool(v: SerdeValue) -> Result<Bool, String>"},
-            {"fromSerdeInt", "fromSerdeInt(v: SerdeValue) -> Result<Int, String>"},
-            {"fromSerdeFloat","fromSerdeFloat(v: SerdeValue) -> Result<Float, String>"},
-        }},
-        { "SQLite", {
-            {"sqliteOpen",       "sqliteOpen(path: String) -> Int"},
-            {"sqliteClose",      "sqliteClose(h: Int) -> Unit"},
-            {"sqliteExec",       "sqliteExec(h: Int, sql: String) -> Int"},
-            {"sqliteQuery",      "sqliteQuery(h: Int, sql: String) -> String"},
-            {"sqliteErrMsg",     "sqliteErrMsg(h: Int) -> String"},
-            {"sqliteLastRowid",  "sqliteLastRowid(h: Int) -> Int"},
-        }},
-        { "Process", {
-            {"getCwd",   "getCwd() -> String"},
-            {"getPid",   "getPid() -> Int"},
-            {"sleepMs",  "sleepMs(ms: Int) -> Unit"},
-            {"makeDir",  "makeDir(path: String) -> Bool"},
-        }},
-    };
-
-    for (const auto& pkg : pkgs) {
-        std::string needle = std::string("\"") + pkg.importName + "\"";
-        if (content.find(needle) != std::string::npos) {
-            for (const auto& fn : pkg.fns) {
-                items.push_back({
-                    {"label",  fn.label},
-                    {"kind",   3},
-                    {"detail", fn.detail}
-                });
-            }
+    if (it != documents_.end()) {
+        for (const auto& mod : parseImports(it->second.content)) {
+            auto idx = symbolIndex_.find(moduleLower(mod));
+            if (idx != symbolIndex_.end())
+                for (const auto& sym : idx->second)
+                    items.push_back({{"label", sym.name}, {"kind", sym.kind}, {"detail", sym.signature}});
         }
     }
 

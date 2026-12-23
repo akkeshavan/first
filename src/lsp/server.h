@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace first {
 namespace lsp {
@@ -25,6 +26,17 @@ private:
         std::unique_ptr<Compiler> compiler; // last compile result
     };
     std::unordered_map<std::string, DocumentState> documents_;
+
+    // ── symbol index ─────────────────────────────────────────────────────────
+    struct SymbolEntry {
+        std::string name;
+        std::string signature;
+        int kind; // LSP CompletionItemKind (3=Function, 7=Class/Type, 14=Keyword)
+    };
+    // key: lowercase module name → symbols declared in that module
+    std::unordered_map<std::string, std::vector<SymbolEntry>> symbolIndex_;
+    // Prelude symbols — always injected regardless of import statements
+    std::vector<SymbolEntry> alwaysAvailable_;
 
     // ── server state ─────────────────────────────────────────────────────────
     bool initialized_   = false;
@@ -61,6 +73,12 @@ private:
     void compileAndPublishDiagnostics(const std::string& uri, const std::string& content);
     std::string uriToPath(const std::string& uri) const;
     std::string findWordAt(const std::string& content, int line, int character) const;
+
+    // ── symbol index helpers ──────────────────────────────────────────────────
+    void buildSymbolIndex();
+    void indexFile(const std::string& path, const std::string& moduleKey, bool always);
+    std::vector<std::string> parseImports(const std::string& content) const;
+    static std::string moduleLower(const std::string& name);
 
     static const std::vector<std::string>& keywords();
     static json makeDiagnostic(const CompilerError& err, const std::string& uri);
