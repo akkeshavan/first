@@ -350,6 +350,8 @@
                    current().kind == TokenKind::KwInterface ||
                    current().kind == TokenKind::KwImplementation ||
                    current().kind == TokenKind::KwInteraction ||
+                   current().kind == TokenKind::KwLet ||
+                   current().kind == TokenKind::KwVar ||
                    current().kind == TokenKind::At ||
                    current().kind == TokenKind::Identifier) {
             // Next top-level declaration; do not advance, loop will parse it.
@@ -566,10 +568,8 @@
         break;
     case TokenKind::KwLet:
     case TokenKind::KwVar: {
-        // Allow top-level variable declarations (for simple parser tests).
-        // We parse them for error reporting but do not store them in the AST.
         auto decl = parseVarDecl();
-        (void)decl;
+        if (decl) program.addGlobalLet(std::move(decl));
         break;
     }
     default: {

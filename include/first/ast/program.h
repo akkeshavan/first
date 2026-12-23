@@ -3,6 +3,7 @@
 #include "first/ast/node.h"
 #include "first/ast/visitor.h"
 #include "first/ast/declarations.h"
+#include "first/ast/statements.h"
 #include <vector>
 #include <memory>
 #include <string>
@@ -47,6 +48,8 @@ public:
     const std::vector<std::unique_ptr<MacroDecl>>& getMacros() const { return macros_; }
     void addEffect(std::unique_ptr<EffectDecl> e) { effects_.push_back(std::move(e)); }
     const std::vector<std::unique_ptr<EffectDecl>>& getEffects() const { return effects_; }
+    void addGlobalLet(std::unique_ptr<VariableDecl> v) { globalLets_.push_back(std::move(v)); }
+    const std::vector<std::unique_ptr<VariableDecl>>& getGlobalLets() const { return globalLets_; }
     
     void setModuleName(const std::string& name) { moduleName_ = name; }
     const std::string& getModuleName() const { return moduleName_; }
@@ -80,6 +83,7 @@ private:
     std::vector<std::unique_ptr<TacticDecl>> tacticDecls_;
     std::vector<std::unique_ptr<MacroDecl>> macros_;
     std::vector<std::unique_ptr<EffectDecl>> effects_;
+    std::vector<std::unique_ptr<VariableDecl>> globalLets_;
 };
 
 } // namespace ast

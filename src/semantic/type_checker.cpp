@@ -186,6 +186,15 @@ void TypeChecker::checkProgram(ast::Program* program) {
     // Register algebraic effect declarations (Phase 1) — must run before first-pass
     // symbol registration so effect op symbols are present when call sites are resolved.
     registerEffects(program);
+    // Register global let bindings so inferVariable can resolve them inside functions.
+    globalLetTypes_.clear();
+    for (const auto& glet : program->getGlobalLets()) {
+        if (!glet) continue;
+        ast::Type* ty = glet->getType()
+            ? glet->getType()
+            : (glet->getInitializer() ? inferType(glet->getInitializer()) : nullptr);
+        if (ty) globalLetTypes_[glet->getName()] = ty;
+    }
 
     // Resolve effect rows: for each InteractionDecl, separate genericParams that name
     // declared effects from true type parameters, and store them as the effect row.
@@ -1434,13 +1443,31 @@ ast::Type* TypeChecker::inferExpression(ast::Expr* expr) {
                 paramTypes.push_back(copyType(p->getType()));
             }
         }
+        // Push lambda parameters into scope so the body can reference them.
+        symbolTable_.enterScope();
+        for (const auto& p : lambdaExpr->getParameters()) {
+            if (p && p->getType() && !p->getName().empty() && p->getName() != "_") {
+                auto typeCopy = copyType(p->getType());
+                if (typeCopy) {
+                    symbolTable_.insert(std::make_unique<VariableSymbol>(
+                        p->getName(), p->getLocation(), std::move(typeCopy)));
+                }
+            }
+        }
+
         std::unique_ptr<ast::Type> retType;
         if (lambdaExpr->getReturnType()) {
             retType = copyType(lambdaExpr->getReturnType());
+            // Even with an explicit return type, type-check the body so nested calls
+            // (e.g. withHandler inside a lambda) get their inferredTypeArgs annotated.
+            for (const auto& stmt : lambdaExpr->getBody()) {
+                if (auto* ret = dynamic_cast<ast::ReturnStmt*>(stmt.get())) {
+                    if (ret->getValue()) inferType(ret->getValue());
+                    break;
+                }
+            }
         } else {
-            // No explicit return type — try to infer it from the first return statement.
-            // This handles the >> desugar: function(_) { return <expr>; } where the
-            // body never uses the parameter, so inference works without parameter types.
+            // No explicit return type — infer from the first return statement.
             for (const auto& stmt : lambdaExpr->getBody()) {
                 if (auto* ret = dynamic_cast<ast::ReturnStmt*>(stmt.get())) {
                     if (ret->getValue()) {
@@ -1455,6 +1482,7 @@ ast::Type* TypeChecker::inferExpression(ast::Expr* expr) {
                 }
             }
         }
+        symbolTable_.exitScope();
         if (!retType) return nullptr;
         return createFunctionType(std::move(paramTypes), std::move(retType), false).release();
     }
@@ -2248,13 +2276,16 @@ ast::Type* TypeChecker::inferVariable(ast::VariableExpr* expr) {
             // Return the ADT type as a GenericType reference (by name)
             return new ast::GenericType(expr->getLocation(), adt->getName());
         }
+        // Check global let bindings (top-level `let` declarations) before giving up.
+        auto git = globalLetTypes_.find(expr->getName());
+        if (git != globalLetTypes_.end()) return git->second;
         errorReporter_.error(
             expr->getLocation(),
             "Undefined variable: " + expr->getName()
         );
         return nullptr;
     }
-    
+
     if (symbol->getKind() == SymbolKind::Variable) {
         VariableSymbol* varSymbol = dynamic_cast<VariableSymbol*>(symbol);
         if (varSymbol && varSymbol->getType()) {
@@ -3537,9 +3568,16 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         // and stash it as an inferred type arg so the IR generator can find it.
         std::string effectName;
         if (auto* varExpr = dynamic_cast<ast::VariableExpr*>(expr->getArgs()[0].get())) {
+            ast::Type* hType = nullptr;
             auto* sym = symbolTable_.lookup(varExpr->getName());
             if (sym && sym->getType()) {
-                ast::Type* hType = sym->getType();
+                hType = sym->getType();
+            } else {
+                // Global let bindings are not in symbolTable_; check globalLetTypes_.
+                auto git = globalLetTypes_.find(varExpr->getName());
+                if (git != globalLetTypes_.end()) hType = git->second;
+            }
+            if (hType) {
                 if (auto* pt = dynamic_cast<ast::ParameterizedType*>(hType)) {
                     if (pt->getBaseName() == "Handler" && pt->getTypeArgs().size() == 1) {
                         if (auto* g = dynamic_cast<ast::GenericType*>(pt->getTypeArgs()[0].get()))

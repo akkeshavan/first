@@ -269,6 +269,36 @@ void IRGenerator::visitProgram(ast::Program* node) {
         }
     }
 
+    // Phase 1 of global-let support: declare one LLVM global per top-level `let`
+    // BEFORE visiting functions so evaluateVariable can resolve references to them.
+    // Also pre-declare __first_init_globals so visitInteractionDecl can call it from main().
+    const auto& globalLets = node->getGlobalLets();
+    if (!globalLets.empty()) {
+        llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
+        llvm::Type* i64Ty = llvm::Type::getInt64Ty(context_);
+        llvm::Type* i1Ty  = llvm::Type::getInt1Ty(context_);
+        for (const auto& glet : globalLets) {
+            if (!glet) continue;
+            // Use the native LLVM type so arithmetic works without boxing.
+            llvm::Type* gletTy = ptrTy;
+            if (auto* pt = dynamic_cast<ast::PrimitiveType*>(glet->getType())) {
+                if (pt->getKind() == ast::PrimitiveType::Kind::Int)  gletTy = i64Ty;
+                else if (pt->getKind() == ast::PrimitiveType::Kind::Bool) gletTy = i1Ty;
+            }
+            llvm::GlobalVariable* gv = new llvm::GlobalVariable(
+                *module_, gletTy, /*isConst=*/false,
+                llvm::GlobalValue::InternalLinkage,
+                llvm::Constant::getNullValue(gletTy),
+                "__glet." + glet->getName());
+            globalLetVars_[glet->getName()] = gv;
+        }
+        // Pre-declare __first_init_globals so main() can call it before Phase 2 fills it.
+        llvm::FunctionType* initFTy = llvm::FunctionType::get(
+            llvm::Type::getVoidTy(context_), {}, false);
+        llvm::Function::Create(initFTy, llvm::GlobalValue::InternalLinkage,
+                               "__first_init_globals", module_.get());
+    }
+
     // Generate IR for all regular functions and interactions
     for (const auto& func : node->getFunctions()) {
         func->accept(*this);
@@ -283,6 +313,39 @@ void IRGenerator::visitProgram(ast::Program* node) {
     // but they may affect how other types are generated
     for (const auto& typeDecl : node->getTypeDecls()) {
         typeDecl->accept(*this);
+    }
+
+    // Phase 2 of global-let support: fill __first_init_globals() body after all function
+    // declarations exist (closures in initializers may reference them).
+    if (!globalLets.empty()) {
+        llvm::Function* initFn = module_->getFunction("__first_init_globals");
+        if (initFn && initFn->empty()) {
+            llvm::BasicBlock* initBB = llvm::BasicBlock::Create(context_, "entry", initFn);
+            builder_ = std::make_unique<llvm::IRBuilder<>>(initBB);
+            builder_->SetInsertPoint(initBB);
+            enterFunction(initFn);
+            for (const auto& glet : globalLets) {
+                if (!glet || !glet->getInitializer()) continue;
+                llvm::Value* val = evaluateExpr(glet->getInitializer());
+                auto git = globalLetVars_.find(glet->getName());
+                if (val && git != globalLetVars_.end()) {
+                    llvm::Type* gletTy = git->second->getValueType();
+                    // Coerce value to the global's storage type if needed.
+                    if (val->getType() != gletTy) {
+                        if (gletTy->isPointerTy() && val->getType()->isIntegerTy())
+                            val = builder_->CreateIntToPtr(val, gletTy, "glet.cast");
+                        else if (gletTy->isIntegerTy() && val->getType()->isPointerTy())
+                            val = builder_->CreatePtrToInt(val, gletTy, "glet.unbox");
+                        else if (gletTy->isIntegerTy() && val->getType()->isIntegerTy())
+                            val = builder_->CreateIntCast(val, gletTy, true, "glet.trunc");
+                    }
+                    builder_->CreateStore(val, git->second);
+                }
+            }
+            builder_->CreateRetVoid();
+            exitFunction();
+            builder_ = std::make_unique<llvm::IRBuilder<>>(context_);
+        }
     }
 
 }
@@ -600,6 +663,12 @@ void IRGenerator::visitInteractionDecl(ast::InteractionDecl* node) {
     llvm::BasicBlock* entryBlock = llvm::BasicBlock::Create(context_, "entry", func);
     builder_->SetInsertPoint(entryBlock);
 
+    // If there are global lets, call __first_init_globals() at the entry of main().
+    if (generatingMainEntry_ && !globalLetVars_.empty()) {
+        llvm::Function* initFn = module_->getFunction("__first_init_globals");
+        if (initFn) builder_->CreateCall(initFn, {});
+    }
+
     auto createAlloca = [&](llvm::Type* ty, const std::string& name) -> llvm::AllocaInst* {
         return new llvm::AllocaInst(ty, 0, nullptr, llvm::Align(8), name, entryBlock);
     };
@@ -815,6 +884,67 @@ void IRGenerator::visitMethodCallExpr(ast::MethodCallExpr* node) {
                 phi->addIncoming(noEnvResult, noEnvEndBB);
                 currentValue_ = phi;
                 return;
+            }
+        }
+    }
+
+    // Fallback for Handler<E> parameters: when receiver not in recordMetadata_ but the
+    // method name is a user-defined effect op, treat it as a direct field-access + closure
+    // call on the handler record. This handles `h.logMsg(msg)` where h is a parameter.
+    {
+        const std::string& methodName = node->getMethodName();
+        if (userEffectOps_.count(methodName)) {
+            for (const auto& [effName, opList] : effectDecls_) {
+                for (size_t i = 0; i < opList.size(); ++i) {
+                    if (opList[i] == methodName) {
+                        llvm::Type* ptrTy = llvm::PointerType::get(context_, 0);
+                        std::vector<llvm::Type*> recFieldTys(opList.size(), ptrTy);
+                        llvm::StructType* recTy = llvm::StructType::get(context_, recFieldTys);
+                        llvm::Value* closureFieldPtr = builder_->CreateStructGEP(
+                            recTy, receiver, static_cast<unsigned>(i), "h.field");
+                        llvm::Value* closurePtr = builder_->CreateLoad(ptrTy, closureFieldPtr, "h.clos");
+                        llvm::StructType* closTy = llvm::StructType::get(context_, {ptrTy, ptrTy});
+                        llvm::Value* fpSlot = builder_->CreateStructGEP(closTy, closurePtr, 0, "h.fp.slot");
+                        llvm::Value* funcptr = builder_->CreateLoad(ptrTy, fpSlot, "h.fp");
+                        llvm::Value* epSlot  = builder_->CreateStructGEP(closTy, closurePtr, 1, "h.ep.slot");
+                        llvm::Value* envptr  = builder_->CreateLoad(ptrTy, epSlot, "h.ep");
+                        std::vector<llvm::Value*> callArgs;
+                        for (const auto& argExpr : node->getArgs()) {
+                            llvm::Value* av = evaluateExpr(argExpr.get());
+                            if (av) callArgs.push_back(av);
+                        }
+                        llvm::BasicBlock* curBB = builder_->GetInsertBlock();
+                        llvm::Function* curFn   = curBB->getParent();
+                        llvm::BasicBlock* withEnvBB    = llvm::BasicBlock::Create(context_, "h.env", curFn);
+                        llvm::BasicBlock* withoutEnvBB = llvm::BasicBlock::Create(context_, "h.noenv", curFn);
+                        llvm::BasicBlock* mergeBB      = llvm::BasicBlock::Create(context_, "h.merge", curFn);
+                        llvm::Value* hasEnv = builder_->CreateICmpNE(
+                            envptr, llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptrTy)), "h.hasep");
+                        builder_->CreateCondBr(hasEnv, withEnvBB, withoutEnvBB);
+                        builder_->SetInsertPoint(withEnvBB);
+                        std::vector<llvm::Type*> withEnvParamTys = {ptrTy};
+                        for (auto* av : callArgs) withEnvParamTys.push_back(av->getType());
+                        llvm::FunctionType* withEnvFt = llvm::FunctionType::get(ptrTy, withEnvParamTys, false);
+                        std::vector<llvm::Value*> withEnvArgs = {envptr};
+                        for (auto* av : callArgs) withEnvArgs.push_back(av);
+                        llvm::Value* withEnvResult = builder_->CreateCall(withEnvFt, funcptr, withEnvArgs, "h.r.env");
+                        builder_->CreateBr(mergeBB);
+                        llvm::BasicBlock* withEnvEndBB = builder_->GetInsertBlock();
+                        builder_->SetInsertPoint(withoutEnvBB);
+                        std::vector<llvm::Type*> noEnvParamTys;
+                        for (auto* av : callArgs) noEnvParamTys.push_back(av->getType());
+                        llvm::FunctionType* noEnvFt = llvm::FunctionType::get(ptrTy, noEnvParamTys, false);
+                        llvm::Value* noEnvResult = builder_->CreateCall(noEnvFt, funcptr, callArgs, "h.r.noenv");
+                        builder_->CreateBr(mergeBB);
+                        llvm::BasicBlock* noEnvEndBB = builder_->GetInsertBlock();
+                        builder_->SetInsertPoint(mergeBB);
+                        llvm::PHINode* phi = builder_->CreatePHI(ptrTy, 2, "h.result");
+                        phi->addIncoming(withEnvResult, withEnvEndBB);
+                        phi->addIncoming(noEnvResult, noEnvEndBB);
+                        currentValue_ = phi;
+                        return;
+                    }
+                }
             }
         }
     }
@@ -2086,7 +2216,16 @@ llvm::Value* IRGenerator::evaluateUnary(ast::UnaryExpr* expr) {
 llvm::Value* IRGenerator::evaluateVariable(ast::VariableExpr* expr) {
     std::string name = expr->getName();
     llvm::AllocaInst* alloca = getVariable(name);
-    
+
+    // Check top-level `let` global variables before falling through to other lookups.
+    if (!alloca) {
+        auto git = globalLetVars_.find(name);
+        if (git != globalLetVars_.end()) {
+            llvm::Type* gletTy = git->second->getValueType();
+            return builder_->CreateLoad(gletTy, git->second, name + ".glet");
+        }
+    }
+
     if (!alloca) {
         // Allow referencing a function/interaction by name as a first-class value.
         // Heap-allocate a { ptr funcptr, ptr null } closure struct so invokeClosure() works

@@ -187,6 +187,9 @@ private:
     std::unordered_map<std::string, std::vector<std::string>> effectDecls_; // effectName → [op0, op1, ...]
     std::unordered_set<std::string> userEffectOps_; // names of user-defined effect ops
 
+    // Top-level `let` global variables (name → LLVM GlobalVariable*)
+    std::unordered_map<std::string, llvm::GlobalVariable*> globalLetVars_;
+
     // Helper methods
     void enterFunction(llvm::Function* func);
     void exitFunction();

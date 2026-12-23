@@ -114,6 +114,9 @@ private:
     std::vector<std::string> currentEffectRow_;
     // Owned InteractionDecl nodes synthesised for effect operations (extern signatures)
     std::vector<std::unique_ptr<ast::InteractionDecl>> effectOpDecls_;
+    // Global let bindings: name → declared/inferred type (for inferVariable lookup)
+    std::unordered_map<std::string, ast::Type*> globalLetTypes_;
+
     // --strict mode: bare interaction (no effect row) is an error
     bool strictEffects_ = false;
     // row size warning threshold
