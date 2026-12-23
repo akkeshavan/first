@@ -196,7 +196,7 @@ json FirstLspServer::handleInitialize(const json& params) {
     buildSymbolIndex();
 
     return {
-        {"serverInfo", {{"name","first-lsp"}, {"version","0.1.0"}}},
+        {"serverInfo", {{"name","first-lsp"}, {"version","0.2.0"}}},
         {"capabilities", {
             {"textDocumentSync", {
                 {"openClose", true},
