@@ -411,17 +411,17 @@ FIRST
         local run_dir="$pt_tmp/$pt_name"
         rm -rf "$run_dir"
         cp -r "$src_dir" "$run_dir"
-        # Rewrite every path dependency that points to the host's first-packages
-        # location → the Docker mount point /first-packages (or the local path).
+        # Rewrite absolute path dependencies that point to the host's first-packages.
+        # We replace the exact host path (passed via FIRST_PACKAGES_HOST when running
+        # inside Docker) with the Docker mount point /first-packages.  Relative paths
+        # (e.g. ../../first-mathlib) are left untouched — the mathlib symlink handles
+        # those.
+        local host_pkg_path="${FIRST_PACKAGES_HOST:-$FIRST_PACKAGES}"
         local pkg_mount="$FIRST_PACKAGES"
         [[ "$INNER" -eq 1 ]] && pkg_mount="/first-packages"
-        # Escape for sed: replace the original absolute path with the mount
-        local orig_prefix
-        orig_prefix="$(cat "$run_dir/fir.json" | grep '"path"' | head -1 \
-                        | sed 's|.*"path": *"||;s|/first-[a-z]*".*||')"
-        if [[ -n "$orig_prefix" ]]; then
+        if [[ "$host_pkg_path" != "$pkg_mount" ]] && grep -q '"path"' "$run_dir/fir.json"; then
           find "$run_dir" -name "fir.json" \
-            -exec sed -i "s|${orig_prefix}|${pkg_mount}|g" {} \;
+            -exec sed -i "s|${host_pkg_path}|${pkg_mount}|g" {} \;
         fi
         local pt_err="$WORK/pt_${pt_name}.err"
         local pt_bin_name
@@ -494,6 +494,7 @@ run_docker_sanity() {
     -e "FIRST_PACKAGES=/first-packages"
     -e "FIRST_PACKAGES_TESTS=/packages-tests"
     -e "FIRST_MATHLIB=/first-mathlib"
+    -e "FIRST_PACKAGES_HOST=$FIRST_PACKAGES"
   )
 
   local run_log="$WORK/docker_sanity.log"
@@ -515,9 +516,9 @@ run_docker_sanity() {
        "$image" \
        bash -c "
          set -e
-         # Install runtime deps: antlr4/z3 (compiler), clang++ (linker)
+         # Install runtime deps: antlr4/z3 (compiler), clang++ (linker), sqlite3 (FFI tests)
          apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-           ca-certificates libantlr4-runtime-dev libz3-dev clang >/dev/null 2>&1
+           ca-certificates libantlr4-runtime-dev libz3-dev clang libsqlite3-dev >/dev/null 2>&1
          # Run the sanity script from mounted scripts dir
          # We re-invoke with --inner so it uses the already-downloaded tarball
          bash /first-scripts/post-release-sanity.sh ${ver} --inner \
