@@ -55,6 +55,15 @@ add_library(first_runtime STATIC ${RUNTIME_SOURCES})
 if(UNIX)
     target_link_libraries(first_runtime PUBLIC m)  # libm for math
 endif()
+
+# Sync the .a into build/lib/ so firstc (which probes build/lib/) always gets the fresh copy
+add_custom_command(TARGET first_runtime POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/lib
+    COMMAND ${CMAKE_COMMAND} -E copy
+        $<TARGET_FILE:first_runtime>
+        ${CMAKE_BINARY_DIR}/lib/libfirst_runtime.a
+    COMMENT "Syncing libfirst_runtime.a to build/lib/"
+)
 if(FIRST_USE_GC)
     target_compile_definitions(first_runtime PRIVATE FIRST_USE_GC)
     target_include_directories(first_runtime PRIVATE ${GC_INCLUDE_DIR})

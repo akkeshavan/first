@@ -63,7 +63,7 @@ const char* readLine(void) {
     } else {
         g_readLineBuf[0] = '\0';
     }
-    return g_readLineBuf;
+    return strdup_heap(g_readLineBuf);
 }
 
 const char* readFile(const char* filename) {
