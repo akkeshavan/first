@@ -1,5 +1,5 @@
 {
-  "name": "first-language",
+  "name": "first-lang-official",
   "displayName": "First Programming Language",
   "description": "Language support for the First programming language (syntax highlighting, diagnostics, hover, completion, go-to-definition)",
   "version": "0.2.0",
