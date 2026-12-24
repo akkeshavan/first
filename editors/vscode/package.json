@@ -1,6 +1,6 @@
 {
-  "name": "first-lang-official",
-  "displayName": "First Programming Language",
+  "name": "first-pl",
+  "displayName": "First Language Server",
   "description": "Language support for the First programming language (syntax highlighting, diagnostics, hover, completion, go-to-definition)",
   "version": "0.2.0",
   "publisher": "AnandKumarKeshavan",

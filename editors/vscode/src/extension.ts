@@ -55,12 +55,16 @@ function resolveBinary(context: ExtensionContext): string | undefined {
     const override = workspace.getConfiguration('first').get<string>('lspPath');
     if (override && override.trim()) return override.trim();
 
-    // 2. Bundled binary (placed into bin/ by CI before packaging)
-    const ext = os.platform() === 'win32' ? '.exe' : '';
-    const bundled = context.asAbsolutePath(path.join('bin', `first-lsp${ext}`));
+    // 2. Bundled platform binary
+    const platform = os.platform();   // 'darwin' | 'linux' | 'win32'
+    const arch     = os.arch();       // 'arm64'  | 'x64'
+    const ext      = platform === 'win32' ? '.exe' : '';
+
+    // Map to the binary name we bundle: first-lsp-<platform>-<arch>
+    const name = `first-lsp-${platform}-${arch}${ext}`;
+    const bundled = context.asAbsolutePath(path.join('bin', name));
     if (fs.existsSync(bundled)) {
-        // Ensure the binary is executable on Unix
-        if (os.platform() !== 'win32') {
+        if (platform !== 'win32') {
             try { fs.chmodSync(bundled, 0o755); } catch { /* ignore */ }
         }
         return bundled;

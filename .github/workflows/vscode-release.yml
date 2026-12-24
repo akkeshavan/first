@@ -90,13 +90,16 @@ jobs:
           name: lsp-${{ matrix.target }}
           path: editors/vscode/bin/
 
-      - name: Mark binary executable
-        run: chmod +x editors/vscode/bin/first-lsp 2>/dev/null || true
+      - name: Rename and mark binary executable
+        run: |
+          mv editors/vscode/bin/first-lsp \
+             editors/vscode/bin/first-lsp-${{ matrix.target }}
+          chmod +x editors/vscode/bin/first-lsp-${{ matrix.target }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: editors/vscode/package-lock.json
 
@@ -120,13 +123,13 @@ jobs:
           npx @vscode/vsce package \
             --target ${{ matrix.target }} \
             --no-dependencies \
-            --out first-lang-${{ matrix.target }}.vsix
+            --out first-pl-${{ matrix.target }}.vsix
 
       - name: Upload .vsix artifact
         uses: actions/upload-artifact@v4
         with:
           name: vsix-${{ matrix.target }}
-          path: editors/vscode/first-lang-${{ matrix.target }}.vsix
+          path: editors/vscode/first-pl-${{ matrix.target }}.vsix
 
   # ── Attach .vsix files to the GitHub Release ───────────────────────────────
   github-release:
@@ -144,5 +147,34 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           files: vsix/*.vsix
-          generate_release_notes: true
+          generate_release_notes: false
+
+  # ── Publish to VS Code Marketplace via OIDC ──────────────────────────────
+  publish-marketplace:
+    name: Publish to Marketplace
+    needs: package-vscode
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write  # required for OIDC trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vsix-*
+          merge-multiple: true
+          path: vsix/
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install vsce
+        run: npm install -g @vscode/vsce
+
+      - name: Publish all platform packages
+        run: |
+          vsce publish --oidc --skip-duplicate \
+            --packagePath vsix/first-pl-darwin-arm64.vsix \
+            --packagePath vsix/first-pl-linux-x64.vsix
