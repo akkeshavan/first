@@ -15,10 +15,13 @@ namespace semantic {
 class SemanticChecker {
 public:
     SemanticChecker(ErrorReporter& errorReporter)
-        : errorReporter_(errorReporter), inPureFunction_(false), strictMode_(false) {}
+        : errorReporter_(errorReporter), inPureFunction_(false) {}
 
-    // Enable strict mode: `var` in pure functions becomes an error
-    void setStrictMode(bool strict) { strictMode_ = strict; }
+    // No-op; kept for call-site compatibility while callers are updated.
+    void setStrictMode(bool) {}
+
+    // When true, allow `var` in pure functions (--lenient opt-out).
+    void setLenient(bool b) { lenient_ = b; }
     
     // Check a function declaration for semantic restrictions
     void checkFunction(ast::FunctionDecl* func);
@@ -38,7 +41,7 @@ public:
 private:
     ErrorReporter& errorReporter_;
     bool inPureFunction_; // Track if we're currently in a pure function
-    bool strictMode_;     // --strict: var in pure functions is an error
+    bool lenient_ = false; // --lenient: allow var in pure functions
     
     // Check for while loop (not allowed in pure functions)
     void checkWhileLoop(ast::Stmt* stmt);

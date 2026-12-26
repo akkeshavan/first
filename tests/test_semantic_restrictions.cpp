@@ -30,22 +30,21 @@ TEST(semantic_checker_mutable_var_in_pure_function_default_mode) {
     ErrorReporter reporter;
     semantic::SemanticChecker checker(reporter);
     SourceLocation loc(1, 1);
-    // Default mode: `var` in a pure function is allowed (local mutation is
-    // referentially transparent — same as let mut in Rust).
+    // Default mode: `var` in a pure function is now an error.
     auto func = makeFuncWithVar(loc);
     checker.checkFunction(func.get());
-    ASSERT(!reporter.hasErrors(), "Default mode: var allowed in pure function");
+    ASSERT(reporter.hasErrors(), "Default mode: var in pure function should be an error");
 }
 
-TEST(semantic_checker_mutable_var_in_pure_function_strict_mode) {
+TEST(semantic_checker_mutable_var_in_pure_function_lenient_mode) {
     ErrorReporter reporter;
     semantic::SemanticChecker checker(reporter);
-    checker.setStrictMode(true);
+    checker.setLenient(true);
     SourceLocation loc(1, 1);
-    // Strict mode: `var` in a pure function is an error — enforces FP style.
+    // Lenient mode (--lenient): `var` in a pure function is allowed.
     auto func = makeFuncWithVar(loc);
     checker.checkFunction(func.get());
-    ASSERT(reporter.hasErrors(), "Strict mode: var in pure function should be an error");
+    ASSERT(!reporter.hasErrors(), "Lenient mode: var in pure function should be allowed");
 }
 
 TEST(semantic_checker_mutable_var_in_interaction) {
@@ -154,8 +153,7 @@ TEST(semantic_checker_immutable_var_in_pure_function) {
 
 TEST(strict_mode_var_in_pure_function_is_error) {
     first::Compiler compiler;
-    compiler.setStrictEffects(true);
-    // var in a pure function must fail in strict mode
+    // var in a pure function is always an error (default behavior)
     const char* src =
         "function f() -> Int {\n"
         "  var x: Int = 10;\n"
@@ -163,20 +161,21 @@ TEST(strict_mode_var_in_pure_function_is_error) {
         "}\n";
     compiler.compileFromString(src, "test_strict_var.first");
     ASSERT(compiler.getErrorReporter().hasErrors(),
-           "Strict mode: var in pure function must be an error");
+           "Default mode: var in pure function must be an error");
 }
 
 TEST(strict_mode_var_in_pure_function_allowed_by_default) {
     first::Compiler compiler;
-    // Default (no --strict): var in a pure function is fine
+    // --lenient: var in a pure function is allowed as an opt-out
+    compiler.setLenient(true);
     const char* src =
         "function f() -> Int {\n"
         "  var x: Int = 10;\n"
         "  return x;\n"
         "}\n";
-    compiler.compileFromString(src, "test_default_var.first");
+    compiler.compileFromString(src, "test_lenient_var.first");
     ASSERT(!compiler.getErrorReporter().hasErrors(),
-           "Default mode: var in pure function should compile cleanly");
+           "Lenient mode: var in pure function should compile cleanly");
 }
 
 TEST(strict_mode_for_in_allowed_in_pure_function) {

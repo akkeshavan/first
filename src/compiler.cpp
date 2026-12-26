@@ -251,10 +251,10 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
     std::unordered_map<std::string, std::vector<std::string>> capturedEffectDecls;
     std::unordered_set<std::string> capturedUserEffectOps;
 
-    // Phase 3: Semantic analysis — run when generating IR or in typeCheckOnly mode (LSP).
+    // Phase 3: Semantic analysis.
     semantic::ModuleResolver* moduleResolverPtr = nullptr;
     std::unique_ptr<semantic::ModuleResolver> moduleResolver;
-    if (generateIR_ || typeCheckOnly_ || strictEffects_) {
+    if (generateIR_ || typeCheckOnly_) {
         // 3.3: Module system (import resolution) — do this BEFORE type checking
         // so imported symbols are available to the type checker.
         // Skip module resolution if this is a module being loaded (to avoid recursion)
@@ -273,7 +273,7 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
                 // Import errors already reported
                 return false;
             }
-            
+
             if (errorReporter_->hasErrors()) {
                 return false;
             }
@@ -305,23 +305,27 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
             return false;
         }
 
+        // Capture effect metadata for IRGenerator before typeChecker goes out of scope
+        capturedEffectDecls = typeChecker.getEffectDecls();
+        for (const auto& [opName, _] : typeChecker.getEffectOpMap())
+            capturedUserEffectOps.insert(opName);
+    }
+
+    // 3.2: Semantic restrictions — always run so var-in-pure-function is enforced
+    // even in parse-only / test mode (pass --lenient to opt out).
+    {
         semantic::SemanticChecker semanticChecker(*errorReporter_);
-        semanticChecker.setStrictMode(strictEffects_);
+        semanticChecker.setLenient(lenient_);
         for (const auto& func : ast_->getFunctions()) {
             semanticChecker.checkFunction(func.get());
         }
         for (const auto& interaction : ast_->getInteractions()) {
             semanticChecker.checkInteraction(interaction.get());
         }
-        
+
         if (errorReporter_->hasErrors()) {
             return false;
         }
-
-        // Capture effect metadata for IRGenerator before typeChecker goes out of scope
-        capturedEffectDecls = typeChecker.getEffectDecls();
-        for (const auto& [opName, _] : typeChecker.getEffectOpMap())
-            capturedUserEffectOps.insert(opName);
     }
 
     // Phase 5: Generate LLVM IR for main module

@@ -107,7 +107,7 @@ extern void test_type_checker_higher_order_function_type();
 extern void test_type_checker_generic_params_must_appear_in_parameter_types();
 extern void test_type_checker_generic_params_in_parameter_types_allowed();
 extern void test_semantic_checker_mutable_var_in_pure_function_default_mode();
-extern void test_semantic_checker_mutable_var_in_pure_function_strict_mode();
+extern void test_semantic_checker_mutable_var_in_pure_function_lenient_mode();
 extern void test_semantic_checker_mutable_var_in_interaction();
 extern void test_semantic_checker_io_in_pure_function();
 extern void test_semantic_checker_io_in_interaction();
@@ -341,7 +341,7 @@ void run_all_tests() {
     
     std::cout << "Testing Semantic Restrictions...\n";
     test_semantic_checker_mutable_var_in_pure_function_default_mode();
-    test_semantic_checker_mutable_var_in_pure_function_strict_mode();
+    test_semantic_checker_mutable_var_in_pure_function_lenient_mode();
     test_semantic_checker_mutable_var_in_interaction();
     test_semantic_checker_io_in_pure_function();
     test_semantic_checker_io_in_interaction();

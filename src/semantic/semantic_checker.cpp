@@ -139,10 +139,10 @@ void SemanticChecker::checkVariableDecl(ast::VariableDecl* varDecl) {
     
     // In strict mode, `var` in a pure function is an error — enforces FP style.
     // In default mode it is allowed (local mutation is referentially transparent).
-    if (strictMode_ && inPureFunction_ && varDecl->getMutability() == ast::VariableDecl::Mutability::Mutable) {
+    if (!lenient_ && inPureFunction_ && varDecl->getMutability() == ast::VariableDecl::Mutability::Mutable) {
         reportViolation(
             varDecl->getLocation(),
-            "Mutable variables (`var`) are not allowed in pure functions in strict mode"
+            "Mutable variables (`var`) are not allowed in pure functions; use `let` or tail recursion (pass --lenient to allow)"
         );
     }
 }
