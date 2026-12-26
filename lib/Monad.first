@@ -7,18 +7,21 @@ import * "Prelude";
 
 // sequence: run a list of Option computations, collect all results.
 // Returns None if any element is None; otherwise Some of the collected values.
-// (See Option.first for the Array-based version; this works over List<Option<T>>.)
 function sequenceOption<T>(opts: Array<Option<T>>) -> Option<Array<T>> {
-  let acc: Array<T> = [];
-  let i = 0;
-  let len = arrayLength(opts);
-  while (i < len) {
+  return sequenceOptionGo(opts, 0, arrayLength(opts), []);
+}
+
+function sequenceOptionGo<T>(
+  opts: Array<Option<T>>, i: Int, len: Int, acc: Array<T>
+) -> Option<Array<T>> {
+  return if (i >= len) {
+    Some(acc)
+  } else {
     match opts[i] {
-      None    => { return None(); },
-      Some(v) => { acc = arrayAppend(acc, v); i = i + 1; }
-    };
+      None    => None(),
+      Some(v) => sequenceOptionGo(opts, i + 1, len, arrayAppend(acc, v))
+    }
   };
-  return Some(acc);
 }
 
 // mapM: apply an Option-returning function to each element, collect results.
@@ -47,7 +50,6 @@ function forMOption<A, B>(f: function(A) -> Option<B>, xs: Array<A>) -> Option<A
 }
 
 // when: run opt only when the condition holds; return Some(unit) or None.
-// Useful for conditional Option chains.
 function whenOption(cond: Bool, opt: Option<Unit>) -> Option<Unit> {
   return if (cond) { opt } else { Some(()) };
 }
@@ -59,42 +61,56 @@ function unlessOption(cond: Bool, opt: Option<Unit>) -> Option<Unit> {
 
 // replicateM: run the same Option computation n times, collect results.
 function replicateMOption<T>(n: Int, opt: Option<T>) -> Option<Array<T>> {
-  let acc: Array<T> = [];
-  let i = 0;
-  while (i < n) {
+  return replicateMOptionGo(n, opt, 0, []);
+}
+
+function replicateMOptionGo<T>(
+  n: Int, opt: Option<T>, i: Int, acc: Array<T>
+) -> Option<Array<T>> {
+  return if (i >= n) {
+    Some(acc)
+  } else {
     match opt {
-      None    => { return None(); },
-      Some(v) => { acc = arrayAppend(acc, v); i = i + 1; }
-    };
+      None    => None(),
+      Some(v) => replicateMOptionGo(n, opt, i + 1, arrayAppend(acc, v))
+    }
   };
-  return Some(acc);
 }
 
 // Result variants — same combinators for Result<T,E>.
 function sequenceResult<T, E>(rs: Array<Result<T, E>>) -> Result<Array<T>, E> {
-  let acc: Array<T> = [];
-  let i = 0;
-  let len = arrayLength(rs);
-  while (i < len) {
+  return sequenceResultGo(rs, 0, arrayLength(rs), []);
+}
+
+function sequenceResultGo<T, E>(
+  rs: Array<Result<T, E>>, i: Int, len: Int, acc: Array<T>
+) -> Result<Array<T>, E> {
+  return if (i >= len) {
+    Ok(acc)
+  } else {
     match rs[i] {
-      Err(e) => { return Err(e); },
-      Ok(v)  => { acc = arrayAppend(acc, v); i = i + 1; }
-    };
+      Err(e) => Err(e),
+      Ok(v)  => sequenceResultGo(rs, i + 1, len, arrayAppend(acc, v))
+    }
   };
-  return Ok(acc);
 }
 
 function mapMResult<A, B, E>(xs: Array<A>, f: function(A) -> Result<B, E>) -> Result<Array<B>, E> {
-  let acc: Array<B> = [];
-  let i = 0;
-  let len = arrayLength(xs);
-  while (i < len) {
+  return mapMResultGo(xs, f, 0, arrayLength(xs), []);
+}
+
+function mapMResultGo<A, B, E>(
+  xs: Array<A>, f: function(A) -> Result<B, E>,
+  i: Int, len: Int, acc: Array<B>
+) -> Result<Array<B>, E> {
+  return if (i >= len) {
+    Ok(acc)
+  } else {
     match f(xs[i]) {
-      Err(e) => { return Err(e); },
-      Ok(v)  => { acc = arrayAppend(acc, v); i = i + 1; }
-    };
+      Err(e) => Err(e),
+      Ok(v)  => mapMResultGo(xs, f, i + 1, len, arrayAppend(acc, v))
+    }
   };
-  return Ok(acc);
 }
 
 function forMResult<A, B, E>(f: function(A) -> Result<B, E>, xs: Array<A>) -> Result<Array<B>, E> {
