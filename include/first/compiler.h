@@ -63,9 +63,10 @@ public:
     // Used by the LSP server to get full diagnostics without emitting LLVM IR.
     void setTypeCheckOnly(bool b) { typeCheckOnly_ = b; }
 
-    // When true, bare `interaction` (no effect row) is a type error (--require-effects / --strict).
-    void setRequireEffects(bool b) { strictEffects_ = b; }
-    void setStrictEffects(bool b) { strictEffects_ = b; } // backward-compat alias
+    // When true, bare `interaction` (no effect row) is a type error (--force-effects).
+    void setForceEffects(bool b) { strictEffects_ = b; }
+    void setRequireEffects(bool b) { strictEffects_ = b; } // backward-compat alias
+    void setStrictEffects(bool b) { strictEffects_ = b; }  // backward-compat alias
 
     // When true, allow `var` in pure functions (opt-out of default purity enforcement).
     void setLenient(bool b) { lenient_ = b; }

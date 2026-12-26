@@ -68,9 +68,8 @@ void printUsage(const char* programName) {
     std::cout << "  --link-lib <lib>  Add -l<lib> to the linker command (repeatable)\n";
     std::cout << "  --link-obj <path> Add an extra .o file to the link step (repeatable)\n";
     std::cout << "  --verbose        Enable verbose output\n";
-    std::cout << "  --require-effects  Require an explicit effect row on every interaction declaration\n";
-    std::cout << "  --strict           Alias for --require-effects (effect row required on interactions)\n";
-    std::cout << "  --lenient          Allow `var` in pure functions (opt-out of default purity enforcement)\n";
+    std::cout << "  --force-effects    Require an explicit effect row on every interaction declaration\n";
+    std::cout << "  --allow-var        Allow `var` in pure functions (opt-out of default purity enforcement)\n";
     std::cout << "  --format         Pretty-print source file to stdout (AST-based formatter)\n";
     std::cout << "  --ai-errors           Use an LLM to add friendly explanations to errors\n";
     std::cout << "  --ai-provider <name>  Select provider: anthropic (default), openai, deepseek, kimi\n";
@@ -113,8 +112,8 @@ int main(int argc, char* argv[]) {
     bool verbose = false;
     bool formatMode = false;
     bool aiErrors = false;
-    bool requireEffects = false;
-    bool lenient = false;
+    bool forceEffects = false;
+    bool allowVar = false;
     std::string aiProvider;
     std::string aiModel;
     std::vector<std::string> libPaths;
@@ -133,10 +132,10 @@ int main(int argc, char* argv[]) {
             return 0;
         } else if (arg == "--verbose") {
             verbose = true;
-        } else if (arg == "--strict" || arg == "--require-effects") {
-            requireEffects = true;
-        } else if (arg == "--lenient") {
-            lenient = true;
+        } else if (arg == "--force-effects") {
+            forceEffects = true;
+        } else if (arg == "--allow-var") {
+            allowVar = true;
         } else if (arg == "--ai-errors") {
             aiErrors = true;
         } else if (arg == "--ai-provider" && i + 1 < argc) {
@@ -293,8 +292,8 @@ int main(int argc, char* argv[]) {
     for (const auto& p : libPaths) compiler.addLibPath(p);
     for (const auto& l : linkLibs) compiler.addLinkLib(l);
     for (const auto& o : linkObjs) compiler.addLinkObj(o);
-    compiler.setRequireEffects(requireEffects);
-    if (lenient) compiler.setLenient(true);
+    compiler.setForceEffects(forceEffects);
+    if (allowVar) compiler.setLenient(true);
 
     if (verbose) {
         std::cout << "Compiling: " << sourceFile << "\n";
