@@ -2352,6 +2352,33 @@ std::unique_ptr<ast::Type> FirstParser::parseTypeRhs(const std::string& typeName
         if (current().kind == TokenKind::Identifier && current().lexeme == "break") {
             return parseBreakStmt();
         }
+        // `while` is not a loop keyword — catch it early with a helpful message.
+        if (current().kind == TokenKind::Identifier && current().lexeme == "while") {
+            reportSyntaxError(
+                "'while' is not a loop keyword in First.\n"
+                "  For interactions:   loop { if (!cond) { break; } else {}; body }\n"
+                "  For pure functions: use tail recursion.");
+            // Skip the condition and body block so parsing can continue.
+            advance(); // consume 'while'
+            if (current().kind == TokenKind::LParen) {
+                int depth = 1; advance();
+                while (depth > 0 && current().kind != TokenKind::EndOfFile) {
+                    if (current().kind == TokenKind::LParen) depth++;
+                    else if (current().kind == TokenKind::RParen) depth--;
+                    advance();
+                }
+            }
+            if (current().kind == TokenKind::LBrace) {
+                int depth = 1; advance();
+                while (depth > 0 && current().kind != TokenKind::EndOfFile) {
+                    if (current().kind == TokenKind::LBrace) depth++;
+                    else if (current().kind == TokenKind::RBrace) depth--;
+                    advance();
+                }
+            }
+            if (current().kind == TokenKind::Semicolon) advance();
+            return nullptr;
+        }
         // decreasing(expr) — termination measure annotation for 'total function'
         if (current().kind == TokenKind::Identifier && current().lexeme == "decreasing") {
             SourceLocation loc = current().loc;
