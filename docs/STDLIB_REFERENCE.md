@@ -243,6 +243,15 @@ Arrays are **immutable**. These functions are available in scope (Prelude or bui
 - **deleteAt<T>(a: Array<T>, position: Int) -> Option<Array<T>>**  
   Returns a new array with the element at `position` removed, or `None` if the index is out of range.
 
+**Append** (returns **Array&lt;T&gt;** directly — no `Option` wrapper):
+
+- **arrayAppend<T>(a: Array<T>, value: T) -> Array<T>**  
+  Returns a new array with `value` appended at the end. Equivalent to inserting at position `arrayLength(a)` but without the `Option` wrapper. Example:
+  ```
+  let xs = arrayAppend([1, 2, 3], 4);  // [1, 2, 3, 4]
+  ```
+  Used internally by the `Monad` module combinators to accumulate results.
+
 **Reduce (fold):**
 
 - **reduce<T, U>(a: Array<T>, init: U, f: function(U, T) -> U) -> U**  
@@ -265,6 +274,57 @@ Arrays are **immutable**. These functions are available in scope (Prelude or bui
   Returns a new array with the elements of `a` in reverse order.
 
 **Iteration:** `Array<T>` implements **Iterator&lt;T&gt;** (Prelude), so you can use **`for x in arr { ... }`**.
+
+> **Loop idiom note:** `while` is **not** a loop keyword in First — it parses as a plain function call followed by a block and executes the body exactly once. For indefinite loops in `interaction` bodies use `loop { if (cond) { break; } else {}; body }`. For pure `function` bodies use tail recursion.
+
+---
+
+## Monad module (`import * "Monad"`)
+
+The `Monad` module provides higher-order traversal and sequencing combinators for `Option<T>` and `Result<T,E>`. All functions are implemented via tail recursion (no `while` or `loop`).
+
+**Option combinators:**
+
+- **sequenceOption<T>(opts: Array<Option<T>>) -> Option<Array<T>>**  
+  Runs every element; returns `Some` of collected values if all are `Some`, or `None` on the first `None`.
+
+- **mapMOption<A, B>(xs: Array<A>, f: function(A) -> Option<B>) -> Option<Array<B>>**  
+  Applies `f` to each element, collecting results. Short-circuits and returns `None` on the first `None` from `f`.
+
+- **forMOption<A, B>(f: function(A) -> Option<B>, xs: Array<A>) -> Option<Array<B>>**  
+  `mapMOption` with arguments flipped — convenient for inline lambda style.
+
+- **replicateMOption<T>(n: Int, opt: Option<T>) -> Option<Array<T>>**  
+  Runs `opt` `n` times, collecting the value each time. Returns `None` immediately if `opt` is `None`.
+
+- **whenOption(cond: Bool, opt: Option<Unit>) -> Option<Unit>**  
+  Returns `opt` when `cond` is true, otherwise `Some(())`.
+
+- **unlessOption(cond: Bool, opt: Option<Unit>) -> Option<Unit>**  
+  Returns `opt` when `cond` is false, otherwise `Some(())`.
+
+**Result combinators:**
+
+- **sequenceResult<T, E>(rs: Array<Result<T, E>>) -> Result<Array<T>, E>**  
+  Collects all `Ok` values into an array, or returns the first `Err`.
+
+- **mapMResult<A, B, E>(xs: Array<A>, f: function(A) -> Result<B, E>) -> Result<Array<B>, E>**  
+  Applies `f` to each element. Short-circuits on the first `Err`.
+
+- **forMResult<A, B, E>(f: function(A) -> Result<B, E>, xs: Array<A>) -> Result<Array<B>, E>**  
+  `mapMResult` with arguments flipped.
+
+**Example:**
+```
+import * "Monad";
+
+// Map a fallible parse over an array; short-circuits on bad input
+let results = mapMOption(["1", "2", "3"], function(s: String) -> Option<Int> {
+    let n = strToInt(s);
+    return if (n == 0 && s != "0") { None() } else { Some(n) };
+});
+// results : Option<Array<Int>>
+```
 
 ---
 

@@ -1,7 +1,7 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-23 (v0.7.2 — IR bug fixes: `Result >>= ` LLVM type, lambda param scope, effect op shadowing; VSCode extension v0.2.0 with dynamic LSP symbol index)  
-**Test suite:** passing (351/351 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
+**Last updated:** 2026-12-26 (v0.7.2 — IR bug fixes: `evaluateMatch` double-terminator, `arrayAppend` type confusion, `evaluateArrayIndex` null-elementType; `Monad` module fully working; `Monad.first` rewritten to tail recursion)  
+**Test suite:** passing (793/793 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.7.2 (LLVM backend)  
 **Package manager:** `fir` v0.5.7
 
@@ -21,7 +21,7 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `return` statement | ✅ | Ch 2 | `return_stmt` |
 | `if`/`else` expression (value-producing) | ✅ | Ch 5 | `if_expression` |
 | `for`-`in` loop over range/array | ✅ | Ch 5 | test-suite/for-in/ |
-| `loop { ... break; }` infinite loop with break | ✅ | — (undocumented) | `loop_break` |
+| `loop { ... break; }` infinite loop with break | ✅ | Ch 5 (gap — see below) | `loop_break` |
 | Range expressions `a..b`, `a..=b`, `a,b..c` | ✅ | Ch 5 | — |
 | `match` expression with patterns | ✅ | Ch 6 | `match_option` |
 | Record types `{ field: Type, ... }` | ✅ | Ch 6 | `type_record` |
@@ -63,6 +63,7 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | Comparison operators `== != < <= > >=` | ✅ | Ch 4 | `comparison_same_type` |
 | Logical operators `&& \|\| !` | ✅ | Ch 4 | `logical_ops` |
 | Monadic operators `>>= >> <$> <*>` in functions and interactions | ✅ | App C | — |
+| `import * "Monad"` — `sequenceOption`, `mapMOption`, `forMOption`, `replicateMOption`, `whenOption`, `unlessOption`, `sequenceResult`, `mapMResult`, `forMResult` | ✅ | Ch 15 | `compliance_mapm_option_compiles` |
 | `>>` defers RHS in a thunk (correct sequencing, no eager evaluation bug) | ✅ | App C | — |
 | `bind`/`fmap`/`apply` free functions for `Option<T>` in Prelude | ✅ | App C | — |
 | `bind`/`fmap`/`apply` overloads for `Result<T,E>` — `>>=` / `<$>` / `<*>` work for Result | ✅ | App C | — |
@@ -259,7 +260,8 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `Void` | ✅ | — | Empty type |
 | `Classical` | ✅ | Ch 24 | `funext`, `propext`, `classical_em`, `classical_choice`, `double_neg_elim` |
 | `DPair` | ✅ | Ch 12 | Dependent pair Sigma type |
-| `Array` | ✅ | Ch 10 | arrayLength, insertAt, filter, reduce |
+| `Array` | ✅ | Ch 10 | arrayLength, arrayAppend, insertAt, deleteAt, filter, reduce, map, reverse |
+| `Monad` | ✅ | Ch 15 | sequenceOption, mapMOption, forMOption, replicateMOption, whenOption, unlessOption, sequenceResult, mapMResult, forMResult |
 | `Math` | ✅ | Ch 11 | sqrt, sin, cos, exp, log, abs, floor, ceil |
 | `Date` | ✅ | Ch 11 | Date type, now, year/month/day accessors |
 | `Strings` | ✅ | — | strLength, strSlice, strConcat, strUpper, etc |
@@ -396,7 +398,7 @@ Tested end-to-end in `github.com/akkeshavan/packages-tests` (macOS + Docker Linu
 |-------|----------|----------|--------|
 | Ch 7 user-defined List uses `null` sentinel; stdlib List uses `Nil` | Low | chapter-07 | Noted (intentional for educational chapter) |
 | `--eval` and `--check` flags not documented in book | Low | main.cpp | Undocumented; not critical |
-| `loop { break; }` not documented (book has `for-in` only) | Medium | — | No chapter covers it |
+| `loop { break; }` not in Ch 5 (book has `for-in` only); **`while` is NOT a loop — parses as a fn call, runs once** | Medium | Ch 5 | Needs a dedicated section in Ch 5 |
 | `let mut` syntax not documented (book uses `var`) | Low | — | Both work; book uses `var` |
 | Generic type class auto-resolution inside `by { }` tactic blocks | Medium | ch 22 | Compiler in progress |
 | Cross-module macros (imported macros from other modules) | Medium | macro_expander | Planned |
