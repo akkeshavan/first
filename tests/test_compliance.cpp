@@ -108,3 +108,55 @@ interaction main() -> Unit {
     ASSERT(!ok || compiler.getErrorReporter().hasErrors(),
            "Undefined function should be reported");
 }
+
+TEST(compliance_mapm_option_compiles) {
+    // Verify that mapMOption and arrayAppend generate valid IR for concrete instantiations.
+    static const char* src = R"(
+import * "Prelude";
+import * "Monad";
+
+interaction main() -> Unit {
+    let r1 = mapMOption([], function(x: Int) -> Option<Int> { return Some(x); });
+    let r2 = mapMOption([1, 2, 3], function(x: Int) -> Option<Int> { return Some(x * 2); });
+    let r3 = mapMOption([1, 0, 3], function(x: Int) -> Option<Int> {
+        return if (x == 0) { None() } else { Some(x * 10) };
+    });
+    return;
+}
+)";
+    // Find the lib/ directory (try common locations relative to the test binary's cwd).
+    static const char* libCandidates[] = {
+        "lib", "../lib", "../../lib", nullptr
+    };
+    std::string libDir;
+    for (const char** c = libCandidates; *c; ++c) {
+        std::ifstream probe(std::string(*c) + "/Prelude.first");
+        if (probe.good()) { libDir = *c; break; }
+    }
+    if (libDir.empty()) return; // skip if stdlib not found
+
+    const char* tmpDir = std::getenv("TMPDIR");
+    if (!tmpDir) tmpDir = "/tmp";
+    std::string path = std::string(tmpDir) + "/first_compliance_mapm.first";
+    std::ofstream f(path);
+    if (!f.good()) return;
+    f << src;
+    f.close();
+
+    first::Compiler compiler;
+    compiler.addLibPath(libDir);
+    bool ok = compiler.compileToIR(path);
+    std::remove(path.c_str());
+    if (!ok || compiler.getErrorReporter().hasErrors()) {
+        compiler.getErrorReporter().printErrors();
+    }
+    ASSERT(ok && !compiler.getErrorReporter().hasErrors(),
+           "mapMOption with arrayAppend should compile to valid IR");
+    llvm::Module* m = compiler.getIRModule();
+    ASSERT(m != nullptr, "IR module should be produced");
+    if (m) {
+        ASSERT(m->getFunction("mapMOptionGo_Int_Int") != nullptr ||
+               m->getFunction("mapMOption_Int_Int") != nullptr,
+               "mapMOption_Int_Int or mapMOptionGo_Int_Int should be in IR");
+    }
+}

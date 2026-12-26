@@ -188,6 +188,7 @@ extern void test_compliance_hello_full_pipeline();
 extern void test_compliance_simple_first_compiles();
 extern void test_compliance_semantic_restriction_pure_io();
 extern void test_compliance_error_messages_undefined_function();
+extern void test_compliance_mapm_option_compiles();
 extern void test_test_suite_parser_and_typecheck();
 extern void test_effect_rows_all();
 extern void test_effect_theorems_all();
@@ -231,6 +232,10 @@ static bool run_single_test(const char* name) {
     }
     if (std::strcmp(name, "compliance_error_messages_undefined_function") == 0) {
         test_compliance_error_messages_undefined_function();
+        return true;
+    }
+    if (std::strcmp(name, "compliance_mapm_option_compiles") == 0) {
+        test_compliance_mapm_option_compiles();
         return true;
     }
     if (std::strcmp(name, "test_suite_parser_and_typecheck") == 0) {
@@ -443,6 +448,7 @@ void run_all_tests() {
     test_compliance_simple_first_compiles();
     test_compliance_semantic_restriction_pure_io();
     test_compliance_error_messages_undefined_function();
+    test_compliance_mapm_option_compiles();
 
     std::cout << "Testing test-suite (parser + typecheck)...\n";
     test_test_suite_parser_and_typecheck();
