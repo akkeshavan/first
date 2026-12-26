@@ -3552,6 +3552,86 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
         }
         return builder_->CreateBitCast(structPtr, i8ptr, "option_some_val");
     };
+    // arrayAppend(arr, v) → Array<T>: append v to arr, returning the new array.
+    // Uses first_array_insert_at with pos = current length. Returns raw pointer (not Option).
+    if (funcName == "arrayAppend" && args.size() == 2) {
+        llvm::Type* elemLlvm = nullptr;
+        {
+            const auto& inf = expr->getInferredTypeArgs();
+            if (!inf.empty() && inf[0]) {
+                ast::Type* et = inf[0].get();
+                std::unique_ptr<ast::Type> sub;
+                if (currentTypeSubst_) {
+                    sub = substituteType(et, *currentTypeSubst_);
+                    if (sub) et = sub.get();
+                }
+                elemLlvm = convertType(et);
+            }
+        }
+        if (!elemLlvm) {
+            llvm::Value* arrV = args[0];
+            auto metaIt = arrayMetadata_.find(arrV);
+            if (metaIt == arrayMetadata_.end())
+                if (auto* li = llvm::dyn_cast<llvm::LoadInst>(arrV))
+                    metaIt = arrayMetadata_.find(li->getPointerOperand());
+            if (metaIt != arrayMetadata_.end() && metaIt->second.elementType)
+                elemLlvm = metaIt->second.elementType;
+        }
+        if (!elemLlvm) elemLlvm = args[1]->getType();
+        if (!elemLlvm) return nullptr;
+        uint64_t elemSize = DL.getTypeAllocSize(elemLlvm);
+        llvm::Value* arrPtr = args[0];
+        llvm::Value* lenVal = nullptr;
+        {
+            auto metaIt = arrayMetadata_.find(arrPtr);
+            if (metaIt == arrayMetadata_.end())
+                if (auto* li = llvm::dyn_cast<llvm::LoadInst>(arrPtr))
+                    metaIt = arrayMetadata_.find(li->getPointerOperand());
+            if (metaIt != arrayMetadata_.end()) {
+                const ArrayMetadata& meta = metaIt->second;
+                if (meta.lengthAlloca)
+                    lenVal = builder_->CreateLoad(i64, meta.lengthAlloca, "arrlen");
+                else if (meta.size > 0 || meta.alloca)
+                    lenVal = builder_->getInt64(static_cast<int64_t>(meta.size));
+            }
+        }
+        if (!lenVal) {
+            llvm::Function* flen = module_->getFunction("first_array_length");
+            if (!flen) flen = llvm::Function::Create(
+                llvm::FunctionType::get(i64, {i8ptr, i64}, false),
+                llvm::Function::ExternalLinkage, "first_array_length", module_.get());
+            lenVal = builder_->CreateCall(flen, {arrPtr, builder_->getInt64(0)}, "arrlen");
+        }
+        llvm::AllocaInst* valueSlot = builder_->CreateAlloca(elemLlvm, nullptr, "append_value");
+        llvm::Value* elemToStore = args[1];
+        if (args[1]->getType() != elemLlvm) {
+            if (args[1]->getType()->isPointerTy() && elemLlvm->isIntegerTy(64)) {
+                // Integer values are packed into ptr-typed words in ADT payloads; extract via PtrToInt.
+                elemToStore = builder_->CreatePtrToInt(args[1], elemLlvm, "elem_as_int");
+            } else if (args[1]->getType()->isIntegerTy(64) && elemLlvm->isPointerTy()) {
+                elemToStore = builder_->CreateIntToPtr(args[1], elemLlvm, "elem_as_ptr");
+            }
+        }
+        builder_->CreateStore(elemToStore, valueSlot);
+        llvm::Function* fn = module_->getFunction("first_array_insert_at");
+        if (!fn) fn = llvm::Function::Create(
+            llvm::FunctionType::get(i8ptr, {i8ptr, i64, i64, i8ptr, i64}, false),
+            llvm::Function::ExternalLinkage, "first_array_insert_at", module_.get());
+        llvm::Value* newArr = builder_->CreateCall(fn, {
+            arrPtr, lenVal, lenVal,
+            builder_->CreateBitCast(valueSlot, i8ptr, "valueptr"),
+            builder_->getInt64(static_cast<int64_t>(elemSize))
+        }, "append_result");
+        ArrayMetadata outMeta;
+        outMeta.elementType = elemLlvm;
+        outMeta.size = 0;
+        outMeta.alloca = nullptr;
+        outMeta.lengthAlloca = builder_->CreateAlloca(i64, nullptr, "append_len");
+        llvm::Value* newLen = builder_->CreateAdd(lenVal, builder_->getInt64(1), "newlen");
+        builder_->CreateStore(newLen, outMeta.lengthAlloca);
+        arrayMetadata_[newArr] = outMeta;
+        return newArr;
+    }
     if (funcName == "insertAt" && args.size() == 3) {
         // Derive element LLVM type. inferredTypeArgs is set by type checker only when the
         // call site was type-checked (not for functions in imported modules). Fall back to
@@ -5438,38 +5518,49 @@ llvm::Value* IRGenerator::evaluateMatch(ast::MatchExpr* expr) {
         if (!caseResult) {
             return nullptr;
         }
-        caseResults.push_back(caseResult);
-        // Use actual insert block (e.g. inner merge of ||) so PHI predecessors match
-        resultBlocks.push_back(builder_->GetInsertBlock());
-        builder_->CreateBr(mergeBB);
-    }
-    
-    // Determine result type: use first case, or unify Int | null (i64 + null ptr) as i64
-    if (caseResults.empty() || !caseResults[0]) {
-        errorReporter_.error(
-            expr->getLocation(),
-            "Match expression: failed to generate case results"
-        );
-        return nullptr;
-    }
-    llvm::Type* resultType = caseResults[0]->getType();
-    // If the first case is i64 but other cases produce a real (non-null) pointer,
-    // prefer ptr — this handles Result<T,E> bind where Ok arm returns a closure result.
-    if (resultType->isIntegerTy(64)) {
-        for (llvm::Value* v : caseResults) {
-            if (v && v->getType()->isPointerTy() && !llvm::isa<llvm::ConstantPointerNull>(v)) {
-                resultType = llvm::PointerType::get(context_, 0);
-                break;
-            }
+        // Only branch to merge / contribute to PHI if the arm didn't already terminate
+        // (e.g. via a `return` statement inside the arm body). Branching after a terminator
+        // creates invalid LLVM IR ("terminator found in the middle of a basic block").
+        llvm::BasicBlock* exitBB = builder_->GetInsertBlock();
+        if (!bbHasTerminator(exitBB)) {
+            caseResults.push_back(caseResult);
+            // Use actual insert block (e.g. inner merge of ||) so PHI predecessors match
+            resultBlocks.push_back(exitBB);
+            builder_->CreateBr(mergeBB);
         }
     }
-    bool hasI64 = false, hasNullPtr = false;
-    for (llvm::Value* v : caseResults) {
-        if (v->getType()->isIntegerTy(64)) hasI64 = true;
-        if (v->getType()->isPointerTy() && llvm::isa<llvm::ConstantPointerNull>(v)) hasNullPtr = true;
+
+    // Determine result type from the arms that actually flow to the merge block.
+    // If all arms terminated early (all returned), default to i64 (unit) so the
+    // PHI node is still valid — the merge block is still reachable from defaultBB.
+    llvm::Type* resultType = llvm::Type::getInt64Ty(context_);
+    if (!caseResults.empty()) {
+        if (!caseResults[0]) {
+            errorReporter_.error(
+                expr->getLocation(),
+                "Match expression: failed to generate case results"
+            );
+            return nullptr;
+        }
+        resultType = caseResults[0]->getType();
+        // If the first case is i64 but other cases produce a real (non-null) pointer,
+        // prefer ptr — this handles Result<T,E> bind where Ok arm returns a closure result.
+        if (resultType->isIntegerTy(64)) {
+            for (llvm::Value* v : caseResults) {
+                if (v && v->getType()->isPointerTy() && !llvm::isa<llvm::ConstantPointerNull>(v)) {
+                    resultType = llvm::PointerType::get(context_, 0);
+                    break;
+                }
+            }
+        }
+        bool hasI64 = false, hasNullPtr = false;
+        for (llvm::Value* v : caseResults) {
+            if (v->getType()->isIntegerTy(64)) hasI64 = true;
+            if (v->getType()->isPointerTy() && llvm::isa<llvm::ConstantPointerNull>(v)) hasNullPtr = true;
+        }
+        if (hasI64 && hasNullPtr)
+            resultType = llvm::Type::getInt64Ty(context_);
     }
-    if (hasI64 && hasNullPtr)
-        resultType = llvm::Type::getInt64Ty(context_);
     // LLVM PHI cannot have void type; use i64 0 for Unit/void match results
     if (resultType->isVoidTy())
         resultType = llvm::Type::getInt64Ty(context_);
@@ -7041,6 +7132,11 @@ llvm::Value* IRGenerator::evaluateArrayIndex(ast::ArrayIndexExpr* expr) {
     
     ArrayMetadata& metadata = it->second;
     llvm::Type* elementType = metadata.elementType;
+    // Guard: null, void, function, or label type cannot be loaded → fall back to i64.
+    if (!elementType || elementType->isVoidTy() || elementType->isFunctionTy() ||
+        elementType->isLabelTy() || elementType->isMetadataTy()) {
+        elementType = llvm::Type::getInt64Ty(context_);
+    }
     size_t arraySize = metadata.size;
     llvm::Value* arrayBase = metadata.alloca
         ? llvm::cast<llvm::Value>(metadata.alloca)

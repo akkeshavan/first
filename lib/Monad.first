@@ -24,16 +24,21 @@ function sequenceOption<T>(opts: Array<Option<T>>) -> Option<Array<T>> {
 // mapM: apply an Option-returning function to each element, collect results.
 // Short-circuits on the first None.
 function mapMOption<A, B>(xs: Array<A>, f: function(A) -> Option<B>) -> Option<Array<B>> {
-  let acc: Array<B> = [];
-  let i = 0;
-  let len = arrayLength(xs);
-  while (i < len) {
+  return mapMOptionGo(xs, f, 0, arrayLength(xs), []);
+}
+
+function mapMOptionGo<A, B>(
+  xs: Array<A>, f: function(A) -> Option<B>,
+  i: Int, len: Int, acc: Array<B>
+) -> Option<Array<B>> {
+  return if (i >= len) {
+    Some(acc)
+  } else {
     match f(xs[i]) {
-      None    => { return None(); },
-      Some(v) => { acc = arrayAppend(acc, v); i = i + 1; }
-    };
+      None    => None(),
+      Some(v) => mapMOptionGo(xs, f, i + 1, len, arrayAppend(acc, v))
+    }
   };
-  return Some(acc);
 }
 
 // forM: mapM with arguments flipped (convenient for inline lambdas).
