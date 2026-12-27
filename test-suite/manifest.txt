@@ -180,6 +180,7 @@ pass typecheck stdlib_io
 pass typecheck http_client
 pass typecheck http_server
 pass typecheck net_tcp
+pass typecheck stdlib_net_refined
 pass typecheck registry_server
 pass typecheck exhaustive_bool
 fail typecheck nonexhaustive_bool
@@ -386,6 +387,8 @@ pass typecheck stdlib_multiple_imports
 pass typecheck stdlib_nat_ops
 pass typecheck stdlib_natlist_ops
 pass typecheck stdlib_os
+pass typecheck stdlib_path
+pass typecheck stdlib_fs
 pass typecheck stdlib_sql_import
 pass typecheck stdlib_strings_full
 pass typecheck stdlib_void_absurd

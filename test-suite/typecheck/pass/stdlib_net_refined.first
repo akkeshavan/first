@@ -1,0 +1,40 @@
+import * "Net"
+import * "Prelude"
+
+interaction tcpConnect(host: String, port: Port) -> Unit {
+  match connectSafe(host, port) {
+    Ok(fd)  => {
+      match sendAll(fd, "hello") {
+        Ok(_)  => println("sent"),
+        Err(e) => println(e),
+      };
+      closeStream(fd);
+    },
+    Err(e) => println(e),
+  };
+}
+
+interaction tcpTimeout(host: String, port: Port, ms: Nat) -> Unit {
+  match connectSafe(host, port) {
+    Ok(fd) => {
+      match setTimeout(fd, ms) {
+        Ok(_)  => println("timeout set"),
+        Err(e) => println(e),
+      };
+      closeStream(fd);
+    },
+    Err(e) => println(e),
+  };
+}
+
+interaction udpEcho(host: String, port: Port, msg: String) -> Unit {
+  match udpBind("0.0.0.0", port) {
+    Ok(sock) => {
+      match udpSend(sock, host, port, msg) {
+        Ok(_)  => println("sent"),
+        Err(e) => println(e),
+      };
+    },
+    Err(e) => println(e),
+  };
+}

@@ -1,0 +1,47 @@
+import * "FS"
+import * "Prelude"
+
+interaction checkMeta(path: String) -> Unit {
+  match statFile(path) {
+    Ok(fi) => {
+      let sz: Nat        = fileInfoSize(fi);
+      let perm: UnixMode = fileInfoPermissions(fi);
+      let mtime: Nat     = fileInfoModifiedAt(fi);
+      let atime: Nat     = fileInfoAccessedAt(fi);
+      let isf: Bool      = fileInfoIsFile(fi);
+      let isd: Bool      = fileInfoIsDir(fi);
+      println(intToString(sz));
+    },
+    Err(e) => println(e),
+  };
+}
+
+interaction mkAndRemove(path: String) -> Unit {
+  match makeDir(path) {
+    Ok(_)  => println("created"),
+    Err(e) => println(e),
+  };
+  match removeDir(path) {
+    Ok(_)  => println("removed"),
+    Err(e) => println(e),
+  };
+}
+
+interaction truncate(path: String, sz: Nat) -> Unit {
+  match truncateFile(path, sz) {
+    Ok(_)  => println("ok"),
+    Err(e) => println(e),
+  };
+}
+
+interaction changePerms(path: String, mode: UnixMode) -> Unit {
+  match setPermissions(path, mode) {
+    Ok(_)  => println("ok"),
+    Err(e) => println(e),
+  };
+}
+
+interaction walk(path: String, maxDepth: Nat) -> Unit {
+  let entries = walkDirMaxDepth(path, maxDepth);
+  println(intToString(arrayLength(entries)));
+}

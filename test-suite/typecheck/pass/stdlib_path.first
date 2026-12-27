@@ -1,0 +1,22 @@
+import * "Path"
+import * "Prelude"
+
+function parts(p: String) -> String {
+  let b = basename(p);
+  let d = dirname(p);
+  let e = extension(p);
+  let s = stem(p);
+  return b;
+}
+
+function joined(segs: Array<String>) -> String {
+  return pathJoin(segs);
+}
+
+function normed(p: String) -> String {
+  return pathNormalize(p);
+}
+
+function absCheck(p: String) -> Bool {
+  return isAbsolute(p);
+}
