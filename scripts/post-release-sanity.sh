@@ -227,19 +227,102 @@ FIRST
     fail "hello world compile error: $(head -2 "$WORK/err")"
   fi
 
-  # Compile a function with generics + stdlib import
-  local stdlib_src="$WORK/stdlib_smoke.first"
-  cat > "$stdlib_src" <<'FIRST'
-import * "Math"
-function hyp(a: Float, b: Float) -> Float {
-  return sqrt(a * a + b * b);
+  # Stdlib import smoke tests — compile-only (no main needed), one per module.
+  # Each test imports a module and exercises its key types/functions so that
+  # a missing .first file or broken refined type is caught immediately.
+  local -A stdlib_smoke_cases
+  stdlib_smoke_cases["Math"]='import * "Math"
+function hyp(a: Float, b: Float) -> Float { return sqrt(a * a + b * b); }'
+
+  stdlib_smoke_cases["Path"]='import * "Path"
+import * "Prelude"
+function demo(p: String) -> String {
+  let b = basename(p);
+  let j = pathJoin(["a", "b"]);
+  let n = pathNormalize("/a/b/../c");
+  let _ = isAbsolute(p);
+  return b;
+}'
+
+  stdlib_smoke_cases["FS"]='import * "FS"
+import * "Prelude"
+interaction checkFile(path: String) -> Unit {
+  match statFile(path) {
+    Ok(fi) => {
+      let sz: Nat        = fileInfoSize(fi);
+      let perm: UnixMode = fileInfoPermissions(fi);
+      let mtime: Nat     = fileInfoModifiedAt(fi);
+      println(intToString(sz));
+    },
+    Err(e) => println(e),
+  };
 }
-FIRST
-  if FIRST_LIB_PATH="$lib_dir" "$firstc" "$stdlib_src" -o "$WORK/stdlib_smoke.o" 2>"$WORK/err"; then
-    pass "stdlib import (Math) compiles"
-  else
-    fail "stdlib import failed: $(head -1 "$WORK/err")"
-  fi
+interaction walkDepth(path: String, n: Nat) -> Unit {
+  let entries = walkDirMaxDepth(path, n);
+  println(intToString(arrayLength(entries)));
+}
+interaction perms(path: String, mode: UnixMode) -> Unit {
+  match setPermissions(path, mode) {
+    Ok(_)  => println("ok"),
+    Err(e) => println(e),
+  };
+}'
+
+  stdlib_smoke_cases["Net"]='import * "Net"
+import * "Prelude"
+interaction tcpSafe(host: String, port: Port) -> Unit {
+  match connectSafe(host, port) {
+    Ok(fd) => {
+      match setTimeout(fd, 5000) {
+        Ok(_)  => closeStream(fd),
+        Err(e) => println(e),
+      };
+    },
+    Err(e) => println(e),
+  };
+}
+interaction udpEcho(host: String, port: Port, msg: String) -> Unit {
+  match udpBind("0.0.0.0", port) {
+    Ok(sock) => {
+      match udpSend(sock, host, port, msg) {
+        Ok(_)  => println("sent"),
+        Err(e) => println(e),
+      };
+    },
+    Err(e) => println(e),
+  };
+}'
+
+  stdlib_smoke_cases["OS"]='import * "OS"
+import * "Prelude"
+interaction showEnv(key: String) -> Unit {
+  match getEnvSafe(key) {
+    Ok(v)  => println(v),
+    Err(e) => println(e),
+  };
+  let args = argv();
+  let home_v = getEnv("HOME");
+  println(home_v);
+}'
+
+  stdlib_smoke_cases["Http"]='import * "Http"
+import * "Prelude"
+interaction fetch(url: String) -> Unit {
+  match getSafe(url) {
+    Ok(resp) => println(respBody(resp)),
+    Err(e)   => println(e),
+  };
+}'
+
+  for mod in Math Path FS Net OS Http; do
+    local sm_src="$WORK/stdlib_smoke_${mod}.first"
+    printf '%s\n' "${stdlib_smoke_cases[$mod]}" > "$sm_src"
+    if FIRST_LIB_PATH="$lib_dir" "$firstc" "$sm_src" -o "$WORK/stdlib_smoke_${mod}.o" 2>"$WORK/err_${mod}"; then
+      pass "stdlib import ($mod) compiles"
+    else
+      fail "stdlib import ($mod) failed: $(head -1 "$WORK/err_${mod}")"
+    fi
+  done
 
   # ── 3. first-examples ─────────────────────────────────────────────────────
   if [[ $RUN_EXAMPLES -eq 1 ]]; then
