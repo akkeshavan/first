@@ -265,13 +265,15 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `Math` | ✅ | Ch 11 | sqrt, sin, cos, exp, log, abs, floor, ceil |
 | `Date` | ✅ | Ch 11 | Date type, now, year/month/day accessors |
 | `Strings` | ✅ | — | strLength, strSlice, strConcat, strUpper, etc |
-| `IO` | ✅ | — | readLine, readFile, writeFile |
+| `IO` | ✅ | — | readLine, readFile, writeFile; safe variants readFileSafe/writeFileSafe/appendFileSafe/deleteFileSafe/listDirSafe returning Result<T,String> |
 | `Stdio` | ✅ | — | print, println (re-exported by Prelude) |
-| `OS` | ✅ | — | getEnv, argv |
+| `OS` | ✅ | — | getEnv/getEnvSafe, setEnv, unsetEnv, homeDir, argv, exitProgram |
+| `Path` | ✅ | Appendix I | Pure path string ops: basename, dirname, extension, stem, isAbsolute, join, normalize |
+| `FS` | ✅ | Appendix I | Filesystem with safe Result<T,String> wrappers: getCwd/setCwd, makeDir, removeDir/removeDirAll, walkDir/walkDirMaxDepth, renameFile, copyFile, createSymlink/readSymlink, truncateFile, realPath, statFile/lstatFile with FileInfo opaque handle, isReadable/isWritable/isExecutable, setPermissions, createTempFile/createTempDir, globPaths |
 | `Json` | ✅ | App F | JSON ADT, parse, stringify |
-| `Http` | ✅ | App E | HTTP client |
+| `Http` | ✅ | App E | HTTP client: get/post/put/deleteReq/patch, getSafe/postSafe, response accessors, respHeader |
 | `HttpServer` | ✅ | App E | HTTP server interactions |
-| `Net` | ✅ | App E | TCP channels |
+| `Net` | ✅ | App E | TCP channels, safe wrappers, UDP, DNS resolution, socket options |
 | `HashMap` | ✅ | — | HashMap<K,V>, get/set/delete |
 | `NatList` | ✅ | — | Nat-specific list utils |
 | `Finset` (finite Int sets: ISEmpty/ISCons) | ✅ | — | `lib_finset` |
