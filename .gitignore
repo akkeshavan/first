@@ -1,3 +1,6 @@
+# Temporary scratch directory
+tmp/
+
 # Build directories
 build/
 build-asan/
