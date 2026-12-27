@@ -1650,14 +1650,20 @@ char* first_base64_decode_str(const char* s) {
 }
 
 // ── OS error ──────────────────────────────────────────────────────────────────
+// Use a plain char[] (trivial type) so thread-local init does not require pthread.
+static constexpr int kOsErrBuf = 256;
 #ifndef _WIN32
-static thread_local std::string g_last_os_error;
-static void set_os_error_from_errno() { g_last_os_error = std::strerror(errno); }
+static thread_local char g_last_os_error[kOsErrBuf] = {};
+static void set_os_error_from_errno() {
+    const char* msg = std::strerror(errno);
+    std::strncpy(g_last_os_error, msg ? msg : "unknown error", kOsErrBuf - 1);
+    g_last_os_error[kOsErrBuf - 1] = '\0';
+}
 #endif
 
 const char* first_last_os_error() {
 #ifndef _WIN32
-    return strdup_heap(g_last_os_error.c_str());
+    return strdup_heap(g_last_os_error);
 #else
     return strdup_heap("not supported on Windows");
 #endif

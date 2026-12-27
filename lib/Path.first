@@ -32,10 +32,10 @@ export interaction isAbsolute(path: String) -> Bool {
   return first_path_is_absolute(path);
 }
 
-export interaction join(parts: Array<String>) -> String {
+export interaction pathJoin(parts: Array<String>) -> String {
   return first_path_join(parts);
 }
 
-export interaction normalize(path: String) -> String {
+export interaction pathNormalize(path: String) -> String {
   return first_path_normalize(path);
 }
