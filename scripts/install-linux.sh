@@ -14,7 +14,7 @@
 set -e
 
 REPO="akkeshavan/first"
-VERSION="${FIRST_VERSION:-0.7.3}"
+VERSION="${FIRST_VERSION:-0.7.4}"
 BASE_URL="https://github.com/${REPO}/releases/download/v${VERSION}"
 
 # Detect architecture
