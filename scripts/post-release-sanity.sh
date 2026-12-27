@@ -228,13 +228,24 @@ FIRST
   fi
 
   # Stdlib import smoke tests — compile-only (no main needed), one per module.
-  # Each test imports a module and exercises its key types/functions so that
-  # a missing .first file or broken refined type is caught immediately.
-  local -A stdlib_smoke_cases
-  stdlib_smoke_cases["Math"]='import * "Math"
+  # Uses a helper to avoid bash 3.2 incompatibility (no local -A / associative arrays).
+  _stdlib_smoke() {
+    local mod="$1" src="$2"
+    local sm_src="$WORK/stdlib_smoke_${mod}.first"
+    printf '%s\n' "$src" > "$sm_src"
+    if FIRST_LIB_PATH="$lib_dir" "$firstc" "$sm_src" -o "$WORK/stdlib_smoke_${mod}.o" 2>"$WORK/err_${mod}"; then
+      pass "stdlib import ($mod) compiles"
+    else
+      fail "stdlib import ($mod) failed: $(head -1 "$WORK/err_${mod}")"
+    fi
+  }
+
+  _stdlib_smoke "Math" \
+'import * "Math"
 function hyp(a: Float, b: Float) -> Float { return sqrt(a * a + b * b); }'
 
-  stdlib_smoke_cases["Path"]='import * "Path"
+  _stdlib_smoke "Path" \
+'import * "Path"
 import * "Prelude"
 function demo(p: String) -> String {
   let b = basename(p);
@@ -244,7 +255,8 @@ function demo(p: String) -> String {
   return b;
 }'
 
-  stdlib_smoke_cases["FS"]='import * "FS"
+  _stdlib_smoke "FS" \
+'import * "FS"
 import * "Prelude"
 interaction checkFile(path: String) -> Unit {
   match statFile(path) {
@@ -268,7 +280,8 @@ interaction perms(path: String, mode: UnixMode) -> Unit {
   };
 }'
 
-  stdlib_smoke_cases["Net"]='import * "Net"
+  _stdlib_smoke "Net" \
+'import * "Net"
 import * "Prelude"
 interaction tcpSafe(host: String, port: Port) -> Unit {
   match connectSafe(host, port) {
@@ -293,19 +306,21 @@ interaction udpEcho(host: String, port: Port, msg: String) -> Unit {
   };
 }'
 
-  stdlib_smoke_cases["OS"]='import * "OS"
+  _stdlib_smoke "OS" \
+'import * "OS"
 import * "Prelude"
 interaction showEnv(key: String) -> Unit {
   match getEnvSafe(key) {
     Ok(v)  => println(v),
     Err(e) => println(e),
   };
-  let args = argv();
+  let args = getArgs();
   let home_v = getEnv("HOME");
   println(home_v);
 }'
 
-  stdlib_smoke_cases["Http"]='import * "Http"
+  _stdlib_smoke "Http" \
+'import * "Http"
 import * "Prelude"
 interaction fetch(url: String) -> Unit {
   match getSafe(url) {
@@ -313,16 +328,6 @@ interaction fetch(url: String) -> Unit {
     Err(e)   => println(e),
   };
 }'
-
-  for mod in Math Path FS Net OS Http; do
-    local sm_src="$WORK/stdlib_smoke_${mod}.first"
-    printf '%s\n' "${stdlib_smoke_cases[$mod]}" > "$sm_src"
-    if FIRST_LIB_PATH="$lib_dir" "$firstc" "$sm_src" -o "$WORK/stdlib_smoke_${mod}.o" 2>"$WORK/err_${mod}"; then
-      pass "stdlib import ($mod) compiles"
-    else
-      fail "stdlib import ($mod) failed: $(head -1 "$WORK/err_${mod}")"
-    fi
-  done
 
   # ── 3. first-examples ─────────────────────────────────────────────────────
   if [[ $RUN_EXAMPLES -eq 1 ]]; then
