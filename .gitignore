@@ -2,6 +2,7 @@
 tmp/
 
 # Build directories
+build-release-*/
 build/
 build-asan/
 build-gc/
