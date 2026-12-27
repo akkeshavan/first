@@ -39,8 +39,9 @@ static constexpr int64_t kFirstArrayMagic = 0x4652535441525259LL; // "FRSTARRY"
 // Ensure no null type is ever passed to StructType::get (avoids backend crashes in ConstantHoisting/getTypeAtIndex).
 static llvm::StructType* createStructTypeSafe(llvm::LLVMContext& ctx, std::vector<llvm::Type*> types) {
     llvm::Type* fallback = llvm::Type::getInt8Ty(ctx);
-    for (auto& t : types)
-        if (!t) t = fallback;
+    for (auto& t : types) {
+        if (!t || t->isVoidTy()) t = fallback;  // void is not a valid struct member
+    }
     return llvm::StructType::get(ctx, types);
 }
 
@@ -2947,6 +2948,14 @@ llvm::Value* IRGenerator::evaluateCallWithValues(const std::string& funcName,
         if (n == "getArgs") return {"first_get_args", llvm::FunctionType::get(i8ptr, {}, false)};
         if (n == "getEnv") return {"first_get_env", llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
         if (n == "exitProgram") return {"first_exit", llvm::FunctionType::get(voidTy, {i64}, false)};
+        // Path module (bodyless export function pattern)
+        if (n == "basename")   return {"first_path_basename",  llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "dirname")    return {"first_path_dirname",   llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "extension")  return {"first_path_extension", llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "stem")       return {"first_path_stem",      llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "isAbsolute") return {"first_path_is_absolute", llvm::FunctionType::get(i64, {i8ptr}, false)};
+        if (n == "join")       return {"first_path_join",      llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
+        if (n == "normalize")  return {"first_path_normalize", llvm::FunctionType::get(i8ptr, {i8ptr}, false)};
         if (n == "socketConnect") return {"first_socket_connect", llvm::FunctionType::get(i64, {i8ptr, i64}, false)};
         if (n == "socketSend") return {"first_socket_send", llvm::FunctionType::get(i64, {i64, i8ptr}, false)};
         if (n == "socketRecv") return {"first_socket_recv_str", llvm::FunctionType::get(i8ptr, {i64}, false)};
@@ -3272,6 +3281,7 @@ llvm::Value* IRGenerator::evaluateFunctionCall(ast::FunctionCallExpr* expr, bool
             llvm::Value* payloadPtr = builder_->CreateStructGEP(fullType, structPtr, 1, "payloadptr");
             for (size_t i = 0; i < args.size(); ++i) {
                 llvm::Value* toStore = args[i];
+                if (!toStore || toStore->getType()->isVoidTy()) continue;  // Unit payload: nothing to store
                 llvm::Value* fieldPtr = builder_->CreateStructGEP(payloadStructType, payloadPtr, static_cast<unsigned>(i), "fieldptr");
                 builder_->CreateAlignedStore(toStore, fieldPtr, llvm::Align(8));
             }
@@ -6361,7 +6371,7 @@ void IRGenerator::bindPatternVariables(ast::Pattern* pattern, llvm::Value* value
                         scalarTy = llvm::PointerType::get(context_, 0);
                     }
                 }
-                if (scalarTy) {
+                if (scalarTy && !scalarTy->isVoidTy()) {
                     llvm::StructType* singleFieldTy = createStructTypeSafe(context_, std::vector<llvm::Type*>{scalarTy});
                     llvm::Value* structPtr = builder_->CreateBitCast(payloadPtr, llvm::PointerType::get(context_, 0), "scalarstructptr");
                     llvm::Value* fieldPtr = builder_->CreateStructGEP(singleFieldTy, structPtr, 0, "scalarfieldptr");

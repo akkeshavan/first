@@ -7,6 +7,8 @@ import * "Prelude";
 // HttpHandle is an opaque response handle (internally a C pointer cast to Int).
 type HttpHandle = Int;
 
+// ── Existing request functions ─────────────────────────────────────────────────
+
 export interaction get(url: String) -> HttpHandle {
   return httpRequest("GET", url, "{}", "{}", "{}", "");
 }
@@ -19,6 +21,8 @@ export interaction post(url: String, body: String, contentType: String) -> HttpH
 export interaction request(method: String, url: String, body: String) -> HttpHandle {
   return httpRequest(method, url, "{}", "{}", "{}", body);
 }
+
+// ── Existing response accessors ────────────────────────────────────────────────
 
 export function respStatus(h: HttpHandle) -> Int {
   return httpRespStatus(h);
@@ -35,4 +39,51 @@ export function respHeadersJson(h: HttpHandle) -> String {
 export function ok(h: HttpHandle) -> Bool {
   let s = httpRespStatus(h);
   return s >= 200 && s < 300;
+}
+
+// ── New request methods ────────────────────────────────────────────────────────
+
+export interaction put(url: String, body: String, contentType: String) -> HttpHandle {
+  let headers = "{\"Content-Type\":\"" + contentType + "\"}";
+  return httpRequest("PUT", url, "{}", "{}", headers, body);
+}
+
+export interaction deleteReq(url: String) -> HttpHandle {
+  return httpRequest("DELETE", url, "{}", "{}", "{}", "");
+}
+
+export interaction patch(url: String, body: String, contentType: String) -> HttpHandle {
+  let headers = "{\"Content-Type\":\"" + contentType + "\"}";
+  return httpRequest("PATCH", url, "{}", "{}", headers, body);
+}
+
+// ── Safe variants (return Result) ─────────────────────────────────────────────
+
+export interaction getSafe(url: String) -> Result<HttpHandle, String> {
+  let h = httpRequest("GET", url, "{}", "{}", "{}", "");
+  let s = httpRespStatus(h);
+  if (s >= 200 && s < 300) {
+    return Ok(h);
+  } else {
+    return Err("HTTP GET failed");
+  };
+}
+
+export interaction postSafe(url: String, body: String, contentType: String) -> Result<HttpHandle, String> {
+  let headers = "{\"Content-Type\":\"" + contentType + "\"}";
+  let h = httpRequest("POST", url, "{}", "{}", headers, body);
+  let s = httpRespStatus(h);
+  if (s >= 200 && s < 300) {
+    return Ok(h);
+  } else {
+    return Err("HTTP POST failed");
+  };
+}
+
+// ── Header lookup ──────────────────────────────────────────────────────────────
+
+extern interaction first_http_resp_header(h: HttpHandle, name: String) -> String;
+
+export interaction respHeader(h: HttpHandle, name: String) -> String {
+  return first_http_resp_header(h, name);
 }

@@ -1,9 +1,15 @@
 // OS module: command-line args, environment variables, process control.
 module OS;
 
+import * "Prelude";
+
 extern interaction first_exit(code: Int) -> Unit;
 extern interaction first_get_args() -> Array<String>;
 extern interaction first_get_env(key: String) -> String;
+extern interaction first_set_env(key: String, val: String) -> Bool;
+extern interaction first_unset_env(key: String) -> Bool;
+extern interaction first_home_dir() -> String;
+extern interaction first_last_os_error() -> String;
 
 export interaction exitProgram(code: Int) -> Unit {
     first_exit(code);
@@ -15,4 +21,38 @@ export interaction getArgs() -> Array<String> {
 
 export interaction getEnv(key: String) -> String {
     return first_get_env(key);
+}
+
+export interaction getEnvSafe(key: String) -> Result<String, String> {
+    let r = first_get_env(key);
+    if (strLength(r) == 0) {
+        return Err("environment variable not found: " + key);
+    } else {
+        return Ok(r);
+    };
+}
+
+export interaction setEnv(key: String, val: String) -> Result<Unit, String> {
+    if (first_set_env(key, val)) {
+        return Ok(());
+    } else {
+        return Err(first_last_os_error());
+    };
+}
+
+export interaction unsetEnv(key: String) -> Result<Unit, String> {
+    if (first_unset_env(key)) {
+        return Ok(());
+    } else {
+        return Err(first_last_os_error());
+    };
+}
+
+export interaction homeDir() -> Result<String, String> {
+    let r = first_home_dir();
+    if (strLength(r) == 0) {
+        return Err("HOME not set");
+    } else {
+        return Ok(r);
+    };
 }

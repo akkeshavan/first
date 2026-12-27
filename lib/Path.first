@@ -1,0 +1,41 @@
+module Path;
+
+import * "Prelude";
+
+// Raw C bindings
+extern interaction first_path_basename(path: String) -> String;
+extern interaction first_path_dirname(path: String) -> String;
+extern interaction first_path_extension(path: String) -> String;
+extern interaction first_path_stem(path: String) -> String;
+extern interaction first_path_is_absolute(path: String) -> Bool;
+extern interaction first_path_join(parts: Array<String>) -> String;
+extern interaction first_path_normalize(path: String) -> String;
+
+// Pure-looking wrappers (safe, no IO effects)
+export interaction basename(path: String) -> String {
+  return first_path_basename(path);
+}
+
+export interaction dirname(path: String) -> String {
+  return first_path_dirname(path);
+}
+
+export interaction extension(path: String) -> String {
+  return first_path_extension(path);
+}
+
+export interaction stem(path: String) -> String {
+  return first_path_stem(path);
+}
+
+export interaction isAbsolute(path: String) -> Bool {
+  return first_path_is_absolute(path);
+}
+
+export interaction join(parts: Array<String>) -> String {
+  return first_path_join(parts);
+}
+
+export interaction normalize(path: String) -> String {
+  return first_path_normalize(path);
+}

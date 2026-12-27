@@ -19,11 +19,15 @@
 #ifndef _WIN32
 #include <dirent.h>
 #include <sys/stat.h>
+#include <ftw.h>
+#include <glob.h>
+#include <cerrno>
 #endif
 
 #ifndef _WIN32
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <unistd.h>
@@ -683,13 +687,13 @@ void first_delete_file(const char* path) {
     if (path) std::remove(path);
 }
 
-char* getCwd() {
+char* first_legacy_getcwd() {
     char buf[4096];
     if (getcwd(buf, sizeof(buf))) return strdup_heap(buf);
     return strdup_heap("");
 }
 
-int64_t makeDir(const char* path) {
+int64_t first_legacy_makedir(const char* path) {
     if (!path) return 0;
 #ifndef _WIN32
     return mkdir(path, 0755) == 0 ? 1 : 0;
@@ -1643,6 +1647,701 @@ char* first_base64_decode_str(const char* s) {
     if (data.empty()) return strdup_heap("");
     std::string result(data.begin(), data.end());
     return strdup_heap(result.c_str());
+}
+
+// ── OS error ──────────────────────────────────────────────────────────────────
+#ifndef _WIN32
+static thread_local std::string g_last_os_error;
+static void set_os_error_from_errno() { g_last_os_error = std::strerror(errno); }
+#endif
+
+const char* first_last_os_error() {
+#ifndef _WIN32
+    return strdup_heap(g_last_os_error.c_str());
+#else
+    return strdup_heap("not supported on Windows");
+#endif
+}
+
+// ── Path string functions (pure, no syscalls) ─────────────────────────────────
+
+const char* first_path_basename(const char* path) {
+    if (!path || !*path) return strdup_heap(".");
+    std::string p(path);
+    // Strip trailing slashes
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    auto pos = p.rfind('/');
+    if (pos == std::string::npos) return strdup_heap(p.c_str());
+    return strdup_heap(p.substr(pos + 1).c_str());
+}
+
+const char* first_path_dirname(const char* path) {
+    if (!path || !*path) return strdup_heap(".");
+    std::string p(path);
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    auto pos = p.rfind('/');
+    if (pos == std::string::npos) return strdup_heap(".");
+    if (pos == 0) return strdup_heap("/");
+    return strdup_heap(p.substr(0, pos).c_str());
+}
+
+const char* first_path_extension(const char* path) {
+    if (!path) return strdup_heap("");
+    const char* base = std::strrchr(path, '/');
+    base = base ? base + 1 : path;
+    const char* dot = std::strrchr(base, '.');
+    if (!dot || dot == base) return strdup_heap("");
+    return strdup_heap(dot + 1);
+}
+
+const char* first_path_stem(const char* path) {
+    if (!path) return strdup_heap("");
+    const char* base = std::strrchr(path, '/');
+    base = base ? base + 1 : path;
+    const char* dot = std::strrchr(base, '.');
+    if (!dot || dot == base) return strdup_heap(base);
+    return strdup_heap(std::string(base, static_cast<size_t>(dot - base)).c_str());
+}
+
+int64_t first_path_is_absolute(const char* path) {
+    return (path && path[0] == '/') ? 1 : 0;
+}
+
+const char* first_path_join(const void* parts) {
+    if (!parts) return strdup_heap("");
+    int64_t n = first_array_len_from_ptr(parts);
+    const char* const* arr = reinterpret_cast<const char* const*>(parts);
+    std::string result;
+    for (int64_t i = 0; i < n; ++i) {
+        if (!arr[i]) continue;
+        std::string seg(arr[i]);
+        if (result.empty()) {
+            result = seg;
+        } else {
+            if (result.back() != '/') result += '/';
+            // Strip leading / from subsequent segments
+            size_t start = 0;
+            while (start < seg.size() && seg[start] == '/') ++start;
+            result += seg.substr(start);
+        }
+    }
+    return strdup_heap(result.c_str());
+}
+
+const char* first_path_normalize(const char* path) {
+    if (!path) return strdup_heap(".");
+    bool absolute = (path[0] == '/');
+    std::string s(path);
+    std::vector<std::string> parts;
+    size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && s[i] == '/') ++i;
+        if (i >= s.size()) break;
+        size_t j = s.find('/', i);
+        std::string seg = (j == std::string::npos) ? s.substr(i) : s.substr(i, j - i);
+        i = (j == std::string::npos) ? s.size() : j + 1;
+        if (seg == "." || seg.empty()) continue;
+        if (seg == "..") {
+            if (!parts.empty()) parts.pop_back();
+        } else {
+            parts.push_back(seg);
+        }
+    }
+    std::string result = absolute ? "/" : "";
+    for (size_t k = 0; k < parts.size(); ++k) {
+        if (k > 0) result += '/';
+        result += parts[k];
+    }
+    if (result.empty()) result = ".";
+    return strdup_heap(result.c_str());
+}
+
+// ── Filesystem interactions ───────────────────────────────────────────────────
+
+const char* first_getcwd() {
+#ifndef _WIN32
+    char buf[4096];
+    if (::getcwd(buf, sizeof(buf))) return strdup_heap(buf);
+    set_os_error_from_errno();
+    return strdup_heap("");
+#else
+    return strdup_heap("");
+#endif
+}
+
+int64_t first_chdir(const char* path) {
+#ifndef _WIN32
+    if (!path) return 0;
+    if (::chdir(path) == 0) return 1;
+    set_os_error_from_errno();
+    return 0;
+#else
+    (void)path; return 0;
+#endif
+}
+
+int64_t first_mkdir_p(const char* path) {
+#ifndef _WIN32
+    if (!path || !*path) return 0;
+    std::string s(path);
+    for (size_t i = 1; i <= s.size(); ++i) {
+        if (i == s.size() || s[i] == '/') {
+            std::string sub = s.substr(0, i);
+            if (::mkdir(sub.c_str(), 0755) != 0 && errno != EEXIST) {
+                set_os_error_from_errno();
+                return 0;
+            }
+        }
+    }
+    return 1;
+#else
+    (void)path; return 0;
+#endif
+}
+
+int64_t first_rmdir_path(const char* path) {
+#ifndef _WIN32
+    if (!path) return 0;
+    if (::rmdir(path) == 0) return 1;
+    set_os_error_from_errno();
+    return 0;
+#else
+    (void)path; return 0;
+#endif
+}
+
+#ifndef _WIN32
+static int rmdir_all_cb(const char* fpath, const struct stat*, int typeflag, struct FTW*) {
+    if (typeflag == FTW_F || typeflag == FTW_SL || typeflag == FTW_SLN)
+        return ::unlink(fpath);
+    return ::rmdir(fpath);
+}
+#endif
+
+int64_t first_rmdir_all(const char* path) {
+#ifndef _WIN32
+    if (!path) return 0;
+    if (::nftw(path, rmdir_all_cb, 64, FTW_DEPTH | FTW_PHYS) == 0) return 1;
+    set_os_error_from_errno();
+    return 0;
+#else
+    (void)path; return 0;
+#endif
+}
+
+#ifndef _WIN32
+static void walk_dir_recursive(const std::string& root, const std::string& rel,
+                               int depth, int max_depth,
+                               std::vector<std::string>& out) {
+    if (max_depth >= 0 && depth > max_depth) return;
+    std::string full = root + (rel.empty() ? "" : "/" + rel);
+    DIR* dir = ::opendir(full.c_str());
+    if (!dir) return;
+    struct dirent* entry;
+    while ((entry = ::readdir(dir)) != nullptr) {
+        std::string name(entry->d_name);
+        if (name == "." || name == "..") continue;
+        std::string child_rel = rel.empty() ? name : rel + "/" + name;
+        std::string child_full = root + "/" + child_rel;
+        out.push_back(child_full);
+        struct stat st{};
+        if (::lstat(child_full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+            walk_dir_recursive(root, child_rel, depth + 1, max_depth, out);
+        }
+    }
+    ::closedir(dir);
+}
+#endif
+
+void* first_walk_dir(const char* path) {
+#ifndef _WIN32
+    if (!path) return first_array_alloc_with_len(0, sizeof(char*));
+    std::vector<std::string> files;
+    walk_dir_recursive(std::string(path), "", 0, -1, files);
+    int64_t n = static_cast<int64_t>(files.size());
+    char* out = first_array_alloc_with_len(n, sizeof(char*));
+    if (!out) return first_array_alloc_with_len(0, sizeof(char*));
+    char** arr = reinterpret_cast<char**>(out);
+    for (int64_t i = 0; i < n; ++i) arr[i] = strdup_heap(files[static_cast<size_t>(i)].c_str());
+    return out;
+#else
+    (void)path;
+    return first_array_alloc_with_len(0, sizeof(char*));
+#endif
+}
+
+void* first_walk_dir_depth(const char* path, int64_t max_depth) {
+#ifndef _WIN32
+    if (!path) return first_array_alloc_with_len(0, sizeof(char*));
+    std::vector<std::string> files;
+    walk_dir_recursive(std::string(path), "", 0, static_cast<int>(max_depth), files);
+    int64_t n = static_cast<int64_t>(files.size());
+    char* out = first_array_alloc_with_len(n, sizeof(char*));
+    if (!out) return first_array_alloc_with_len(0, sizeof(char*));
+    char** arr = reinterpret_cast<char**>(out);
+    for (int64_t i = 0; i < n; ++i) arr[i] = strdup_heap(files[static_cast<size_t>(i)].c_str());
+    return out;
+#else
+    (void)path; (void)max_depth;
+    return first_array_alloc_with_len(0, sizeof(char*));
+#endif
+}
+
+int64_t first_rename_path(const char* src, const char* dst) {
+    if (!src || !dst) return 0;
+    if (std::rename(src, dst) == 0) return 1;
+#ifndef _WIN32
+    set_os_error_from_errno();
+#endif
+    return 0;
+}
+
+int64_t first_copy_file(const char* src, const char* dst) {
+    if (!src || !dst) return 0;
+    std::ifstream in(src, std::ios::binary);
+    if (!in.is_open()) {
+#ifndef _WIN32
+        set_os_error_from_errno();
+#endif
+        return 0;
+    }
+    std::ofstream out(dst, std::ios::binary);
+    if (!out.is_open()) {
+#ifndef _WIN32
+        set_os_error_from_errno();
+#endif
+        return 0;
+    }
+    out << in.rdbuf();
+    return (out.good() && in.good()) ? 1 : 0;
+}
+
+int64_t first_symlink_create(const char* target, const char* link) {
+#ifndef _WIN32
+    if (!target || !link) return 0;
+    if (::symlink(target, link) == 0) return 1;
+    set_os_error_from_errno();
+    return 0;
+#else
+    (void)target; (void)link; return 0;
+#endif
+}
+
+const char* first_readlink_path(const char* path) {
+#ifndef _WIN32
+    if (!path) return strdup_heap("");
+    char buf[4096];
+    ssize_t n = ::readlink(path, buf, sizeof(buf) - 1);
+    if (n < 0) { set_os_error_from_errno(); return strdup_heap(""); }
+    buf[n] = '\0';
+    return strdup_heap(buf);
+#else
+    (void)path; return strdup_heap("");
+#endif
+}
+
+int64_t first_truncate_file(const char* path, int64_t size) {
+#ifndef _WIN32
+    if (!path) return 0;
+    if (::truncate(path, static_cast<off_t>(size)) == 0) return 1;
+    set_os_error_from_errno();
+    return 0;
+#else
+    (void)path; (void)size; return 0;
+#endif
+}
+
+const char* first_realpath_resolve(const char* path) {
+#ifndef _WIN32
+    if (!path) return strdup_heap("");
+    char resolved[4096];
+    if (::realpath(path, resolved)) return strdup_heap(resolved);
+    set_os_error_from_errno();
+    return strdup_heap("");
+#else
+    (void)path; return strdup_heap("");
+#endif
+}
+
+// ── FileInfo ──────────────────────────────────────────────────────────────────
+
+struct FirstFileInfo {
+    int64_t size;
+    int64_t is_file;
+    int64_t is_dir;
+    int64_t is_symlink;
+    int64_t permissions;
+    int64_t modified_at;
+    int64_t accessed_at;
+};
+
+static int64_t make_fileinfo(const struct stat& st, bool is_lstat_symlink) {
+#ifndef _WIN32
+    auto* fi = static_cast<FirstFileInfo*>(first_alloc(sizeof(FirstFileInfo)));
+    fi->size        = static_cast<int64_t>(st.st_size);
+    fi->is_file     = S_ISREG(st.st_mode) ? 1 : 0;
+    fi->is_dir      = S_ISDIR(st.st_mode) ? 1 : 0;
+    fi->is_symlink  = is_lstat_symlink ? (S_ISLNK(st.st_mode) ? 1 : 0) : 0;
+    fi->permissions = static_cast<int64_t>(st.st_mode & 0777);
+    fi->modified_at = static_cast<int64_t>(st.st_mtime);
+    fi->accessed_at = static_cast<int64_t>(st.st_atime);
+    return reinterpret_cast<int64_t>(fi);
+#else
+    (void)st; (void)is_lstat_symlink; return 0;
+#endif
+}
+
+int64_t first_stat_file(const char* path) {
+#ifndef _WIN32
+    if (!path) return 0;
+    struct stat st{};
+    if (::stat(path, &st) != 0) { set_os_error_from_errno(); return 0; }
+    return make_fileinfo(st, false);
+#else
+    (void)path; return 0;
+#endif
+}
+
+int64_t first_lstat_file(const char* path) {
+#ifndef _WIN32
+    if (!path) return 0;
+    struct stat st{};
+    if (::lstat(path, &st) != 0) { set_os_error_from_errno(); return 0; }
+    return make_fileinfo(st, true);
+#else
+    (void)path; return 0;
+#endif
+}
+
+static const FirstFileInfo* fi_from_handle(int64_t h) {
+    return reinterpret_cast<const FirstFileInfo*>(static_cast<intptr_t>(h));
+}
+
+int64_t first_fileinfo_size(int64_t h)        { auto* fi = fi_from_handle(h); return fi ? fi->size : 0; }
+int64_t first_fileinfo_is_file(int64_t h)     { auto* fi = fi_from_handle(h); return fi ? fi->is_file : 0; }
+int64_t first_fileinfo_is_dir(int64_t h)      { auto* fi = fi_from_handle(h); return fi ? fi->is_dir : 0; }
+int64_t first_fileinfo_is_symlink(int64_t h)  { auto* fi = fi_from_handle(h); return fi ? fi->is_symlink : 0; }
+int64_t first_fileinfo_permissions(int64_t h) { auto* fi = fi_from_handle(h); return fi ? fi->permissions : 0; }
+int64_t first_fileinfo_modified_at(int64_t h) { auto* fi = fi_from_handle(h); return fi ? fi->modified_at : 0; }
+int64_t first_fileinfo_accessed_at(int64_t h) { auto* fi = fi_from_handle(h); return fi ? fi->accessed_at : 0; }
+
+// ── Access and permissions ────────────────────────────────────────────────────
+
+int64_t first_is_readable(const char* path) {
+#ifndef _WIN32
+    return (path && ::access(path, F_OK | R_OK) == 0) ? 1 : 0;
+#else
+    (void)path; return 0;
+#endif
+}
+
+int64_t first_is_writable(const char* path) {
+#ifndef _WIN32
+    return (path && ::access(path, W_OK) == 0) ? 1 : 0;
+#else
+    (void)path; return 0;
+#endif
+}
+
+int64_t first_is_executable(const char* path) {
+#ifndef _WIN32
+    return (path && ::access(path, X_OK) == 0) ? 1 : 0;
+#else
+    (void)path; return 0;
+#endif
+}
+
+int64_t first_chmod_file(const char* path, int64_t mode) {
+#ifndef _WIN32
+    if (!path) return 0;
+    if (::chmod(path, static_cast<mode_t>(mode)) == 0) return 1;
+    set_os_error_from_errno();
+    return 0;
+#else
+    (void)path; (void)mode; return 0;
+#endif
+}
+
+// ── Temp files ────────────────────────────────────────────────────────────────
+
+const char* first_mkstemp_file(const char* prefix) {
+#ifndef _WIN32
+    if (!prefix) prefix = "tmp";
+    const char* tmpdir = std::getenv("TMPDIR");
+    if (!tmpdir || !*tmpdir) tmpdir = "/tmp";
+    std::string tmpl = std::string(tmpdir) + "/" + prefix + "XXXXXX";
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    int fd = ::mkstemp(buf.data());
+    if (fd < 0) { set_os_error_from_errno(); return strdup_heap(""); }
+    ::close(fd);
+    return strdup_heap(buf.data());
+#else
+    (void)prefix; return strdup_heap("");
+#endif
+}
+
+const char* first_mkdtemp_dir(const char* prefix) {
+#ifndef _WIN32
+    if (!prefix) prefix = "tmp";
+    const char* tmpdir = std::getenv("TMPDIR");
+    if (!tmpdir || !*tmpdir) tmpdir = "/tmp";
+    std::string tmpl = std::string(tmpdir) + "/" + prefix + "XXXXXX";
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    if (!::mkdtemp(buf.data())) { set_os_error_from_errno(); return strdup_heap(""); }
+    return strdup_heap(buf.data());
+#else
+    (void)prefix; return strdup_heap("");
+#endif
+}
+
+// ── Glob ─────────────────────────────────────────────────────────────────────
+
+void* first_glob_matches(const char* pattern) {
+#ifndef _WIN32
+    if (!pattern) return first_array_alloc_with_len(0, sizeof(char*));
+    glob_t g{};
+    int rc = ::glob(pattern, GLOB_TILDE | GLOB_BRACE, nullptr, &g);
+    if (rc != 0) {
+        ::globfree(&g);
+        return first_array_alloc_with_len(0, sizeof(char*));
+    }
+    int64_t n = static_cast<int64_t>(g.gl_pathc);
+    char* out = first_array_alloc_with_len(n, sizeof(char*));
+    if (!out) { ::globfree(&g); return first_array_alloc_with_len(0, sizeof(char*)); }
+    char** arr = reinterpret_cast<char**>(out);
+    for (int64_t i = 0; i < n; ++i) arr[i] = strdup_heap(g.gl_pathv[i]);
+    ::globfree(&g);
+    return out;
+#else
+    (void)pattern;
+    return first_array_alloc_with_len(0, sizeof(char*));
+#endif
+}
+
+// ── OS env additions ──────────────────────────────────────────────────────────
+
+int64_t first_set_env(const char* key, const char* val) {
+#ifndef _WIN32
+    if (!key || !val) return 0;
+    if (::setenv(key, val, 1) == 0) return 1;
+    set_os_error_from_errno();
+    return 0;
+#else
+    (void)key; (void)val; return 0;
+#endif
+}
+
+int64_t first_unset_env(const char* key) {
+#ifndef _WIN32
+    if (!key) return 0;
+    if (::unsetenv(key) == 0) return 1;
+    set_os_error_from_errno();
+    return 0;
+#else
+    (void)key; return 0;
+#endif
+}
+
+const char* first_home_dir() {
+    const char* home = std::getenv("HOME");
+    return strdup_heap(home ? home : "");
+}
+
+// ── Net additions ─────────────────────────────────────────────────────────────
+
+#ifndef _WIN32
+static std::string net_addr_to_string(const sockaddr_storage& ss) {
+    char buf[INET6_ADDRSTRLEN];
+    if (ss.ss_family == AF_INET) {
+        const auto* s4 = reinterpret_cast<const sockaddr_in*>(&ss);
+        ::inet_ntop(AF_INET, &s4->sin_addr, buf, sizeof(buf));
+        return std::string(buf) + ":" + std::to_string(ntohs(s4->sin_port));
+    } else if (ss.ss_family == AF_INET6) {
+        const auto* s6 = reinterpret_cast<const sockaddr_in6*>(&ss);
+        ::inet_ntop(AF_INET6, &s6->sin6_addr, buf, sizeof(buf));
+        return std::string("[") + buf + "]:" + std::to_string(ntohs(s6->sin6_port));
+    }
+    return "";
+}
+#endif
+
+const char* first_net_hostname() {
+#ifndef _WIN32
+    char buf[256];
+    if (::gethostname(buf, sizeof(buf)) == 0) return strdup_heap(buf);
+    set_os_error_from_errno();
+    return strdup_heap("");
+#else
+    return strdup_heap("");
+#endif
+}
+
+const char* first_net_resolve_dns(const char* host) {
+#ifndef _WIN32
+    if (!host) return strdup_heap("");
+    struct addrinfo hints{}, *res = nullptr;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    int rc = ::getaddrinfo(host, nullptr, &hints, &res);
+    if (rc != 0 || !res) return strdup_heap("");
+    char ipbuf[INET6_ADDRSTRLEN];
+    const void* addr = nullptr;
+    if (res->ai_family == AF_INET)
+        addr = &reinterpret_cast<sockaddr_in*>(res->ai_addr)->sin_addr;
+    else
+        addr = &reinterpret_cast<sockaddr_in6*>(res->ai_addr)->sin6_addr;
+    ::inet_ntop(res->ai_family, addr, ipbuf, sizeof(ipbuf));
+    ::freeaddrinfo(res);
+    return strdup_heap(ipbuf);
+#else
+    (void)host; return strdup_heap("");
+#endif
+}
+
+int64_t first_net_set_timeout(int64_t fd, int64_t ms) {
+#ifndef _WIN32
+    if (fd < 0) return 0;
+    struct timeval tv;
+    tv.tv_sec = static_cast<time_t>(ms / 1000);
+    tv.tv_usec = static_cast<suseconds_t>((ms % 1000) * 1000);
+    if (::setsockopt(static_cast<int>(fd), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) {
+        set_os_error_from_errno(); return 0;
+    }
+    if (::setsockopt(static_cast<int>(fd), SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) {
+        set_os_error_from_errno(); return 0;
+    }
+    return 1;
+#else
+    (void)fd; (void)ms; return 0;
+#endif
+}
+
+int64_t first_net_send_all(int64_t fd, const char* data) {
+#ifndef _WIN32
+    if (fd < 0 || !data) return -1;
+    size_t total = std::strlen(data);
+    size_t sent = 0;
+    while (sent < total) {
+        ssize_t n = ::send(static_cast<int>(fd), data + sent, total - sent, 0);
+        if (n < 0) { set_os_error_from_errno(); return -1; }
+        sent += static_cast<size_t>(n);
+    }
+    return static_cast<int64_t>(sent);
+#else
+    (void)fd; (void)data; return -1;
+#endif
+}
+
+int64_t first_net_set_nodelay(int64_t fd) {
+#ifndef _WIN32
+    if (fd < 0) return 0;
+    int flag = 1;
+    if (::setsockopt(static_cast<int>(fd), IPPROTO_TCP, TCP_NODELAY, &flag, sizeof(flag)) == 0) return 1;
+    set_os_error_from_errno();
+    return 0;
+#else
+    (void)fd; return 0;
+#endif
+}
+
+const char* first_net_local_addr(int64_t fd) {
+#ifndef _WIN32
+    if (fd < 0) return strdup_heap("");
+    sockaddr_storage ss{};
+    socklen_t len = sizeof(ss);
+    if (::getsockname(static_cast<int>(fd), reinterpret_cast<sockaddr*>(&ss), &len) != 0) {
+        set_os_error_from_errno(); return strdup_heap("");
+    }
+    return strdup_heap(net_addr_to_string(ss).c_str());
+#else
+    (void)fd; return strdup_heap("");
+#endif
+}
+
+const char* first_net_peer_addr(int64_t fd) {
+#ifndef _WIN32
+    if (fd < 0) return strdup_heap("");
+    sockaddr_storage ss{};
+    socklen_t len = sizeof(ss);
+    if (::getpeername(static_cast<int>(fd), reinterpret_cast<sockaddr*>(&ss), &len) != 0) {
+        set_os_error_from_errno(); return strdup_heap("");
+    }
+    return strdup_heap(net_addr_to_string(ss).c_str());
+#else
+    (void)fd; return strdup_heap("");
+#endif
+}
+
+int64_t first_net_udp_bind(const char* host, int64_t port) {
+#ifndef _WIN32
+    int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) { set_os_error_from_errno(); return -1; }
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<uint16_t>(port));
+    addr.sin_addr.s_addr = (host && *host) ? ::inet_addr(host) : htonl(INADDR_ANY);
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        set_os_error_from_errno(); ::close(fd); return -1;
+    }
+    return static_cast<int64_t>(fd);
+#else
+    (void)host; (void)port; return -1;
+#endif
+}
+
+int64_t first_net_udp_send(int64_t fd, const char* host, int64_t port, const char* data) {
+#ifndef _WIN32
+    if (fd < 0 || !host || !data) return -1;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<uint16_t>(port));
+    addr.sin_addr.s_addr = ::inet_addr(host);
+    ssize_t n = ::sendto(static_cast<int>(fd), data, std::strlen(data), 0,
+                         reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    if (n < 0) { set_os_error_from_errno(); return -1; }
+    return static_cast<int64_t>(n);
+#else
+    (void)fd; (void)host; (void)port; (void)data; return -1;
+#endif
+}
+
+const char* first_net_udp_recv(int64_t fd) {
+#ifndef _WIN32
+    if (fd < 0) return strdup_heap("");
+    char buf[65536];
+    sockaddr_storage src{};
+    socklen_t srclen = sizeof(src);
+    ssize_t n = ::recvfrom(static_cast<int>(fd), buf, sizeof(buf) - 1, 0,
+                           reinterpret_cast<sockaddr*>(&src), &srclen);
+    if (n < 0) { set_os_error_from_errno(); return strdup_heap(""); }
+    buf[n] = '\0';
+    return strdup_heap(buf);
+#else
+    (void)fd; return strdup_heap("");
+#endif
+}
+
+// ── Http additions ────────────────────────────────────────────────────────────
+
+const char* first_http_resp_header(int64_t resp, const char* name) {
+#ifndef _WIN32
+    auto* r = static_cast<HttpResponse*>(handle_to_ptr(resp));
+    if (!r || !name) return strdup_heap("");
+    std::string key = "\"";
+    key += name;
+    key += "\":\"";
+    const std::string& json = r->headers_json;
+    auto pos = json.find(key);
+    if (pos == std::string::npos) return strdup_heap("");
+    pos += key.size();
+    auto end = json.find('"', pos);
+    if (end == std::string::npos) return strdup_heap("");
+    return strdup_heap(json.substr(pos, end - pos).c_str());
+#else
+    (void)resp; (void)name; return strdup_heap("");
+#endif
 }
 
 } // extern "C"

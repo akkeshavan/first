@@ -1,0 +1,224 @@
+module FS;
+
+import * "Prelude";
+
+// Raw C bindings (extern interaction pattern)
+extern interaction first_last_os_error() -> String;
+extern interaction first_getcwd() -> String;
+extern interaction first_chdir(path: String) -> Bool;
+extern interaction first_mkdir_p(path: String) -> Bool;
+extern interaction first_rmdir_path(path: String) -> Bool;
+extern interaction first_rmdir_all(path: String) -> Bool;
+extern interaction first_walk_dir(path: String) -> Array<String>;
+extern interaction first_walk_dir_depth(path: String, maxDepth: Int) -> Array<String>;
+extern interaction first_rename_path(src: String, dst: String) -> Bool;
+extern interaction first_copy_file(src: String, dst: String) -> Bool;
+extern interaction first_symlink_create(target: String, link: String) -> Bool;
+extern interaction first_readlink_path(path: String) -> String;
+extern interaction first_truncate_file(path: String, size: Int) -> Bool;
+extern interaction first_realpath_resolve(path: String) -> String;
+extern interaction first_stat_file(path: String) -> Int;
+extern interaction first_lstat_file(path: String) -> Int;
+extern interaction first_fileinfo_size(handle: Int) -> Int;
+extern interaction first_fileinfo_is_file(handle: Int) -> Bool;
+extern interaction first_fileinfo_is_dir(handle: Int) -> Bool;
+extern interaction first_fileinfo_is_symlink(handle: Int) -> Bool;
+extern interaction first_fileinfo_permissions(handle: Int) -> Int;
+extern interaction first_fileinfo_modified_at(handle: Int) -> Int;
+extern interaction first_fileinfo_accessed_at(handle: Int) -> Int;
+extern interaction first_is_readable(path: String) -> Bool;
+extern interaction first_is_writable(path: String) -> Bool;
+extern interaction first_is_executable(path: String) -> Bool;
+extern interaction first_chmod_file(path: String, mode: Int) -> Bool;
+extern interaction first_mkstemp_file(prefix: String) -> String;
+extern interaction first_mkdtemp_dir(prefix: String) -> String;
+extern interaction first_glob_matches(pattern: String) -> Array<String>;
+
+// Safe wrappers returning Result<T, String>
+
+export interaction getCwd() -> Result<String, String> {
+  let r = first_getcwd();
+  if (strLength(r) == 0) {
+    return Err(first_last_os_error());
+  } else {
+    return Ok(r);
+  };
+}
+
+export interaction setCwd(path: String) -> Result<Unit, String> {
+  if (first_chdir(path)) {
+    return Ok(());
+  } else {
+    return Err(first_last_os_error());
+  };
+}
+
+export interaction makeDir(path: String) -> Result<Unit, String> {
+  if (first_mkdir_p(path)) {
+    return Ok(());
+  } else {
+    return Err(first_last_os_error());
+  };
+}
+
+export interaction removeDir(path: String) -> Result<Unit, String> {
+  if (first_rmdir_path(path)) {
+    return Ok(());
+  } else {
+    return Err(first_last_os_error());
+  };
+}
+
+export interaction removeDirAll(path: String) -> Result<Unit, String> {
+  if (first_rmdir_all(path)) {
+    return Ok(());
+  } else {
+    return Err(first_last_os_error());
+  };
+}
+
+export interaction walkDir(path: String) -> Array<String> {
+  return first_walk_dir(path);
+}
+
+export interaction walkDirMaxDepth(path: String, maxDepth: Int) -> Array<String> {
+  return first_walk_dir_depth(path, maxDepth);
+}
+
+export interaction renameFile(src: String, dst: String) -> Result<Unit, String> {
+  if (first_rename_path(src, dst)) {
+    return Ok(());
+  } else {
+    return Err(first_last_os_error());
+  };
+}
+
+export interaction copyFile(src: String, dst: String) -> Result<Unit, String> {
+  if (first_copy_file(src, dst)) {
+    return Ok(());
+  } else {
+    return Err(first_last_os_error());
+  };
+}
+
+export interaction createSymlink(target: String, link: String) -> Result<Unit, String> {
+  if (first_symlink_create(target, link)) {
+    return Ok(());
+  } else {
+    return Err(first_last_os_error());
+  };
+}
+
+export interaction readSymlink(path: String) -> Result<String, String> {
+  let r = first_readlink_path(path);
+  if (strLength(r) == 0) {
+    return Err("readlink failed: " + first_last_os_error());
+  } else {
+    return Ok(r);
+  };
+}
+
+export interaction truncateFile(path: String, size: Int) -> Result<Unit, String> {
+  if (first_truncate_file(path, size)) {
+    return Ok(());
+  } else {
+    return Err(first_last_os_error());
+  };
+}
+
+export interaction realPath(path: String) -> Result<String, String> {
+  let r = first_realpath_resolve(path);
+  if (strLength(r) == 0) {
+    return Err(first_last_os_error());
+  } else {
+    return Ok(r);
+  };
+}
+
+export interaction statFile(path: String) -> Result<Int, String> {
+  let h = first_stat_file(path);
+  if (h == 0) {
+    return Err(first_last_os_error());
+  } else {
+    return Ok(h);
+  };
+}
+
+export interaction lstatFile(path: String) -> Result<Int, String> {
+  let h = first_lstat_file(path);
+  if (h == 0) {
+    return Err(first_last_os_error());
+  } else {
+    return Ok(h);
+  };
+}
+
+export interaction fileInfoSize(handle: Int) -> Int {
+  return first_fileinfo_size(handle);
+}
+
+export interaction fileInfoIsFile(handle: Int) -> Bool {
+  return first_fileinfo_is_file(handle);
+}
+
+export interaction fileInfoIsDir(handle: Int) -> Bool {
+  return first_fileinfo_is_dir(handle);
+}
+
+export interaction fileInfoIsSymlink(handle: Int) -> Bool {
+  return first_fileinfo_is_symlink(handle);
+}
+
+export interaction fileInfoPermissions(handle: Int) -> Int {
+  return first_fileinfo_permissions(handle);
+}
+
+export interaction fileInfoModifiedAt(handle: Int) -> Int {
+  return first_fileinfo_modified_at(handle);
+}
+
+export interaction fileInfoAccessedAt(handle: Int) -> Int {
+  return first_fileinfo_accessed_at(handle);
+}
+
+export interaction isReadable(path: String) -> Bool {
+  return first_is_readable(path);
+}
+
+export interaction isWritable(path: String) -> Bool {
+  return first_is_writable(path);
+}
+
+export interaction isExecutable(path: String) -> Bool {
+  return first_is_executable(path);
+}
+
+export interaction setPermissions(path: String, mode: Int) -> Result<Unit, String> {
+  if (first_chmod_file(path, mode)) {
+    return Ok(());
+  } else {
+    return Err(first_last_os_error());
+  };
+}
+
+export interaction createTempFile(prefix: String) -> Result<String, String> {
+  let r = first_mkstemp_file(prefix);
+  if (strLength(r) == 0) {
+    return Err(first_last_os_error());
+  } else {
+    return Ok(r);
+  };
+}
+
+export interaction createTempDir(prefix: String) -> Result<String, String> {
+  let r = first_mkdtemp_dir(prefix);
+  if (strLength(r) == 0) {
+    return Err(first_last_os_error());
+  } else {
+    return Ok(r);
+  };
+}
+
+export interaction globPaths(pattern: String) -> Array<String> {
+  return first_glob_matches(pattern);
+}
