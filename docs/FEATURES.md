@@ -1,8 +1,8 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-26 (v0.7.2 — IR bug fixes: `evaluateMatch` double-terminator, `arrayAppend` type confusion, `evaluateArrayIndex` null-elementType; `Monad` module fully working; `Monad.first` rewritten to tail recursion)  
+**Last updated:** 2026-12-27 (v0.7.3 — refined types on stdlib: `type Port`, `type FileInfo`, `type UnixMode`, `Nat` on FS/Net params; Path module as pure `function`; fix `match Ok(x)` crash for `Result<Unit,String>` payloads)  
 **Test suite:** passing (793/793 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
-**Compiler:** `firstc` v0.7.2 (LLVM backend)  
+**Compiler:** `firstc` v0.7.3 (LLVM backend)  
 **Package manager:** `fir` v0.5.7
 
 This document is the authoritative source of truth for what is implemented.
@@ -268,12 +268,12 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `IO` | ✅ | — | readLine, readFile, writeFile; safe variants readFileSafe/writeFileSafe/appendFileSafe/deleteFileSafe/listDirSafe returning Result<T,String> |
 | `Stdio` | ✅ | — | print, println (re-exported by Prelude) |
 | `OS` | ✅ | — | getEnv/getEnvSafe, setEnv, unsetEnv, homeDir, argv, exitProgram |
-| `Path` | ✅ | Appendix I | Pure path string ops: basename, dirname, extension, stem, isAbsolute, join, normalize |
-| `FS` | ✅ | Appendix I | Filesystem with safe Result<T,String> wrappers: getCwd/setCwd, makeDir, removeDir/removeDirAll, walkDir/walkDirMaxDepth, renameFile, copyFile, createSymlink/readSymlink, truncateFile, realPath, statFile/lstatFile with FileInfo opaque handle, isReadable/isWritable/isExecutable, setPermissions, createTempFile/createTempDir, globPaths |
+| `Path` | ✅ | Appendix I | Pure `function` exports (no I/O): basename, dirname, extension, stem, isAbsolute, pathJoin, pathNormalize |
+| `FS` | ✅ | Appendix I | Filesystem with refined types: `type FileInfo = Int` (opaque handle), `type UnixMode = {{ m: Int where m >= 0 && m <= 511 }}`; `statFile`/`lstatFile` → `Result<FileInfo,String>`; `fileInfoSize`/`fileInfoModifiedAt`/`fileInfoAccessedAt` → `Nat`; `fileInfoPermissions` → `UnixMode`; `walkDirMaxDepth`/`truncateFile` take `Nat`; `setPermissions` takes `UnixMode`; full CRUD: makeDir, removeDir/All, walkDir, rename, copy, symlink, realPath, glob, createTemp* |
 | `Json` | ✅ | App F | JSON ADT, parse, stringify |
 | `Http` | ✅ | App E | HTTP client: get/post/put/deleteReq/patch, getSafe/postSafe, response accessors, respHeader |
 | `HttpServer` | ✅ | App E | HTTP server interactions |
-| `Net` | ✅ | App E | TCP channels, safe wrappers, UDP, DNS resolution, socket options |
+| `Net` | ✅ | App E | TCP/UDP with refined types: `type Port = {{ p: Int where p >= 1 && p <= 65535 }}`; all port params use `Port`; `setTimeout` takes `Nat`; channels, safe wrappers, DNS resolution |
 | `HashMap` | ✅ | — | HashMap<K,V>, get/set/delete |
 | `NatList` | ✅ | — | Nat-specific list utils |
 | `Finset` (finite Int sets: ISEmpty/ISCons) | ✅ | — | `lib_finset` |
