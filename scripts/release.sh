@@ -5,7 +5,7 @@
 #   ./scripts/release.sh <version>        # e.g. ./scripts/release.sh 0.6.1
 #
 # Release sequence:
-#   0. Pre-flight  — test-local.sh --no-docker (all tests must pass)
+#   0. Pre-flight  — test-local.sh (Mac + Docker Linux, all tests must pass)
 #   1. Version bump — CMakeLists.txt, fir.json, homebrew formula, src/main.cpp
 #   2. Build Mac   — clean Release build + CPack → dist/first-compiler-X.Y.Z-Darwin-arm64.*
 #   3. Commit + tag + push main  → triggers Linux CI only
@@ -65,10 +65,10 @@ fi
 command -v gh &>/dev/null || fail "gh CLI not found — install: brew install gh"
 
 # ── 0. Pre-flight: full local test suite ─────────────────────────────────────
-step "0/7  Pre-flight — test-local.sh --no-docker"
+step "0/7  Pre-flight — test-local.sh (Mac + Docker Linux)"
 
-echo "  Running all local tests (book examples, packages, mathlib)…"
-bash "$SCRIPT_DIR/test-local.sh" --no-docker || {
+echo "  Running all local tests (Mac + Docker Linux, book examples, packages, mathlib)…"
+bash "$SCRIPT_DIR/test-local.sh" || {
     echo ""
     echo "  Pre-flight FAILED. Fix all failures before releasing."
     exit 1
@@ -252,9 +252,9 @@ pass "Linux CI passed — Linux-x86_64 artifact uploaded to release"
 # ── 7. Post-release sanity ────────────────────────────────────────────────────
 step "7/7  Post-release sanity check"
 
-echo "  Downloading released Darwin tarball and running all checks…"
-bash "$SCRIPT_DIR/post-release-sanity.sh" "${VERSION}" --no-docker && {
-    pass "Post-release sanity passed"
+echo "  Downloading released tarball (Darwin + Linux) and running all checks…"
+bash "$SCRIPT_DIR/post-release-sanity.sh" "${VERSION}" && {
+    pass "Post-release sanity passed (Mac + Docker Linux)"
 } || {
     echo ""
     echo "  WARNING: post-release sanity detected failures."
@@ -268,5 +268,5 @@ echo "  Release v${VERSION} complete."
 echo ""
 echo "  Release:  https://github.com/${REPO}/releases/tag/v${VERSION}"
 echo "  Homebrew: brew upgrade first-compiler      → installs v${VERSION}"
-echo "  Docker:   scripts/post-release-sanity.sh ${VERSION}  (re-run with Linux Docker)"
+echo "  Sanity:   scripts/post-release-sanity.sh ${VERSION}  (re-run if needed)"
 echo "══════════════════════════════════════════════════════════════"
