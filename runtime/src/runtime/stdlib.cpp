@@ -702,6 +702,10 @@ int64_t first_legacy_makedir(const char* path) {
 #endif
 }
 
+// Aliases for first-process package (export interaction getCwd/makeDir without body)
+char* getCwd() { return first_legacy_getcwd(); }
+int64_t makeDir(const char* path) { return first_legacy_makedir(path); }
+
 int64_t getPid() {
 #ifndef _WIN32
     return static_cast<int64_t>(getpid());
