@@ -4,6 +4,8 @@
 module Net;
 import * "Prelude";
 
+// ── Opaque handle types ────────────────────────────────────────────────────────
+
 // TcpStream is an opaque socket handle (Int, underlying OS fd).
 type TcpStream = Int;
 // TcpListener is an opaque listening socket handle (Int).
@@ -11,9 +13,28 @@ type TcpListener = Int;
 // UdpSocket is an opaque UDP socket handle (Int, underlying OS fd).
 type UdpSocket = Int;
 
+// ── Refined types ──────────────────────────────────────────────────────────────
+
+// Valid TCP/UDP port: 1–65535 (0 is reserved, >65535 is out of range).
+type Port = {{ p: Int where p >= 1 && p <= 65535 }};
+
+// ── Raw C bindings ─────────────────────────────────────────────────────────────
+
+extern interaction first_last_os_error() -> String;
+extern interaction first_net_hostname() -> String;
+extern interaction first_net_resolve_dns(host: String) -> String;
+extern interaction first_net_set_timeout(fd: Int, ms: Int) -> Bool;
+extern interaction first_net_send_all(fd: Int, data: String) -> Int;
+extern interaction first_net_set_nodelay(fd: Int) -> Bool;
+extern interaction first_net_local_addr(fd: Int) -> String;
+extern interaction first_net_peer_addr(fd: Int) -> String;
+extern interaction first_net_udp_bind(host: String, port: Int) -> Int;
+extern interaction first_net_udp_send(fd: Int, host: String, port: Int, data: String) -> Int;
+extern interaction first_net_udp_recv(fd: Int) -> String;
+
 // ── Existing TCP (unsafe, return raw fd / data) ────────────────────────────────
 
-export interaction connect(host: String, port: Int) -> TcpStream {
+export interaction connect(host: String, port: Port) -> TcpStream {
   return tcpConnect(host, port);
 }
 
@@ -29,7 +50,7 @@ export interaction closeStream(stream: TcpStream) -> Unit {
   tcpClose(stream);
 }
 
-export interaction bindListen(host: String, port: Int) -> TcpListener {
+export interaction bindListen(host: String, port: Port) -> TcpListener {
   return tcpListen(host, port);
 }
 
@@ -37,23 +58,9 @@ export interaction acceptConn(listener: TcpListener) -> TcpStream {
   return tcpAccept(listener);
 }
 
-// ── New C bindings ─────────────────────────────────────────────────────────────
-
-extern interaction first_last_os_error() -> String;
-extern interaction first_net_hostname() -> String;
-extern interaction first_net_resolve_dns(host: String) -> String;
-extern interaction first_net_set_timeout(fd: Int, ms: Int) -> Bool;
-extern interaction first_net_send_all(fd: Int, data: String) -> Int;
-extern interaction first_net_set_nodelay(fd: Int) -> Bool;
-extern interaction first_net_local_addr(fd: Int) -> String;
-extern interaction first_net_peer_addr(fd: Int) -> String;
-extern interaction first_net_udp_bind(host: String, port: Int) -> Int;
-extern interaction first_net_udp_send(fd: Int, host: String, port: Int, data: String) -> Int;
-extern interaction first_net_udp_recv(fd: Int) -> String;
-
 // ── Safe TCP wrappers ──────────────────────────────────────────────────────────
 
-export interaction connectSafe(host: String, port: Int) -> Result<TcpStream, String> {
+export interaction connectSafe(host: String, port: Port) -> Result<TcpStream, String> {
   let fd = tcpConnect(host, port);
   if (fd < 0) {
     return Err(first_last_os_error());
@@ -111,7 +118,8 @@ export interaction resolveDns(host: String) -> Result<String, String> {
 
 // ── TCP socket options ─────────────────────────────────────────────────────────
 
-export interaction setTimeout(stream: TcpStream, ms: Int) -> Result<Unit, String> {
+// ms: Nat — timeout in milliseconds; 0 means no timeout.
+export interaction setTimeout(stream: TcpStream, ms: Nat) -> Result<Unit, String> {
   if (first_net_set_timeout(stream, ms)) {
     return Ok(());
   } else {
@@ -156,7 +164,7 @@ export interaction peerAddr(stream: TcpStream) -> Result<String, String> {
 
 // ── UDP ────────────────────────────────────────────────────────────────────────
 
-export interaction udpBind(host: String, port: Int) -> Result<UdpSocket, String> {
+export interaction udpBind(host: String, port: Port) -> Result<UdpSocket, String> {
   let fd = first_net_udp_bind(host, port);
   if (fd < 0) {
     return Err(first_last_os_error());
@@ -165,7 +173,7 @@ export interaction udpBind(host: String, port: Int) -> Result<UdpSocket, String>
   };
 }
 
-export interaction udpSend(socket: UdpSocket, host: String, port: Int, data: String) -> Result<Int, String> {
+export interaction udpSend(socket: UdpSocket, host: String, port: Port, data: String) -> Result<Int, String> {
   let n = first_net_udp_send(socket, host, port, data);
   if (n < 0) {
     return Err(first_last_os_error());

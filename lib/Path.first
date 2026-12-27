@@ -1,41 +1,48 @@
+// Path module: pure path string operations.
+// Import with: import * "Path"
+// All functions are pure (no I/O) — use `function`, not `interaction`.
 module Path;
 
 import * "Prelude";
 
-// Raw C bindings
-extern interaction first_path_basename(path: String) -> String;
-extern interaction first_path_dirname(path: String) -> String;
-extern interaction first_path_extension(path: String) -> String;
-extern interaction first_path_stem(path: String) -> String;
-extern interaction first_path_is_absolute(path: String) -> Bool;
-extern interaction first_path_join(parts: Array<String>) -> String;
-extern interaction first_path_normalize(path: String) -> String;
+// Raw C bindings. These allocate but have no observable I/O side-effect,
+// so they are `function` (pure in First's model, same as Date.format).
+extern function first_path_basename(path: String) -> String;
+extern function first_path_dirname(path: String) -> String;
+extern function first_path_extension(path: String) -> String;
+extern function first_path_stem(path: String) -> String;
+extern function first_path_is_absolute(path: String) -> Bool;
+extern function first_path_join(parts: Array<String>) -> String;
+extern function first_path_normalize(path: String) -> String;
 
-// Pure-looking wrappers (safe, no IO effects)
-export interaction basename(path: String) -> String {
+export function basename(path: String) -> String {
   return first_path_basename(path);
 }
 
-export interaction dirname(path: String) -> String {
+export function dirname(path: String) -> String {
   return first_path_dirname(path);
 }
 
-export interaction extension(path: String) -> String {
+// Returns the final extension, e.g. "archive.tar.gz" -> "gz"; "" if none.
+export function extension(path: String) -> String {
   return first_path_extension(path);
 }
 
-export interaction stem(path: String) -> String {
+// Returns the filename without its final extension, e.g. "archive.tar.gz" -> "archive.tar".
+export function stem(path: String) -> String {
   return first_path_stem(path);
 }
 
-export interaction isAbsolute(path: String) -> Bool {
+export function isAbsolute(path: String) -> Bool {
   return first_path_is_absolute(path);
 }
 
-export interaction pathJoin(parts: Array<String>) -> String {
+// Join path segments with "/", stripping redundant separators.
+export function pathJoin(parts: Array<String>) -> String {
   return first_path_join(parts);
 }
 
-export interaction pathNormalize(path: String) -> String {
+// Lexically resolve "." and ".." without hitting the filesystem.
+export function pathNormalize(path: String) -> String {
   return first_path_normalize(path);
 }

@@ -1,8 +1,22 @@
+// FS module: filesystem operations.
+// Import with: import * "FS"
+// All functions are interactions (they perform I/O).
 module FS;
 
 import * "Prelude";
 
-// Raw C bindings (extern interaction pattern)
+// ── Refined types ──────────────────────────────────────────────────────────────
+
+// Opaque handle to a stat/lstat result. Treat as a cookie — only pass to
+// fileInfoXxx functions. Plain alias (like TcpStream) so construction from
+// the C return value needs no coercion.
+type FileInfo = Int;
+
+// POSIX permission bitmask: rwxrwxrwx = 0o777 = 511.
+type UnixMode = {{ m: Int where m >= 0 && m <= 511 }};
+
+// ── Raw C bindings ─────────────────────────────────────────────────────────────
+
 extern interaction first_last_os_error() -> String;
 extern interaction first_getcwd() -> String;
 extern interaction first_chdir(path: String) -> Bool;
@@ -34,7 +48,7 @@ extern interaction first_mkstemp_file(prefix: String) -> String;
 extern interaction first_mkdtemp_dir(prefix: String) -> String;
 extern interaction first_glob_matches(pattern: String) -> Array<String>;
 
-// Safe wrappers returning Result<T, String>
+// ── Safe wrappers returning Result<T, String> ──────────────────────────────────
 
 export interaction getCwd() -> Result<String, String> {
   let r = first_getcwd();
@@ -81,7 +95,8 @@ export interaction walkDir(path: String) -> Array<String> {
   return first_walk_dir(path);
 }
 
-export interaction walkDirMaxDepth(path: String, maxDepth: Int) -> Array<String> {
+// maxDepth: Nat — traversal depth limit; 0 means top-level entries only.
+export interaction walkDirMaxDepth(path: String, maxDepth: Nat) -> Array<String> {
   return first_walk_dir_depth(path, maxDepth);
 }
 
@@ -118,7 +133,8 @@ export interaction readSymlink(path: String) -> Result<String, String> {
   };
 }
 
-export interaction truncateFile(path: String, size: Int) -> Result<Unit, String> {
+// size: Nat — truncate to this many bytes; 0 empties the file.
+export interaction truncateFile(path: String, size: Nat) -> Result<Unit, String> {
   if (first_truncate_file(path, size)) {
     return Ok(());
   } else {
@@ -135,7 +151,8 @@ export interaction realPath(path: String) -> Result<String, String> {
   };
 }
 
-export interaction statFile(path: String) -> Result<Int, String> {
+// Returns a FileInfo handle on success (non-zero). Pass to fileInfoXxx getters.
+export interaction statFile(path: String) -> Result<FileInfo, String> {
   let h = first_stat_file(path);
   if (h == 0) {
     return Err(first_last_os_error());
@@ -144,7 +161,8 @@ export interaction statFile(path: String) -> Result<Int, String> {
   };
 }
 
-export interaction lstatFile(path: String) -> Result<Int, String> {
+// Like statFile but does not follow symlinks.
+export interaction lstatFile(path: String) -> Result<FileInfo, String> {
   let h = first_lstat_file(path);
   if (h == 0) {
     return Err(first_last_os_error());
@@ -153,33 +171,40 @@ export interaction lstatFile(path: String) -> Result<Int, String> {
   };
 }
 
-export interaction fileInfoSize(handle: Int) -> Int {
+// ── FileInfo getters ───────────────────────────────────────────────────────────
+
+// Returns file size in bytes; guaranteed non-negative for valid files.
+export interaction fileInfoSize(handle: FileInfo) -> Nat {
   return first_fileinfo_size(handle);
 }
 
-export interaction fileInfoIsFile(handle: Int) -> Bool {
+export interaction fileInfoIsFile(handle: FileInfo) -> Bool {
   return first_fileinfo_is_file(handle);
 }
 
-export interaction fileInfoIsDir(handle: Int) -> Bool {
+export interaction fileInfoIsDir(handle: FileInfo) -> Bool {
   return first_fileinfo_is_dir(handle);
 }
 
-export interaction fileInfoIsSymlink(handle: Int) -> Bool {
+export interaction fileInfoIsSymlink(handle: FileInfo) -> Bool {
   return first_fileinfo_is_symlink(handle);
 }
 
-export interaction fileInfoPermissions(handle: Int) -> Int {
+// Returns POSIX permission bitmask in [0, 511] (rwxrwxrwx = 0o777).
+export interaction fileInfoPermissions(handle: FileInfo) -> UnixMode {
   return first_fileinfo_permissions(handle);
 }
 
-export interaction fileInfoModifiedAt(handle: Int) -> Int {
+// Returns Unix timestamp (seconds since epoch); always non-negative.
+export interaction fileInfoModifiedAt(handle: FileInfo) -> Nat {
   return first_fileinfo_modified_at(handle);
 }
 
-export interaction fileInfoAccessedAt(handle: Int) -> Int {
+export interaction fileInfoAccessedAt(handle: FileInfo) -> Nat {
   return first_fileinfo_accessed_at(handle);
 }
+
+// ── Permissions ────────────────────────────────────────────────────────────────
 
 export interaction isReadable(path: String) -> Bool {
   return first_is_readable(path);
@@ -193,13 +218,16 @@ export interaction isExecutable(path: String) -> Bool {
   return first_is_executable(path);
 }
 
-export interaction setPermissions(path: String, mode: Int) -> Result<Unit, String> {
+// mode: UnixMode — bitmask in [0, 511]; e.g. 493 = 0o755.
+export interaction setPermissions(path: String, mode: UnixMode) -> Result<Unit, String> {
   if (first_chmod_file(path, mode)) {
     return Ok(());
   } else {
     return Err(first_last_os_error());
   };
 }
+
+// ── Temp files / directories ───────────────────────────────────────────────────
 
 export interaction createTempFile(prefix: String) -> Result<String, String> {
   let r = first_mkstemp_file(prefix);
@@ -218,6 +246,8 @@ export interaction createTempDir(prefix: String) -> Result<String, String> {
     return Ok(r);
   };
 }
+
+// ── Glob ───────────────────────────────────────────────────────────────────────
 
 export interaction globPaths(pattern: String) -> Array<String> {
   return first_glob_matches(pattern);
