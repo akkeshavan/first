@@ -6021,7 +6021,7 @@ void IRGenerator::bindPatternVariables(ast::Pattern* pattern, llvm::Value* value
     if (!pattern || !value) {
         return;
     }
-    
+
     // Dispatch based on pattern type
     if (auto* varPattern = dynamic_cast<ast::VariablePattern*>(pattern)) {
         // Bind variable to value
@@ -6033,6 +6033,18 @@ void IRGenerator::bindPatternVariables(ast::Pattern* pattern, llvm::Value* value
 
         // Allocate space for variable
         llvm::Type* varType = value->getType();
+        // Skip binding void-type (Unit) variables: bind a i64 0 sentinel instead
+        if (varType->isVoidTy()) {
+            llvm::Value* zero = llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0);
+            if (builder_->GetInsertBlock()) {
+                llvm::AllocaInst* alloca = builder_->CreateAlloca(llvm::Type::getInt64Ty(context_), nullptr, varName);
+                builder_->CreateStore(zero, alloca);
+                setVariable(varName, alloca, llvm::Type::getInt64Ty(context_));
+            }
+            return;
+        }
+        // Guard: if insertion block is null, skip to avoid crash
+        if (!builder_->GetInsertBlock()) return;
         llvm::AllocaInst* alloca = builder_->CreateAlloca(varType, nullptr, varName);
         builder_->CreateStore(value, alloca);
         setVariable(varName, alloca, varType);
