@@ -425,15 +425,25 @@ FIRST
         fi
         local pt_err="$WORK/pt_${pt_name}.err"
         local pt_bin_name
-        pt_bin_name="$(python3 -c "import sys,json; print(json.load(open('$run_dir/fir.json'))['name'])" 2>/dev/null || echo "$pt_name-test")"
+        pt_bin_name="$(grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' "$run_dir/fir.json" | head -1 | sed 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || echo "$pt_name-test")"
+        local pt_bin_err="$WORK/pt_${pt_name}_bin.err"
         if (cd "$run_dir" && env PATH="$install_dir/bin:$PATH" \
               FIRST_LIB_PATH="$lib_dir" \
               "$fir" build 2>"$pt_err" >/dev/null \
-            && "$run_dir/$pt_bin_name" >/dev/null 2>&1); then
+            && "$run_dir/$pt_bin_name" >/dev/null 2>"$pt_bin_err"); then
           pass "$pt_name"
           pt_pass=$((pt_pass+1))
         else
-          fail "$pt_name: $(head -1 "$pt_err" | sed 's/^error//')"
+          local build_err bin_err
+          build_err="$(head -1 "$pt_err" | sed 's/^error//')"
+          bin_err="$(head -1 "$pt_bin_err" 2>/dev/null)"
+          if [[ -n "$build_err" ]]; then
+            fail "$pt_name: $build_err"
+          elif [[ -n "$bin_err" ]]; then
+            fail "$pt_name (runtime): $bin_err"
+          else
+            fail "$pt_name: (no error output — binary may have crashed)"
+          fi
           pt_fail=$((pt_fail+1))
         fi
       done
@@ -518,7 +528,7 @@ run_docker_sanity() {
          set -e
          # Install runtime deps: antlr4/z3 (compiler), clang++ (linker), sqlite3 (FFI tests)
          apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-           ca-certificates libantlr4-runtime-dev libz3-dev clang libsqlite3-dev >/dev/null 2>&1
+           ca-certificates libantlr4-runtime-dev libz3-dev clang libsqlite3-dev python3-minimal >/dev/null 2>&1
          # Run the sanity script from mounted scripts dir
          # We re-invoke with --inner so it uses the already-downloaded tarball
          bash /first-scripts/post-release-sanity.sh ${ver} --inner \
