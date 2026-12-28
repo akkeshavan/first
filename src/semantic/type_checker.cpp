@@ -3668,12 +3668,12 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         // Try resolving as an imported symbol via module resolver, but only
         // through modules that are explicitly imported by this program,
         // respecting the import kind (All/Specific/Default).
+
+        // Check stdlib BEFORE inferring arg types for module lookup, to avoid
+        // double-inferring args (and thus double-firing refinement discharges).
+        if (ast::Type* t = inferStdlibCall(expr)) return t;
+
         if (moduleResolver_ && currentProgram_) {
-            // Temporary debug output for multi-module resolution issues.
-            // This will be removed once the module search path is stable.
-            // It is intentionally minimal to avoid noisy logs.
-            // std::cerr << "[TypeChecker] resolving call to '" << expr->getName()
-            //           << "' in module '" << currentProgram_->getModuleName() << "'\n";
             // Infer argument types first (needed for signature match).
             std::vector<ast::Type*> argTypes;
             for (const auto& arg : expr->getArgs()) {
@@ -3974,9 +3974,6 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
                 }
             }
         }
-
-        // Phase 7.3: Standard library built-ins (I/O, Math, String, Array, Socket, HTTP, JSON)
-        if (ast::Type* t = inferStdlibCall(expr)) return t;
 
         errorReporter_.error(
             expr->getLocation(),
