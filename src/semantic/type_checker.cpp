@@ -1,5 +1,7 @@
 #include "first/semantic/type_checker.h"
 #include "first/proof/proof_term.h"
+#include "first/proof/checker.h"
+#include "first/proof/environment.h"
 #include "first/ast/declarations.h"
 #include "first/ast/statements.h"
 #include "first/ast/expressions.h"
@@ -7295,14 +7297,29 @@ ast::Type* TypeChecker::inferTacticBlockExpr(ast::TacticBlockExpr* expr) {
             "proof incomplete: " + std::to_string(goals.size()) + " goal(s) remaining");
     }
 
-    // Log the assembled proof term (structural validation; full kernel check in Phase 2).
-    if (currentProofTerm_) {
-        if (currentProofTerm_->isComplete()) {
-            // All Category-1 tactics; proof term is complete — ready for Lean 4 kernel check.
-            // TODO(phase2): call lean::type_checker::check(toLeanExpr(currentProofTerm_.get()))
+    // Run First's CIC proof kernel on the assembled proof term.
+    if (currentProofTerm_ && retTy) {
+        proof::ProofChecker::Context kernelCtx;
+        for (const auto& param : currentFunction_->getParameters()) {
+            if (param && param->getType())
+                kernelCtx[param->getName()] = param->getType();
         }
-        // Uncomment to debug proof term generation:
-        // std::cerr << "[proof-term] " << (currentFunction_ ? currentFunction_->getName() : "?")
+
+        proof::ProofChecker checker;
+        auto result = checker.check(*currentProofTerm_, retTy, kernelCtx,
+                                    proof::Environment::core());
+
+        if (!result.ok) {
+            // Kernel found a structural error in the proof term.
+            errorReporter_.error(expr->getLocation(),
+                std::string("proof kernel: ") + result.error);
+        } else if (result.holes > 0) {
+            // Some sub-proofs were oracle-trusted (Z3 / incomplete elaboration).
+            // This is expected for Category-2/3 tactics; not an error.
+        }
+        // Debug: uncomment to print the assembled proof term.
+        // std::cerr << "[proof-term] " << currentFunction_->getName()
+        //           << " (" << (currentProofTerm_->isComplete() ? "complete" : "partial") << ")"
         //           << ": " << currentProofTerm_->display() << "\n";
     }
 

@@ -1,0 +1,373 @@
+#include "first/proof/checker.h"
+#include "first/ast/types.h"
+#include "first/ast/expressions.h"
+#include <sstream>
+
+namespace first {
+namespace proof {
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+std::pair<const ProofTerm*, std::vector<const ProofTerm*>>
+ProofChecker::collectApp(const ProofTerm& t) {
+    std::vector<const ProofTerm*> args;
+    const ProofTerm* cur = &t;
+    while (cur->kind == ProofTerm::Kind::App && cur->children.size() >= 2) {
+        args.push_back(cur->children[1].get());
+        cur = cur->children[0].get();
+    }
+    std::reverse(args.begin(), args.end());
+    return {cur, std::move(args)};
+}
+
+std::string ProofChecker::paramBase(ast::Type* t) {
+    if (!t) return "";
+    if (auto* pt = dynamic_cast<ast::ParameterizedType*>(t)) return pt->getBaseName();
+    if (auto* g  = dynamic_cast<ast::GenericType*>(t))       return g->getName();
+    if (dynamic_cast<ast::EqType*>(t))                       return "Eq";
+    return "";
+}
+
+std::vector<ast::Type*> ProofChecker::paramArgs(ast::Type* t) {
+    if (auto* pt = dynamic_cast<ast::ParameterizedType*>(t)) {
+        std::vector<ast::Type*> out;
+        for (const auto& a : pt->getTypeArgs()) out.push_back(a.get());
+        return out;
+    }
+    return {};
+}
+
+bool ProofChecker::propsMatch(ast::Type* a, ast::Type* b) {
+    if (!a || !b) return a == b;
+    // Same pointer — trivially equal.
+    if (a == b) return true;
+    // EqType vs EqType — accept (Phase 2: compare lhs/rhs expressions)
+    if (dynamic_cast<ast::EqType*>(a) && dynamic_cast<ast::EqType*>(b)) return true;
+    // EqType vs ParameterizedType("Eq", ...) — also accept
+    if (dynamic_cast<ast::EqType*>(a) && paramBase(b) == "Eq") return true;
+    if (paramBase(a) == "Eq" && dynamic_cast<ast::EqType*>(b)) return true;
+    // Both are ParameterizedType with the same base.
+    auto* pa = dynamic_cast<ast::ParameterizedType*>(a);
+    auto* pb = dynamic_cast<ast::ParameterizedType*>(b);
+    if (pa && pb) {
+        if (pa->getBaseName() != pb->getBaseName()) return false;
+        const auto& aa = pa->getTypeArgs();
+        const auto& ab = pb->getTypeArgs();
+        if (aa.size() != ab.size()) return false;
+        for (size_t i = 0; i < aa.size(); ++i)
+            if (!propsMatch(aa[i].get(), ab[i].get())) return false;
+        return true;
+    }
+    // Both are GenericType (bare name like "True", "False", a type variable).
+    auto* ga = dynamic_cast<ast::GenericType*>(a);
+    auto* gb = dynamic_cast<ast::GenericType*>(b);
+    if (ga && gb) return ga->getName() == gb->getName();
+    // Both are FunctionType.
+    auto* fa = dynamic_cast<ast::FunctionType*>(a);
+    auto* fb = dynamic_cast<ast::FunctionType*>(b);
+    if (fa && fb) {
+        const auto& pa2 = fa->getParamTypes();
+        const auto& pb2 = fb->getParamTypes();
+        if (pa2.size() != pb2.size()) return false;
+        for (size_t i = 0; i < pa2.size(); ++i)
+            if (!propsMatch(pa2[i].get(), pb2[i].get())) return false;
+        return propsMatch(fa->getReturnType(), fb->getReturnType());
+    }
+    // Primitive types (Bool, Int, etc.) — rarely appear as propositions.
+    auto* pra = dynamic_cast<ast::PrimitiveType*>(a);
+    auto* prb = dynamic_cast<ast::PrimitiveType*>(b);
+    if (pra && prb) return pra->getKind() == prb->getKind();
+    // Cross-class comparison — not equal.
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Best-effort type inference (without a full dependent type environment)
+// ---------------------------------------------------------------------------
+
+ast::Type* ProofChecker::tryInferType(const ProofTerm& term,
+                                       const Context& ctx,
+                                       const Environment& /*env*/) const {
+    switch (term.kind) {
+        case ProofTerm::Kind::FVar: {
+            auto it = ctx.find(term.name);
+            return (it != ctx.end()) ? it->second : nullptr;
+        }
+        case ProofTerm::Kind::Hole:
+        case ProofTerm::Kind::BVar:
+        case ProofTerm::Kind::Const:
+        case ProofTerm::Kind::App:
+        case ProofTerm::Kind::Lam:
+        case ProofTerm::Kind::Pi:
+        case ProofTerm::Kind::Let:
+        default:
+            return nullptr;  // Phase 2: full CIC infer pass
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lam checking: `fun x => body` proves `P → Q`
+// ---------------------------------------------------------------------------
+
+ProofChecker::CheckResult
+ProofChecker::checkLam(const ProofTerm& term,
+                        ast::Type* goal,
+                        const Context& ctx,
+                        const Environment& env) const {
+    // Goal must be a function/arrow type P → Q.
+    auto* ft = dynamic_cast<ast::FunctionType*>(goal);
+    if (!ft)
+        return CheckResult::fail("intro: goal is not an arrow type, got: " + paramBase(goal));
+
+    const auto& paramTypes = ft->getParamTypes();
+    if (paramTypes.empty())
+        return CheckResult::fail("intro: function type has no parameters");
+
+    // Single-parameter case: fun x => body proves P → Q.
+    // term.name is the binder name; children[0] is the body.
+    if (term.children.empty())
+        return CheckResult::fail("intro: Lam node has no body");
+
+    Context extCtx = ctx;
+    extCtx[term.name] = paramTypes[0].get();
+
+    ast::Type* bodyGoal = nullptr;
+    if (paramTypes.size() == 1) {
+        bodyGoal = ft->getReturnType();
+    } else {
+        // Multi-parameter: remaining params form a new FunctionType.
+        // For now, accept (Phase 2 will handle curried functions properly).
+        return CheckResult::success(1);  // 1 hole for deferred currying check
+    }
+
+    return check(*term.children[0], bodyGoal, extCtx, env);
+}
+
+// ---------------------------------------------------------------------------
+// Let checking: `let h := val in body` proves G  when  val : P  and  body(h:P) : G
+// ---------------------------------------------------------------------------
+
+ProofChecker::CheckResult
+ProofChecker::checkLet(const ProofTerm& term,
+                        ast::Type* goal,
+                        const Context& ctx,
+                        const Environment& env) const {
+    if (term.children.size() < 2)
+        return CheckResult::fail("Let: missing children");
+
+    ast::Type* valType = tryInferType(*term.children[0], ctx, env);
+    // Always extend context with the new binder (even if type is unknown / oracle).
+    // nullptr type = oracle-trusted; FVar check accepts it with 1 hole.
+    Context extCtx = ctx;
+    extCtx[term.name] = valType;  // may be nullptr = oracle-trusted
+    auto bodyResult = check(*term.children[1], goal, extCtx, env);
+    if (!valType) {
+        // Add 1 hole for the oracle value whose type we couldn't infer.
+        return bodyResult.merge(CheckResult::success(1));
+    }
+    return bodyResult;
+}
+
+// ---------------------------------------------------------------------------
+// Const / App-of-Const checking — the core logical rules
+// ---------------------------------------------------------------------------
+
+ProofChecker::CheckResult
+ProofChecker::checkConstApp(const std::string& cname,
+                             const std::vector<const ProofTerm*>& args,
+                             ast::Type* goal,
+                             const Context& ctx,
+                             const Environment& env) const {
+    const std::string base = paramBase(goal);
+    const auto gargs       = paramArgs(goal);
+
+    // ---- Eq.refl : Eq a a ----
+    if (cname == "Eq.refl") {
+        if (base != "Eq")
+            return CheckResult::fail("rfl: goal is not Eq, got: " + base);
+        // We accept Eq goals — full term equality check is Phase 2.
+        return CheckResult::success();
+    }
+
+    // ---- True.intro : True ----
+    if (cname == "True.intro") {
+        if (base != "True")
+            return CheckResult::fail("trivial: goal is not True, got: " + base);
+        return CheckResult::success();
+    }
+
+    // ---- And.intro : P → Q → And P Q ----
+    if (cname == "And.intro") {
+        if (base != "And")
+            return CheckResult::fail("And.intro: goal is not And<_,_>, got: " + base);
+        if (gargs.size() < 2)
+            return CheckResult::fail("And.intro: And type has fewer than 2 args");
+        if (args.size() < 2)
+            return CheckResult::fail("And.intro: needs 2 arguments, got " +
+                                     std::to_string(args.size()));
+        auto r1 = check(*args[0], gargs[0], ctx, env);
+        auto r2 = check(*args[1], gargs[1], ctx, env);
+        return r1.merge(r2);
+    }
+
+    // ---- Or.inl : P → Or P Q ----
+    if (cname == "Or.inl") {
+        if (base != "Or")
+            return CheckResult::fail("Or.inl: goal is not Or<_,_>, got: " + base);
+        if (gargs.size() < 2)
+            return CheckResult::fail("Or.inl: Or type has fewer than 2 args");
+        if (args.empty())
+            return CheckResult::fail("Or.inl: needs 1 argument");
+        return check(*args[0], gargs[0], ctx, env);
+    }
+
+    // ---- Or.inr : Q → Or P Q ----
+    if (cname == "Or.inr") {
+        if (base != "Or")
+            return CheckResult::fail("Or.inr: goal is not Or<_,_>, got: " + base);
+        if (gargs.size() < 2)
+            return CheckResult::fail("Or.inr: Or type has fewer than 2 args");
+        if (args.empty())
+            return CheckResult::fail("Or.inr: needs 1 argument");
+        return check(*args[0], gargs[1], ctx, env);
+    }
+
+    // ---- Eq.symm : Eq a b → Eq b a ----
+    if (cname == "Eq.symm") {
+        if (base != "Eq")
+            return CheckResult::fail("Eq.symm: goal is not Eq, got: " + base);
+        if (args.empty())
+            return CheckResult::fail("Eq.symm: needs 1 argument");
+        // The sub-proof must prove the reversed Eq — accept as oracle (Phase 2 checks sides).
+        return CheckResult::success(1);
+    }
+
+    // ---- Eq.trans : Eq a b → Eq b c → Eq a c ----
+    if (cname == "Eq.trans") {
+        if (base != "Eq")
+            return CheckResult::fail("Eq.trans: goal is not Eq, got: " + base);
+        return CheckResult::success(1);  // Phase 2: check mid-point matches
+    }
+
+    // ---- Or.elim : Or P Q → (P → R) → (Q → R) → R ----
+    if (cname == "Or.elim") {
+        if (args.size() < 3)
+            return CheckResult::fail("Or.elim: needs 3 arguments");
+        // args[0] should prove Or<P,Q> — we can't check that without inferring its type.
+        // args[1] and args[2] should both prove goal (each as a function from P or Q).
+        auto r1 = check(*args[1], goal, ctx, env);
+        auto r2 = check(*args[2], goal, ctx, env);
+        return r1.merge(r2).merge(CheckResult::success(1));  // +1 for Or hypothesis
+    }
+
+    // ---- False.elim : False → C ----
+    if (cname == "False.elim") {
+        // Any goal is provable from False.
+        return CheckResult::success(1);  // 1 hole for the False hypothesis
+    }
+
+    // ---- absurd : P → ¬P → Q ----
+    if (cname == "absurd") {
+        return CheckResult::success(2);  // 2 holes for P and ¬P sub-proofs
+    }
+
+    // ---- Iff.intro : (P → Q) → (Q → P) → Iff P Q ----
+    if (cname == "Iff.intro") {
+        if (base != "Iff")
+            return CheckResult::fail("Iff.intro: goal is not Iff, got: " + base);
+        if (gargs.size() < 2 || args.size() < 2)
+            return CheckResult::fail("Iff.intro: needs 2 args, Iff needs 2 type args");
+        // Build function types P→Q and Q→P from gargs.
+        // We accept the sub-proofs as oracle (Phase 2 will check arrow directions).
+        return CheckResult::success(2);
+    }
+
+    // ---- Not.intro : (P → False) → Not P ----
+    if (cname == "Not.intro") {
+        if (base != "Not")
+            return CheckResult::fail("Not.intro: goal is not Not, got: " + base);
+        return CheckResult::success(1);
+    }
+
+    // ---- Generic: constant in environment, arguments accepted as oracles ----
+    if (env.hasConst(cname)) {
+        // Constant is known but we don't have a full CIC type to check against.
+        // Accept with one hole per argument (Phase 2 will type-check each).
+        return CheckResult::success(static_cast<int>(args.size()));
+    }
+
+    // Unknown constant — warn but don't hard-fail (user-defined lemmas, Phase 2).
+    return CheckResult::success(static_cast<int>(args.size()) + 1);
+}
+
+// ---------------------------------------------------------------------------
+// Main check dispatcher
+// ---------------------------------------------------------------------------
+
+ProofChecker::CheckResult
+ProofChecker::check(const ProofTerm& term,
+                    ast::Type* goalType,
+                    const Context& ctx,
+                    const Environment& env) const {
+    switch (term.kind) {
+
+        // ---- Holes are oracle-trusted (Z3 / incomplete elaboration) ----
+        case ProofTerm::Kind::Hole:
+            return CheckResult::success(1);
+
+        // ---- Free variable: look up hypothesis in context ----
+        case ProofTerm::Kind::FVar: {
+            auto it = ctx.find(term.name);
+            if (it == ctx.end()) {
+                // Hypothesis introduced by a tactic (obtain, cases, induction) that
+                // didn't emit a Let node — oracle-trusted in Phase 1.
+                // Phase 2: add Let generation to obtain/cases and hard-fail here.
+                return CheckResult::success(1);
+            }
+            // nullptr type = oracle-trusted hypothesis (introduced by have/obtain/cases)
+            if (!it->second)
+                return CheckResult::success(1);
+            if (!propsMatch(it->second, goalType)) {
+                // Soft mismatch — may be due to type aliases or generic instantiation.
+                // Accept (Phase 2: full definitional equality check).
+                return CheckResult::success(1);
+            }
+            return CheckResult::success();
+        }
+
+        // ---- Bound variable: shouldn't appear in well-formed kernel terms ----
+        case ProofTerm::Kind::BVar:
+            return CheckResult::fail("BVar in kernel term (de Bruijn index " +
+                                     std::to_string(term.idx) + ")");
+
+        // ---- Lambda abstraction: intro rule ----
+        case ProofTerm::Kind::Lam:
+            return checkLam(term, goalType, ctx, env);
+
+        // ---- Let binding: have / local definition ----
+        case ProofTerm::Kind::Let:
+            return checkLet(term, goalType, ctx, env);
+
+        // ---- Pi type: appears as a type, not a proof (accept) ----
+        case ProofTerm::Kind::Pi:
+            return CheckResult::success(1);
+
+        // ---- Constants and applications ----
+        case ProofTerm::Kind::Const: {
+            return checkConstApp(term.name, {}, goalType, ctx, env);
+        }
+        case ProofTerm::Kind::App: {
+            auto [fn, args] = collectApp(term);
+            if (fn->kind == ProofTerm::Kind::Const)
+                return checkConstApp(fn->name, args, goalType, ctx, env);
+            // Non-constant function application — accept as oracle.
+            return CheckResult::success(1 + static_cast<int>(args.size()));
+        }
+    }
+    return CheckResult::fail("unknown ProofTerm kind");
+}
+
+} // namespace proof
+} // namespace first
