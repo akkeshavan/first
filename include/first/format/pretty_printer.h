@@ -9,6 +9,9 @@ class PrettyPrinter {
 public:
     std::string format(const ast::Program& program);
 
+    // Public single-expression formatter — useful for error messages.
+    std::string formatExprPublic(const ast::Expr* expr) { return formatExpr(expr); }
+
 private:
     int indent_ = 0;
     std::string out_;

@@ -5,6 +5,7 @@
 #include "first/ast/match_case.h"
 #include "first/ast/patterns.h"
 #include "first/semantic/module_resolver.h"
+#include "first/format/pretty_printer.h"
 #include <sstream>
 #include <iostream>
 #include <set>
@@ -6416,6 +6417,52 @@ ast::RefinementType* TypeChecker::resolveToRefinementType(ast::Type* type) {
     return nullptr;
 }
 
+// Return a human-readable string for a refinement predicate expression.
+static std::string predicateToString(ast::Expr* expr) {
+    first::PrettyPrinter pp;
+    return pp.formatExprPublic(expr);
+}
+
+// Try to extract a decimal string from a Z3 model string.
+// Z3 represents rationals in SMT-LIB2 form: "(/ 3.0 2.0)", "(- 1)", "1.5", "42".
+// We simplify common patterns so the error message shows "1.5" not "(/ 3.0 2.0)".
+static std::string simplifyZ3Model(const std::string& model) {
+    // Strip leading/trailing whitespace and newlines.
+    std::string s = model;
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\n' || s.front() == '\r'))
+        s.erase(s.begin());
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\n' || s.back() == '\r'))
+        s.pop_back();
+
+    // Pattern: "p -> <value>" — extract just the value part.
+    auto arrow = s.find(" -> ");
+    if (arrow != std::string::npos)
+        s = s.substr(arrow + 4);
+    while (!s.empty() && s.front() == ' ') s.erase(s.begin());
+
+    // Pattern: "(/ <num> <den>)" — evaluate to decimal.
+    if (s.size() > 4 && s.front() == '(' && s[1] == '/' ) {
+        std::string inner = s.substr(2, s.size() - 3); // "3.0 2.0"
+        std::istringstream iss(inner);
+        double num, den;
+        if ((iss >> num >> den) && den != 0.0) {
+            double val = num / den;
+            std::ostringstream out;
+            // Avoid unnecessary trailing zeros.
+            out << val;
+            return out.str();
+        }
+    }
+
+    // Pattern: "(- <num>)" — negative number.
+    if (s.size() > 4 && s.front() == '(' && s[1] == '-' && s[2] == ' ') {
+        std::string inner = s.substr(3, s.size() - 4);
+        return "-" + inner;
+    }
+
+    return s; // already a plain number
+}
+
 void TypeChecker::dischargeRefinement(ast::RefinementType* refType,
                                        ast::Expr* rhs,
                                        const SourceLocation& loc) {
@@ -6453,17 +6500,26 @@ void TypeChecker::dischargeRefinement(ast::RefinementType* refType,
         Z3_solver_assert(ctx, solver, Z3_mk_not(ctx, predZ3));
         Z3_lbool result = Z3_solver_check(ctx, solver);
         if (result == Z3_L_TRUE) {
-            // SAT: found a value that violates the predicate
-            std::string counterexample;
+            // SAT: found a value that violates the predicate.
+            // 1. Try to get the offending value from the Z3 model.
+            std::string gotValue;
             Z3_model model = Z3_solver_get_model(ctx, solver);
             if (model) {
                 Z3_model_inc_ref(ctx, model);
-                counterexample = Z3_model_to_string(ctx, model);
+                gotValue = simplifyZ3Model(Z3_model_to_string(ctx, model));
                 Z3_model_dec_ref(ctx, model);
             }
-            std::string msg = "Refinement predicate not satisfied";
-            if (!counterexample.empty())
-                msg += " (counterexample: " + counterexample + ")";
+            // 2. Fall back to the source literal if Z3 gave nothing useful.
+            if (gotValue.empty() || gotValue == varName) {
+                if (auto* lit = dynamic_cast<ast::LiteralExpr*>(rhs))
+                    gotValue = lit->getValue();
+            }
+            // 3. Build the error: show predicate and offending value.
+            std::string predStr = predicateToString(pred);
+            std::string msg = "Refinement predicate not satisfied: "
+                              + (gotValue.empty() ? "value" : gotValue)
+                              + " does not satisfy ("
+                              + predStr + ")";
             errorReporter_.error(loc, msg);
         }
         Z3_solver_dec_ref(ctx, solver);
@@ -6491,9 +6547,11 @@ void TypeChecker::dischargeRefinement(ast::RefinementType* refType,
         if (!litVal.has_value()) return;
         auto result = evalBoolExprStatic(pred, varName, *litVal);
         if (result.has_value() && !(*result)) {
+            std::string predStr = predicateToString(pred);
             std::ostringstream msg;
-            msg << "Refinement predicate not satisfied: value " << *litVal
-                << " does not satisfy the constraint";
+            msg << "Refinement predicate not satisfied: "
+                << *litVal << " does not satisfy ("
+                << predStr << ")";
             errorReporter_.error(loc, msg.str());
         }
     }
