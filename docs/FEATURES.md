@@ -110,6 +110,7 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | Refinement types `{x: T \| predicate}` | ✅ | Ch 13 | `refinement_valid` |
 | `Nat` as refinement `{n: Int \| n >= 0}` | ✅ | Ch 13 | `refinement_nat` |
 | Call-site refinement checking | ✅ | Ch 13 | `refinement_arg_valid` |
+| Human-readable refinement error messages (value + predicate) | ✅ v0.7.5 | Ch 13 | — |
 | Universe polymorphism (`Univ` kind) | ✅ | — | `univ_id` |
 | Universe level consistency (`Type N : Type (N+1)`) | ✅ | — | `fail_univ_level_mismatch` |
 | `Prop` sort (proof-irrelevant) | ✅ | Ch 16 | `prop_irrel` |

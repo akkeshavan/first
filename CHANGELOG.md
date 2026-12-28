@@ -4,6 +4,33 @@ All notable changes to the First compiler and standard library are documented he
 
 ---
 
+## [0.7.5] — 2026-12-28
+
+### Highlights
+
+0.7.5 is a polish release focused on refinement type error quality and compiler correctness.
+
+---
+
+### Error messages
+
+- **Human-readable refinement errors** — violations now show the failing value and predicate in plain text instead of raw Z3 SMT-LIB output. For example:
+  ```
+  Refinement predicate not satisfied: 0 does not satisfy (n >= 1)
+  ```
+  Previously the message showed cryptic Z3 model output like `(/ 3.0 2.0)` for float counterexamples and `(- 1)` for negatives.
+- **No duplicate refinement errors** — when a refinement-violating argument was passed to a stdlib function (e.g. `println(f(0))`), the same error was reported twice at the same location. Fixed: each violation now appears exactly once.
+
+---
+
+### Developer tooling
+
+- Pre-release script (`scripts/pre-release.sh`) now runs Docker Linux automatically on every pre-flight check — no manual `--docker` flag needed.
+- Fixed `--force-effects` smoke test in pre-release: the test was silently skipped because the compiler bypasses type-checking when no `-o` output file is specified. The test now passes `-o` correctly.
+- Updated `--force-effects` error message to match the current flag name (was: `--strict`).
+
+---
+
 ## [0.3.0] — 2026-12-01
 
 ### Highlights
