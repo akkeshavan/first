@@ -602,12 +602,12 @@ void TypeChecker::checkInteraction(ast::InteractionDecl* interaction) {
     // Signature (bodyless) interactions: validate signature only
     if (interaction->isSignature()) return;
 
-    // --strict: bare interaction (no effect row) is an error
+    // --force-effects: bare interaction (no effect row) is an error
     if (strictEffects_ && !interaction->hasEffectRow()) {
         errorReporter_.error(
             interaction->getLocation(),
             "interaction '" + interaction->getName() +
-            "' has no effect row (--strict requires interaction<Effect,...>)"
+            "' has no effect row (--force-effects requires interaction<Effect,...>)"
         );
     }
 

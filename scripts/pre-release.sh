@@ -27,7 +27,7 @@
 #   1. Build               cmake --build on Mac host
 #   2. Unit tests          ctest (all test_* binaries)
 #   3. Feature regressions compile + run docker/test-programs (incl. FFI + SQLite)
-#   4. --strict smoke test verify effect-row enforcement flag works
+#   4. --force-effects smoke test verify effect-row enforcement flag works
 #   5. first-examples      applications/ + theorems/
 #   6. first-packages      packages-tests (integration)
 #   7. first-book          examples that have fir.json
@@ -252,34 +252,35 @@ if [[ $QUICK -eq 1 ]]; then
 fi
 
 # ── 4. --strict smoke test ────────────────────────────────────────────────────
-section "4. Effect-row --strict smoke test"
+section "4. Effect-row --force-effects smoke test"
 STRICT_SRC="$TMPDIR/strict_smoke.first"
 cat > "$STRICT_SRC" << 'STRICT_EOF'
 effect IO { testPrint(s: String) -> Unit; }
 interaction<IO> greet() -> Unit { testPrint("hi"); }
 interaction main() -> Unit { greet(); }
 STRICT_EOF
-# bare 'interaction main()' should fail with --strict
-if "$FIRSTC" --strict "$STRICT_SRC" 2>"$TMPDIR/strict_err"; then
-  fail "--strict: accepted bare interaction (should have rejected)"
+# bare 'interaction main()' should fail with --force-effects
+# (must pass -o so type checking runs — without -o the compiler only parses)
+if "$FIRSTC" --force-effects -o "$TMPDIR/strict_smoke_out" "$STRICT_SRC" 2>"$TMPDIR/strict_err"; then
+  fail "--force-effects: accepted bare interaction (should have rejected)"
 else
   if grep -q "has no effect row" "$TMPDIR/strict_err"; then
-    pass "--strict rejects bare interaction"
+    pass "--force-effects rejects bare interaction"
   else
-    fail "--strict: exited non-zero but no 'effect row' error message"
+    fail "--force-effects: exited non-zero but no 'effect row' error message"
     cat "$TMPDIR/strict_err"
   fi
 fi
-# interaction<IO> greet() should compile cleanly with --strict
+# interaction<IO> greet() should compile cleanly with --force-effects
 STRICT_OK_SRC="$TMPDIR/strict_ok.first"
 cat > "$STRICT_OK_SRC" << 'STRICT_EOF'
 effect IO { testPrint(s: String) -> Unit; }
 interaction<IO> main() -> Unit { testPrint("hello"); }
 STRICT_EOF
-if "$FIRSTC" --strict "$STRICT_OK_SRC" 2>"$TMPDIR/strict_ok_err"; then
-  pass "--strict accepts interaction<IO>"
+if "$FIRSTC" --force-effects -o "$TMPDIR/strict_ok_out" "$STRICT_OK_SRC" 2>"$TMPDIR/strict_ok_err"; then
+  pass "--force-effects accepts interaction<IO>"
 else
-  fail "--strict: rejected valid interaction<IO>"
+  fail "--force-effects: rejected valid interaction<IO>"
   cat "$TMPDIR/strict_ok_err"
 fi
 
