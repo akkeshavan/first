@@ -240,6 +240,7 @@ set(COMPILER_LIB_SOURCES
     src/ast/match_expr.cpp
     src/ast/lambda_expr.cpp
     src/ast/select_branch.cpp
+    src/proof/proof_term.cpp
     src/semantic/symbol_table.cpp
     src/semantic/type_checker.cpp
     src/semantic/semantic_checker.cpp

@@ -1,4 +1,5 @@
 #include "first/semantic/type_checker.h"
+#include "first/proof/proof_term.h"
 #include "first/ast/declarations.h"
 #include "first/ast/statements.h"
 #include "first/ast/expressions.h"
@@ -19,6 +20,64 @@
 
 namespace first {
 namespace semantic {
+
+// ---------------------------------------------------------------------------
+// Proof-term helpers (Category-1 kernel checking)
+// ---------------------------------------------------------------------------
+
+// Best-effort translation of a First expression to a proof term.
+// Handles variable references and constructor applications; returns Hole otherwise.
+static std::unique_ptr<proof::ProofTerm> exprToPT(const ast::Expr* e) {
+    if (!e) return proof::ProofTerm::hole("null");
+    if (auto* v = dynamic_cast<const ast::VariableExpr*>(e))
+        return proof::ProofTerm::fvar(v->getName());
+    if (auto* ctor = dynamic_cast<const ast::ConstructorExpr*>(e)) {
+        auto fn = proof::ProofTerm::constant(ctor->getConstructorName());
+        for (const auto& arg : ctor->getArguments())
+            fn = proof::ProofTerm::app(std::move(fn), exprToPT(arg.get()));
+        return fn;
+    }
+    // Other expression forms (binary ops, literals, lambdas, etc.) → opaque hole.
+    // Expand this switch as needed when wiring the Lean 4 kernel FFI.
+    return proof::ProofTerm::hole("opaque-expr");
+}
+
+// Create N continuations that each fill slot[i]; when all N slots are filled,
+// call parentCont with assemble(slots).  Uses shared_ptr<State> so each
+// closure is copy-constructible (required by std::function).
+using ProofCont = proof::ProofCont;
+static std::vector<ProofCont> makeSlotConts(
+    int n,
+    ProofCont parentCont,
+    std::function<std::unique_ptr<proof::ProofTerm>(
+        std::vector<std::unique_ptr<proof::ProofTerm>>)> assemble)
+{
+    struct State {
+        int total, filled = 0;
+        std::vector<std::unique_ptr<proof::ProofTerm>> slots;
+        ProofCont parentCont;
+        std::function<std::unique_ptr<proof::ProofTerm>(
+            std::vector<std::unique_ptr<proof::ProofTerm>>)> assemble;
+    };
+    auto st = std::make_shared<State>();
+    st->total = n;
+    st->slots.resize(n);
+    st->parentCont = std::move(parentCont);
+    st->assemble = std::move(assemble);
+
+    std::vector<ProofCont> conts;
+    for (int i = 0; i < n; ++i) {
+        conts.push_back([st, i](std::unique_ptr<proof::ProofTerm> t) {
+            st->slots[i] = std::move(t);
+            ++st->filled;
+            if (st->filled == st->total && st->parentCont)
+                st->parentCont(st->assemble(std::move(st->slots)));
+        });
+    }
+    return conts;
+}
+
+// ---------------------------------------------------------------------------
 
 static ast::Type* getEffectiveType(ast::Type* type);
 
@@ -7206,6 +7265,9 @@ ast::Type* TypeChecker::inferTacticBlockExpr(ast::TacticBlockExpr* expr) {
     }
     ast::Type* retTy = currentFunction_->getReturnType();
 
+    // Reset proof term assembly for this theorem.
+    currentProofTerm_.reset();
+
     // Build initial proof state: one goal with all function params as hypotheses
     std::vector<ProofGoal> goals(1);
     goals[0].target = copyType(retTy);
@@ -7214,6 +7276,10 @@ ast::Type* TypeChecker::inferTacticBlockExpr(ast::TacticBlockExpr* expr) {
             goals[0].hyps.push_back({param->getName(), copyType(param->getType())});
         }
     }
+    // Root continuation: store the assembled proof term.
+    goals[0].cont = [this](std::unique_ptr<proof::ProofTerm> t) {
+        currentProofTerm_ = std::move(t);
+    };
 
     // Process each tactic
     for (const auto& tactic : expr->getTactics()) {
@@ -7227,6 +7293,17 @@ ast::Type* TypeChecker::inferTacticBlockExpr(ast::TacticBlockExpr* expr) {
     if (!goals.empty()) {
         errorReporter_.error(expr->getLocation(),
             "proof incomplete: " + std::to_string(goals.size()) + " goal(s) remaining");
+    }
+
+    // Log the assembled proof term (structural validation; full kernel check in Phase 2).
+    if (currentProofTerm_) {
+        if (currentProofTerm_->isComplete()) {
+            // All Category-1 tactics; proof term is complete — ready for Lean 4 kernel check.
+            // TODO(phase2): call lean::type_checker::check(toLeanExpr(currentProofTerm_.get()))
+        }
+        // Uncomment to debug proof term generation:
+        // std::cerr << "[proof-term] " << (currentFunction_ ? currentFunction_->getName() : "?")
+        //           << ": " << currentProofTerm_->display() << "\n";
     }
 
     // Return the declared return type (proof-irrelevant at runtime: i64 1 regardless).
@@ -7271,7 +7348,11 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             errorReporter_.error(tac.loc, "refl: lhs and rhs are not definitionally equal");
             return;
         }
-        goals.erase(goals.begin());
+        {
+            auto cont = std::move(goal.cont);
+            goals.erase(goals.begin());
+            if (cont) cont(proof::ProofTerm::constant("Eq.refl"));
+        }
         break;
     }
     case ast::TacticNode::Kind::Intro: {
@@ -7284,6 +7365,11 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             if (matchImplication(g.target.get(), &P, &Q)) {
                 g.hyps.push_back({nm, copyType(P)});
                 g.target = copyType(Q);
+                // Wrap future proof body in a lambda for this binder.
+                auto oldCont = g.cont;
+                g.cont = [oldCont, nm](std::unique_ptr<proof::ProofTerm> body) {
+                    if (oldCont) oldCont(proof::ProofTerm::lam(nm, std::move(body)));
+                };
             } else {
                 errorReporter_.error(tac.loc, "intro: goal is not an implication (function type)");
                 return;
@@ -7306,13 +7392,21 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             errorReporter_.error(tac.loc, "exact: term type does not match goal");
             return;
         }
-        goals.erase(goals.begin());
+        {
+            auto cont = std::move(goal.cont);
+            auto pt = exprToPT(tac.term.get());
+            goals.erase(goals.begin());
+            if (cont) cont(std::move(pt));
+        }
         break;
     }
     case ast::TacticNode::Kind::Assumption: {
         for (auto& h : goal.hyps) {
             if (isAssignable(h.type.get(), goal.target.get())) {
+                auto cont = std::move(goal.cont);
+                std::string hname = h.name;
                 goals.erase(goals.begin());
+                if (cont) cont(proof::ProofTerm::fvar(hname));
                 return;
             }
         }
@@ -7354,6 +7448,14 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     case ast::TacticNode::Kind::Constructor: {
         ast::Type* P = nullptr; ast::Type* Q = nullptr;
         if (matchAnd(goal.target.get(), &P, &Q)) {
+            auto slotConts = makeSlotConts(2, std::move(goal.cont),
+                [](std::vector<std::unique_ptr<proof::ProofTerm>> s) {
+                    return proof::ProofTerm::app(
+                        proof::ProofTerm::app(
+                            proof::ProofTerm::constant("And.intro"),
+                            std::move(s[0])),
+                        std::move(s[1]));
+                });
             ProofGoal g1, g2;
             for (auto& h : goal.hyps) {
                 g1.hyps.push_back({h.name, copyType(h.type.get())});
@@ -7361,13 +7463,17 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             }
             g1.target = copyType(P);
             g2.target = copyType(Q);
+            g1.cont = std::move(slotConts[0]);
+            g2.cont = std::move(slotConts[1]);
             goals.erase(goals.begin());
             goals.insert(goals.begin(), std::move(g2));
             goals.insert(goals.begin(), std::move(g1));
         } else {
             auto* pt = dynamic_cast<ast::ParameterizedType*>(goal.target.get());
             if (pt && pt->getBaseName() == "True") {
+                auto cont = std::move(goal.cont);
                 goals.erase(goals.begin());
+                if (cont) cont(proof::ProofTerm::constant("True.intro"));
             } else {
                 errorReporter_.error(tac.loc, "constructor: goal is not And or True");
             }
@@ -7406,7 +7512,10 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         if (!termTy) { errorReporter_.error(tac.loc, "apply: could not infer term type"); return; }
         // If termTy equals goal, close immediately
         if (isAssignable(termTy, goal.target.get())) {
+            auto cont = std::move(goal.cont);
+            auto pt = exprToPT(tac.term.get());
             goals.erase(goals.begin());
+            if (cont) cont(std::move(pt));
             break;
         }
         // Peel function type layers to find subgoals
@@ -7428,14 +7537,29 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             errorReporter_.error(tac.loc, "apply: term type does not match goal");
             return;
         }
+        // Build slot continuations: apply f to N argument proofs → App(App(f, s[0]), ..., s[N-1])
+        int nSlots = static_cast<int>(newGoals.size());
+        auto fnPT = exprToPT(tac.term.get());
+        // Shared_ptr so the lambda is copy-constructible inside std::function.
+        auto sharedFn = std::make_shared<std::unique_ptr<proof::ProofTerm>>(std::move(fnPT));
+        auto slotConts = makeSlotConts(nSlots, std::move(goal.cont),
+            [sharedFn](std::vector<std::unique_ptr<proof::ProofTerm>> s) {
+                auto term = std::move(*sharedFn);
+                for (auto& arg : s)
+                    term = proof::ProofTerm::app(std::move(term), std::move(arg));
+                return term;
+            });
         // Copy hypotheses before erasing goal
         std::vector<TacticHyp> hyps_copy;
         for (auto& h : goal.hyps) hyps_copy.push_back({h.name, copyType(h.type.get())});
         goals.erase(goals.begin());
-        for (auto it = newGoals.rbegin(); it != newGoals.rend(); ++it) {
+        int slotIdx = 0;
+        for (auto it = newGoals.rbegin(); it != newGoals.rend(); ++it, ++slotIdx) {
             ProofGoal g;
             for (auto& h : hyps_copy) g.hyps.push_back({h.name, copyType(h.type.get())});
             g.target = std::move(*it);
+            // Assign conts in forward order (slot 0 = first goal = front of queue).
+            g.cont = std::move(slotConts[nSlots - 1 - slotIdx]);
             goals.insert(goals.begin(), std::move(g));
         }
         break;
@@ -7458,6 +7582,19 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             return;
         }
         goal.hyps.push_back({tac.bindName, copyType(tac.type.get())});
+        // Wrap future proof body in a let-binding for h.
+        {
+            auto oldCont = goal.cont;
+            auto hname = tac.bindName;
+            auto val = exprToPT(tac.term.get());
+            // Share val across the closure (it must be copy-constructible for std::function).
+            auto sharedVal = std::make_shared<std::unique_ptr<proof::ProofTerm>>(std::move(val));
+            goal.cont = [oldCont, hname, sharedVal](std::unique_ptr<proof::ProofTerm> body) {
+                if (oldCont)
+                    oldCont(proof::ProofTerm::let_(hname,
+                        std::move(*sharedVal), std::move(body)));
+            };
+        }
         break;
     }
     case ast::TacticNode::Kind::Show: {
@@ -7537,6 +7674,18 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         if (!hty) { errorReporter_.error(tac.loc, "cases: hypothesis '" + hname + "' not found"); return; }
         ast::Type* P = nullptr; ast::Type* Q = nullptr;
         if (matchOr(hty, &P, &Q)) {
+            // Or.elim(h, fun h_left => s[0], fun h_right => s[1])
+            std::string capturedH = hname;
+            auto slotConts = makeSlotConts(2, std::move(goal.cont),
+                [capturedH](std::vector<std::unique_ptr<proof::ProofTerm>> s) {
+                    return proof::ProofTerm::app(
+                        proof::ProofTerm::app(
+                            proof::ProofTerm::app(
+                                proof::ProofTerm::constant("Or.elim"),
+                                proof::ProofTerm::fvar(capturedH)),
+                            proof::ProofTerm::lam("h_left", std::move(s[0]))),
+                        proof::ProofTerm::lam("h_right", std::move(s[1])));
+                });
             ProofGoal g1, g2;
             for (auto& h : goal.hyps) {
                 if (h.name != hname) {
@@ -7548,6 +7697,8 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             g2.hyps.push_back({"h_right", copyType(Q)});
             g1.target = copyType(goal.target.get());
             g2.target = copyType(goal.target.get());
+            g1.cont = std::move(slotConts[0]);
+            g2.cont = std::move(slotConts[1]);
             goals.erase(goals.begin());
             goals.insert(goals.begin(), std::move(g2));
             goals.insert(goals.begin(), std::move(g1));
@@ -7585,8 +7736,14 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 std::vector<TacticHyp> baseHyps2;
                 for (auto& h : goal.hyps)
                     if (h.name != hname) baseHyps2.push_back({h.name, copyType(h.type.get())});
+                int nCtors = static_cast<int>(adt2->getConstructors().size());
+                auto slotConts2 = makeSlotConts(nCtors, std::move(goal.cont),
+                    [adtName2](std::vector<std::unique_ptr<proof::ProofTerm>> /*s*/) {
+                        return proof::ProofTerm::hole("cases-adt:" + adtName2);
+                    });
                 goals.erase(goals.begin());
-                for (auto ci = adt2->getConstructors().rbegin(); ci != adt2->getConstructors().rend(); ++ci) {
+                int ctorIdx = 0;
+                for (auto ci = adt2->getConstructors().rbegin(); ci != adt2->getConstructors().rend(); ++ci, ++ctorIdx) {
                     const auto& ctor = *ci;
                     ProofGoal sub;
                     for (auto& h : baseHyps2) sub.hyps.push_back({h.name, copyType(h.type.get())});
@@ -7595,6 +7752,7 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                             copyType(ctor->getArgumentTypes()[i].get())});
                     }
                     sub.target = copyType(savedTarget2.get());
+                    sub.cont = std::move(slotConts2[nCtors - 1 - ctorIdx]);
                     goals.insert(goals.begin(), std::move(sub));
                 }
             }
@@ -7605,9 +7763,18 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     case ast::TacticNode::Kind::Linarith:
     case ast::TacticNode::Kind::Omega:
     case ast::TacticNode::Kind::NormNum: {
-        // Arithmetic tactics: optimistically close the goal
-        // (Z3 validation can be added later; for now trust the user)
-        goals.erase(goals.begin());
+        // Category-2 oracle tactics: close the goal with a Hole pending certificate.
+        // Proof term will be filled once Z3 certificate extraction is wired up.
+        {
+            const char* tacName =
+                tac.kind == ast::TacticNode::Kind::Ring     ? "ring"
+              : tac.kind == ast::TacticNode::Kind::Linarith ? "linarith"
+              : tac.kind == ast::TacticNode::Kind::Omega    ? "omega"
+              :                                               "norm_num";
+            auto cont = std::move(goal.cont);
+            goals.erase(goals.begin());
+            if (cont) cont(proof::ProofTerm::hole(std::string("oracle:") + tacName));
+        }
         break;
     }
     case ast::TacticNode::Kind::Decide: {
@@ -7685,10 +7852,19 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         for (auto& h : goal.hyps)
             if (h.name != varName) baseHyps.push_back({h.name, copyType(h.type.get())});
 
+        // Create slot conts for each constructor case; assembler produces a Hole
+        // (full recursor term assembly is Phase 2, once kernel FFI is wired).
+        int nCtorsInd = static_cast<int>(adt->getConstructors().size());
+        auto indSlotConts = makeSlotConts(nCtorsInd, std::move(goal.cont),
+            [adtName](std::vector<std::unique_ptr<proof::ProofTerm>> /*s*/) {
+                return proof::ProofTerm::hole("induction:" + adtName);
+            });
+
         goals.erase(goals.begin());
 
         // One sub-goal per constructor, in reverse order so front is first ctor
-        for (auto ci = adt->getConstructors().rbegin(); ci != adt->getConstructors().rend(); ++ci) {
+        int indCtorIdx = 0;
+        for (auto ci = adt->getConstructors().rbegin(); ci != adt->getConstructors().rend(); ++ci, ++indCtorIdx) {
             const auto& ctor = *ci;
             ProofGoal sub;
             for (auto& h : baseHyps) sub.hyps.push_back({h.name, copyType(h.type.get())});
@@ -7723,6 +7899,7 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 ast::ConstructorExpr ctorApp(tac.loc, ctor->getName(), std::move(ctorArgs));
                 sub.target = substituteInType(savedTarget.get(), varName, &ctorApp, *this);
             }
+            sub.cont = std::move(indSlotConts[nCtorsInd - 1 - indCtorIdx]);
             goals.insert(goals.begin(), std::move(sub));
         }
         break;
@@ -7823,7 +8000,11 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             errorReporter_.error(tac.loc, "rfl: sides are not definitionally equal");
             return;
         }
-        goals.erase(goals.begin());
+        {
+            auto cont = std::move(goal.cont);
+            goals.erase(goals.begin());
+            if (cont) cont(proof::ProofTerm::constant("Eq.refl"));
+        }
         break;
     }
 
@@ -7880,14 +8061,21 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 tac.loc, eq->getRhsShared(), eq->getLhsShared(),
                 eq->getBaseType() ? copyType(eq->getBaseType()) : nullptr);
             goal.hyps.push_back({"h" + hname + "_symm", std::move(newEq)});
+            // No continuation change: symm h just adds a hypothesis, doesn't close the goal.
         } else {
-            // symm: reverse the current equality goal
+            // symm: reverse the current equality goal; wrap future proof in Eq.symm application.
             auto* eq = dynamic_cast<ast::EqType*>(goal.target.get());
             if (!eq) { errorReporter_.error(tac.loc, "symm: goal is not an equality"); return; }
             auto newEq = std::make_unique<ast::EqType>(
                 tac.loc, eq->getRhsShared(), eq->getLhsShared(),
                 eq->getBaseType() ? copyType(eq->getBaseType()) : nullptr);
             goal.target = std::move(newEq);
+            auto oldCont = goal.cont;
+            goal.cont = [oldCont](std::unique_ptr<proof::ProofTerm> body) {
+                if (oldCont)
+                    oldCont(proof::ProofTerm::app(
+                        proof::ProofTerm::constant("Eq.symm"), std::move(body)));
+            };
         }
         break;
     }

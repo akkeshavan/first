@@ -6,9 +6,11 @@
 #include "first/ast/types.h"
 #include "first/ast/patterns.h"
 #include "first/ast/program.h"
+#include "first/proof/proof_term.h"
 #include "first/semantic/symbol_table.h"
 #include "first/error_reporter.h"
 #include "first/source_location.h"
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -100,6 +102,8 @@ private:
     std::vector<std::unique_ptr<ast::Type>> substitutedReturnTypes_;
     // Names of @[simp]-marked lemmas (registered during checkFunction, used by simp tactic)
     std::vector<std::string> simpLemmaNames_;
+    // Proof term assembled by the last tactic block; set when all goals close via continuations.
+    std::unique_ptr<proof::ProofTerm> currentProofTerm_;
     // Type class registries
     std::unordered_map<std::string, ast::ClassDecl*> classRegistry_;
     std::unordered_map<std::string, ast::InstanceDecl*> instanceRegistry_; // key: "ClassName_TypeArgStr"
@@ -255,6 +259,8 @@ private:
     struct ProofGoal {
         std::vector<TacticHyp> hyps;
         std::unique_ptr<ast::Type> target;
+        // Called with the proof term when this goal is closed; null = no term tracking.
+        proof::ProofCont cont;
         ast::Type* findHyp(const std::string& n) const {
             for (auto& h : hyps) if (h.name == n) return h.type.get();
             return nullptr;
