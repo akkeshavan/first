@@ -234,6 +234,7 @@ pass typecheck tactic_sorry
 pass typecheck tactic_rfl
 pass typecheck tactic_trivial
 pass typecheck tactic_symm
+pass typecheck tactic_symm_asymm
 pass typecheck tactic_exfalso
 pass typecheck tactic_congr
 pass typecheck tactic_use

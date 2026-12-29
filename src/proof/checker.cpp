@@ -411,43 +411,80 @@ ProofChecker::checkConstApp(const std::string& cname,
             return CheckResult::fail("Eq.symm: goal is not Eq, got: " + base);
         if (args.empty())
             return CheckResult::fail("Eq.symm: needs 1 argument");
-        // The sub-proof must prove the reversed Eq — accept as oracle (Phase 2 checks sides).
-        return CheckResult::success(1);
+        // Build Eq(a, b) from goal Eq(b, a) by flipping; shared_ptr borrows from EqType.
+        if (auto* et = dynamic_cast<ast::EqType*>(goal)) {
+            auto flipped = std::make_unique<ast::EqType>(
+                SourceLocation{}, et->getRhsShared(), et->getLhsShared());
+            return check(*args[0], flipped.get(), ctx, env);
+        }
+        return CheckResult::success(1);  // oracle fallback for non-EqType goal
     }
 
     // ---- Eq.trans : Eq a b → Eq b c → Eq a c ----
     if (cname == "Eq.trans") {
         if (base != "Eq")
             return CheckResult::fail("Eq.trans: goal is not Eq, got: " + base);
-        return CheckResult::success(1);  // Phase 2: check mid-point matches
+        if (args.size() < 2) return CheckResult::success(static_cast<int>(args.size()));
+        auto* et = dynamic_cast<ast::EqType*>(goal);
+        if (!et) return CheckResult::success(2);
+        // Infer the mid-point b from args[0]'s type (works when args[0] is an FVar).
+        ast::Type* arg0Ty = tryInferType(*args[0], ctx, env);
+        if (auto* arg0Eq = dynamic_cast<ast::EqType*>(arg0Ty)) {
+            // Check args[0] : Eq(a, b) and args[1] : Eq(b, c).
+            auto firstGoal  = std::make_unique<ast::EqType>(
+                SourceLocation{}, et->getLhsShared(), arg0Eq->getRhsShared());
+            auto secondGoal = std::make_unique<ast::EqType>(
+                SourceLocation{}, arg0Eq->getRhsShared(), et->getRhsShared());
+            auto r1 = check(*args[0], firstGoal.get(), ctx, env);
+            if (!r1.ok) return r1;
+            return r1.merge(check(*args[1], secondGoal.get(), ctx, env));
+        }
+        return CheckResult::success(2);  // oracle fallback when mid-point is unknown
     }
 
     // ---- Or.elim : Or P Q → (P → R) → (Q → R) → R ----
     if (cname == "Or.elim") {
         if (args.size() < 3)
             return CheckResult::fail("Or.elim: needs 3 arguments");
-        // args[0] proves Or<P,Q> — oracle-trusted (can't infer Or type without elaboration).
-        // args[1] = Lam("h_left", body1) proves P → R;  check body1 against goal with binder.
-        // args[2] = Lam("h_right", body2) proves Q → R; check body2 against goal with binder.
-        // Calling check(Lam, goal) fails when goal isn't a function type, so we
-        // special-case Lam arguments and check their bodies directly.
-        auto checkBranch = [&](const ProofTerm* arg) -> CheckResult {
+        // Try to infer P and Q by looking up the Or hypothesis type.
+        ast::Type* arg0Ty = tryInferType(*args[0], ctx, env);
+        ast::Type* P_ty = nullptr;
+        ast::Type* Q_ty = nullptr;
+        if (auto* pt = dynamic_cast<ast::ParameterizedType*>(arg0Ty)) {
+            if (pt->getBaseName() == "Or" && pt->getTypeArgs().size() >= 2) {
+                P_ty = pt->getTypeArgs()[0].get();
+                Q_ty = pt->getTypeArgs()[1].get();
+            }
+        }
+        // args[1] = Lam(h_left, body1) proves P → R; args[2] = Lam(h_right, body2) proves Q → R.
+        auto checkBranch = [&](const ProofTerm* arg, ast::Type* binder_ty) -> CheckResult {
             if (arg->kind == ProofTerm::Kind::Lam && !arg->children.empty()) {
                 Context extCtx = ctx;
-                extCtx[arg->name] = nullptr;  // binder type unknown (P or Q) — oracle-trusted
+                extCtx[arg->name] = binder_ty;  // typed if P/Q was inferable
                 return check(*arg->children[0], goal, extCtx, env);
             }
             return check(*arg, goal, ctx, env);
         };
-        auto r1 = checkBranch(args[1]);
-        auto r2 = checkBranch(args[2]);
+        auto r1 = checkBranch(args[1], P_ty);
+        auto r2 = checkBranch(args[2], Q_ty);
         return r1.merge(r2).merge(CheckResult::success(1));  // +1 for Or hypothesis
     }
 
     // ---- False.elim : False → C ----
     if (cname == "False.elim") {
-        // Any goal is provable from False.
-        return CheckResult::success(1);  // 1 hole for the False hypothesis
+        // Any goal is provable from False — verify the argument has type False.
+        if (!args.empty()) {
+            ast::Type* arg0Ty = tryInferType(*args[0], ctx, env);
+            if (arg0Ty) {
+                // The False type may be an ADT or builtin; check by name via paramBase.
+                const std::string argBase = paramBase(arg0Ty);
+                if (!argBase.empty() && argBase != "False")
+                    return CheckResult::fail("False.elim: argument type is '" + argBase +
+                                             "', expected False");
+                return check(*args[0], arg0Ty, ctx, env);
+            }
+        }
+        return CheckResult::success(1);  // oracle when type can't be inferred
     }
 
     // ---- absurd : P → ¬P → Q ----
@@ -479,6 +516,15 @@ ProofChecker::checkConstApp(const std::string& cname,
     if (cname == "Not.intro") {
         if (base != "Not")
             return CheckResult::fail("Not.intro: goal is not Not, got: " + base);
+        if (!args.empty()) {
+            const auto* arg = args[0];
+            if (arg->kind == ProofTerm::Kind::Lam && !arg->children.empty()) {
+                Context extCtx = ctx;
+                extCtx[arg->name] = !gargs.empty() ? gargs[0] : nullptr;  // h : P
+                auto falseType = std::make_unique<ast::GenericType>(SourceLocation{}, "False");
+                return check(*arg->children[0], falseType.get(), extCtx, env);
+            }
+        }
         return CheckResult::success(1);
     }
 
@@ -510,37 +556,75 @@ ProofChecker::checkConstApp(const std::string& cname,
         return contResult.merge(CheckResult::success(rewrittenGoal ? 0 : 1));
     }
 
-    // ---- Nat.rec : motive 0 → (∀ n, motive n → motive (n+1)) → ∀ n, motive n ----
-    // args[0] = base proof, args[1] = step proof (Lam(n, Lam(ih, body))), args[2] = target nat.
-    // Phase 2: substitute n=0/n=succ(k) and type-check exactly.
-    // Phase 1: oracle for base; structural check for step Lam body with n and ih in context.
+    // ---- Nat.rec : motive 0 → (∀ k, motive k → motive (k+1)) → ∀ n, motive n ----
+    // args[0] = base proof, args[1] = step Lam(k, Lam(ih, body)), args[2] = target nat FVar.
+    // Substitute args[2]'s name → Zero for base, → Succ(k) for step, then check exactly.
     if (cname == "Nat.rec") {
         if (args.empty()) return CheckResult::success(0);
-        auto r = CheckResult::success(1);  // 1 oracle hole for base case (goal = P 0, not P n)
+
+        // Extract the induction variable name from args[2] when it is a simple FVar.
+        std::string inductVar;
+        if (args.size() >= 3 && args[2]->kind == ProofTerm::Kind::FVar)
+            inductVar = args[2]->name;
+
+        // Returns true when substInGoal produced the _substUnknown sentinel.
+        auto isUnknownSubst = [](ast::Type* t) {
+            if (auto* g = dynamic_cast<ast::GenericType*>(t))
+                return g->getName() == "_substUnknown";
+            return false;
+        };
+
+        // --- Base case: check args[0] against goal[inductVar ↦ Zero] ---
+        CheckResult rBase = CheckResult::success(1);  // oracle default
+        if (!inductVar.empty()) {
+            std::vector<std::unique_ptr<ast::Expr>> noArgs;
+            auto zeroExpr = std::make_unique<ast::ConstructorExpr>(
+                SourceLocation{}, "Zero", std::move(noArgs));
+            auto baseGoal = substInGoal(goal, inductVar, zeroExpr.get());
+            if (baseGoal && !isUnknownSubst(baseGoal.get()))
+                rBase = check(*args[0], baseGoal.get(), ctx, env);
+        }
+        if (!rBase.ok) return rBase;
+
+        // --- Step case: Lam(k, Lam(ih, body)) checked against goal[inductVar ↦ Succ(k)] ---
+        CheckResult rStep = CheckResult::success(1);
         if (args.size() >= 2) {
             const auto* stepArg = args[1];
             if (stepArg->kind == ProofTerm::Kind::Lam && !stepArg->children.empty()) {
+                const std::string& kName = stepArg->name;
                 Context ctx1 = ctx;
-                ctx1[stepArg->name] = nullptr;  // n : Nat (oracle-typed)
+                ctx1[kName] = nullptr;  // k : Nat (oracle-typed)
                 const auto* innerLam = stepArg->children[0].get();
                 if (innerLam && innerLam->kind == ProofTerm::Kind::Lam &&
                         !innerLam->children.empty()) {
                     Context ctx2 = ctx1;
-                    ctx2[innerLam->name] = nullptr;  // ih : motive n (oracle-typed)
-                    // Structural check: goal is a placeholder (Phase 2: substituted goal P(n+1))
-                    auto stepResult = check(*innerLam->children[0], goal, ctx2, env);
-                    if (!stepResult.ok) return stepResult;
-                    r = r.merge(stepResult);
+                    ctx2[innerLam->name] = nullptr;  // ih : motive k (oracle-typed)
+                    // Build goal[inductVar ↦ Succ(k)] for the step case.
+                    ast::Type* stepGoal = goal;
+                    std::unique_ptr<ast::Type> substStepGoal;
+                    if (!inductVar.empty()) {
+                        auto kVar = std::make_unique<ast::VariableExpr>(SourceLocation{}, kName);
+                        std::vector<std::unique_ptr<ast::Expr>> succArgs;
+                        succArgs.push_back(std::move(kVar));
+                        auto succK = std::make_unique<ast::ConstructorExpr>(
+                            SourceLocation{}, "Succ", std::move(succArgs));
+                        substStepGoal = substInGoal(goal, inductVar, succK.get());
+                        if (substStepGoal && !isUnknownSubst(substStepGoal.get()))
+                            stepGoal = substStepGoal.get();
+                    }
+                    rStep = check(*innerLam->children[0], stepGoal, ctx2, env);
+                    if (!rStep.ok) return rStep;
                 } else if (innerLam) {
-                    auto stepResult = check(*innerLam, goal, ctx1, env);
-                    if (!stepResult.ok) return stepResult;
-                    r = r.merge(stepResult);
+                    rStep = check(*innerLam, goal, ctx1, env);
+                    if (!rStep.ok) return rStep;
                 }
             } else {
-                r = r.merge(CheckResult::success(1));  // oracle for non-Lam step
+                rStep = CheckResult::success(1);  // oracle for non-Lam step
             }
         }
-        if (args.size() >= 3) r = r.merge(CheckResult::success(1));  // oracle for n arg
+
+        CheckResult r = rBase.merge(rStep);
+        if (args.size() >= 3) r = r.merge(CheckResult::success(1));  // n arg still oracle
         return r;
     }
 

@@ -1,0 +1,5 @@
+// symm on a non-degenerate Eq: kernel must flip Eq(b,a) goal to Eq(a,b) to verify
+theorem symmAsymm(a: Int, b: Int, h: Eq(a, b)) -> Eq(b, a) by {
+  symm;
+  exact h;
+}
