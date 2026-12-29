@@ -1,0 +1,8 @@
+// Theorem calls a non-total recursive function — must error
+function diverge(n: Int) -> Int {
+  return diverge(n);
+}
+
+theorem bad(n: Int) -> Eq(diverge(n), diverge(n)) by {
+  refl;
+}

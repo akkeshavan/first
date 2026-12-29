@@ -23,6 +23,14 @@
 namespace first {
 namespace semantic {
 
+// Forward declarations for static termination helpers used in checkProgram pre-scan
+static void visitStmtsForTermination(
+    const std::vector<std::unique_ptr<ast::Stmt>>& stmts,
+    const std::string& funcName,
+    const std::vector<std::unique_ptr<ast::Parameter>>& params,
+    std::map<std::string, std::string> subtermsOf,
+    bool& hasRecursion, bool& decreases);
+
 // ---------------------------------------------------------------------------
 // Proof-term helpers (Category-1 kernel checking)
 // ---------------------------------------------------------------------------
@@ -346,6 +354,21 @@ void TypeChecker::checkProgram(ast::Program* program) {
         checkImplementation(impl.get());
     }
     
+    // Third pass (pre-scan): identify recursive non-total functions so theorem call sites can reject them.
+    // A function is "non-total recursive" when it calls itself without @[total] or 'total function'.
+    nonTotalRecursiveFns_.clear();
+    for (const auto& func : program->getFunctions()) {
+        if (!func || func->isTotal() || func->isTheorem() || func->isSignature()) continue;
+        // Wire @[total] attribute to the isTotal flag before scanning
+        if (func->hasAttribute("total")) { func->setTotal(true); continue; }
+        bool hasRecursion = false, decreases = false;
+        std::map<std::string, std::string> subtermsOf;
+        visitStmtsForTermination(func->getBody(), func->getName(), func->getParameters(),
+                                 subtermsOf, hasRecursion, decreases);
+        if (hasRecursion)
+            nonTotalRecursiveFns_.insert(func->getName());
+    }
+
     // Third pass: type check all functions and interactions
     for (const auto& func : program->getFunctions()) {
         checkFunction(func.get());
@@ -517,6 +540,55 @@ void TypeChecker::checkInstanceDecl(ast::InstanceDecl* inst) {
 
 void TypeChecker::checkFunction(ast::FunctionDecl* func) {
     if (!func) return;
+
+    // Wire @[total] attribute to the isTotal flag (pre-scan above already did non-theorem functions;
+    // this handles theorems annotated with @[total] and any function missed by ordering).
+    if (func->hasAttribute("total") && !func->isTotal())
+        func->setTotal(true);
+
+    // Totality enforcement for theorem signatures: scan return type and parameter types for
+    // calls to non-total recursive functions. These expression-in-type calls never go through
+    // visitFunctionCallExpr, so they need a dedicated walk.
+    if (func->isTheorem() && !nonTotalRecursiveFns_.empty()) {
+        // Scan an Expr for non-total calls; reports error on the first hit.
+        std::function<void(ast::Expr*)> checkExprTotality = [&](ast::Expr* e) {
+            if (!e) return;
+            if (auto* call = dynamic_cast<ast::FunctionCallExpr*>(e)) {
+                if (nonTotalRecursiveFns_.count(call->getName())) {
+                    errorReporter_.error(
+                        call->getLocation(),
+                        "theorem '" + func->getName() +
+                        "' calls non-total recursive function '" + call->getName() +
+                        "': add '@[total]' or 'total function' to attest termination"
+                    );
+                }
+                for (const auto& arg : call->getArgs()) checkExprTotality(arg.get());
+                return;
+            }
+            if (auto* bin = dynamic_cast<ast::BinaryExpr*>(e)) {
+                checkExprTotality(bin->getLeft()); checkExprTotality(bin->getRight()); return;
+            }
+            if (auto* un = dynamic_cast<ast::UnaryExpr*>(e)) {
+                checkExprTotality(un->getOperand()); return;
+            }
+        };
+        std::function<void(ast::Type*)> checkTypeTotality = [&](ast::Type* t) {
+            if (!t) return;
+            if (auto* eq = dynamic_cast<ast::EqType*>(t)) {
+                checkExprTotality(eq->getLhs()); checkExprTotality(eq->getRhs()); return;
+            }
+            if (auto* pt = dynamic_cast<ast::ParameterizedType*>(t)) {
+                for (const auto& arg : pt->getTypeArgs()) checkTypeTotality(arg.get()); return;
+            }
+            if (auto* ft = dynamic_cast<ast::FunctionType*>(t)) {
+                for (const auto& p : ft->getParamTypes()) checkTypeTotality(p.get());
+                checkTypeTotality(ft->getReturnType()); return;
+            }
+        };
+        checkTypeTotality(func->getReturnType());
+        for (const auto& param : func->getParameters())
+            if (param && param->getType()) checkTypeTotality(param->getType());
+    }
 
     // Report "Type not found" for bare type names (GenericType) in return/param that aren't defined
     auto checkTypeExists = [this, func](ast::Type* type) {
@@ -4199,6 +4271,21 @@ ast::Type* TypeChecker::inferFunctionCall(ast::FunctionCallExpr* expr) {
         if (it != instanceMangledNames_.end()) {
             expr->setResolvedFunctionName(it->second);
         }
+    }
+
+    // Totality enforcement: theorems may only call functions that are provably total.
+    // A function is total when: (a) declared 'total function' or '@[total]', (b) is itself a theorem/axiom.
+    // User-defined recursive functions without @[total] are potentially non-terminating and
+    // must not appear in proof-relevant code.
+    if (currentFunction_ && currentFunction_->isTheorem() &&
+            !matchedFunc->isTotal() && !matchedFunc->isTheorem() &&
+            nonTotalRecursiveFns_.count(matchedFunc->getName())) {
+        errorReporter_.error(
+            expr->getLocation(),
+            "theorem '" + currentFunction_->getName() +
+            "' calls non-total recursive function '" + matchedFunc->getName() +
+            "': add '@[total]' or 'total function' to attest termination"
+        );
     }
 
     // Check interface constraints at call site: for each generic param with constraint, type arg must implement it

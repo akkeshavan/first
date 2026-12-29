@@ -235,6 +235,7 @@ pass typecheck tactic_rfl
 pass typecheck tactic_trivial
 pass typecheck tactic_symm
 pass typecheck tactic_symm_asymm
+pass typecheck theorem_calls_total
 pass typecheck tactic_exfalso
 pass typecheck tactic_congr
 pass typecheck tactic_use
@@ -419,3 +420,4 @@ pass typecheck advanced_deep_pattern
 # Q. Additional fail tests
 fail typecheck fail_let_annotation_mismatch
 fail typecheck fail_import_nonexistent
+fail typecheck fail_theorem_calls_nontotal

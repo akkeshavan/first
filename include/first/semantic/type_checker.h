@@ -120,6 +120,9 @@ private:
     std::vector<std::unique_ptr<ast::InteractionDecl>> effectOpDecls_;
     // Global let bindings: name → declared/inferred type (for inferVariable lookup)
     std::unordered_map<std::string, ast::Type*> globalLetTypes_;
+    // Names of recursive functions in the current program that lack @[total] / 'total function'.
+    // Theorems may not call these: calling a potentially-looping function breaks soundness.
+    std::set<std::string> nonTotalRecursiveFns_;
 
     // --strict mode: bare interaction (no effect row) is an error
     bool strictEffects_ = false;

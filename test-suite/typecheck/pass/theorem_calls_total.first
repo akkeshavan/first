@@ -1,0 +1,20 @@
+// Theorem may call a function declared total
+total function double(n: Int) -> Int {
+  decreasing(n);
+  return n + n;
+}
+
+theorem doubleRefl(n: Int) -> Eq(double(n), double(n)) by {
+  refl;
+}
+
+// @[total] attribute syntax also works
+@[total]
+function triple(n: Int) -> Int {
+  decreasing(n);
+  return n + n + n;
+}
+
+theorem tripleRefl(n: Int) -> Eq(triple(n), triple(n)) by {
+  refl;
+}
