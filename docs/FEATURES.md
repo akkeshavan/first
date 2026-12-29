@@ -1,7 +1,7 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-27 (v0.7.3 — refined types on stdlib: `type Port`, `type FileInfo`, `type UnixMode`, `Nat` on FS/Net params; Path module as pure `function`; fix `match Ok(x)` crash for `Result<Unit,String>` payloads)  
-**Test suite:** passing (793/793 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
+**Last updated:** 2026-12-29 (v0.7.3+ — `@[total]` enforcement: theorems may not call non-total recursive functions; Phase 2 proof kernel oracle-hole reductions for Eq.symm, Eq.trans, Or.elim, False.elim, Not.intro, Nat.rec)  
+**Test suite:** passing (799/799 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.7.3 (LLVM backend)  
 **Package manager:** `fir` v0.5.7
 
@@ -116,7 +116,9 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `Prop` sort (proof-irrelevant) | ✅ | Ch 16 | `prop_irrel` |
 | Mutual recursion | ✅ | Ch 8 | `mutual_recursion` |
 | `mutual { function/theorem/axiom ... }` block | ✅ | Ch 8 | `mutual_functions` |
-| `total` annotation for termination checking | ⚠️ Partial | — | `total_sum` |
+| `total` annotation for termination checking | ✅ | — | `total_sum` |
+| `@[total]` attribute (synonym for `total function`) | ✅ | — | `theorem_calls_total` |
+| Theorems may not call non-total recursive functions | ✅ | Ch 15 | `theorem_calls_total`, `fail_theorem_calls_nontotal` |
 | Type-level integers in generics `Vec<T, 3>` | ✅ | Ch 12 | `vec_basic` |
 | Generic type class auto-resolution in tactics | ⚠️ In progress | Ch 22 | — |
 | Nested generics `Array<Array<T>>` / `>>` tokenization | ✅ | — | `array_nested` |

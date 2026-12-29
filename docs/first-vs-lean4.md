@@ -390,6 +390,7 @@ Lean 4 / Mathlib is vastly larger (100k+ theorems). First's stdlib is a starting
 5. **`interaction` for effects**: instead of monadic `do`-notation, side-effecting code is a different declaration kind.
 6. **Simpler universe system**: no universe variables in user code; `Univ` is an internal kind.
 7. **`decreasing` termination annotation**: `total function f(n: Int) -> T { decreasing(n); ... }` — Lean 4 uses `termination_by n`. First's annotation is explicit and numeric; Lean 4's supports arbitrary `WellFoundedRelation` and automatic structural termination.
+   Also accepts `@[total]` attribute syntax: `@[total] function f(n: Int) -> T { decreasing(n); ... }`. **Theorems may not call non-total recursive functions** — the type checker rejects any theorem whose signature or body calls a function that recurses without `@[total]` or `total function`; in Lean 4 this is enforced by the kernel's guardedness / totality checker.
 8. **`fir` package manager**: JSON-based manifest, no DSL.
 9. **User-defined tactics as tactic sequences**: `tactic Name { body; }` declarations that are exported/imported via the module system. Simpler than Lean 4's macro system but covers the main use case of reusable, community-extensible tactics.
 10. **Compile-time macros written in First**: `macro name($x) -> Syntax { body }` declarations let users write compile-time code transformations in ordinary First. The `Syntax` ADT (`SAtom | SInt | SNode(tag, children) | …`) is a First type; `quote { }` / `$splice` are the quasiquote operators. Macros run before type-checking and splice back AST fragments. `export macro` makes macros available across module boundaries (cross-module macros). `@derive(Eq, Ord) type T = ...` is the Lean 4–style attribute syntax for deriving interfaces. `gensym(base)` in macro bodies generates fresh hygienic identifiers. Simpler than Lean 4's elaborator extension but covers syntactic macro use cases without requiring a meta-language.
@@ -446,6 +447,8 @@ First's pure `function` fragment.  It proves:
 | `funext`, `propext`, `Classical.em`, `Classical.choice` | ✅ Done | `lib/Classical.first`; funext uses `function(A)->Bool` encoding |
 | Custom infix notation (`infixl`/`infixr`) | ✅ Done | Identifier-based: `infixl 65 append := f`; Pratt precedence among user ops |
 | `decreasing` termination annotation docs | ✅ Done | `first-book/chapter-24-termination.md` |
+| `@[total]` attribute syntax | ✅ Done | Synonym for `total function`; wires to same `isTotal()` flag |
+| Theorems cannot call non-total recursive fns | ✅ Done | Type checker pre-scans for recursive-without-`@[total]`; rejects such calls in theorem signatures/bodies |
 | Typeclass inheritance (`extends`) | ✅ Done | `class Monoid<A> extends Semigroup<A>` — parent methods required in instances; constraint satisfaction via parent chain |
 | Universe consistency enforcement | ✅ Done | `Type N : Type (N+1)` enforced at call sites; `T: Type 0` rejects `Type 0` as argument (level 1 > 0) |
 | `mutual theorem` blocks | ✅ Done | `mutual { theorem … theorem … }` flattened; two-pass checker handles cross-references |
