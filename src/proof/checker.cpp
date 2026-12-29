@@ -191,7 +191,29 @@ ast::Type* ProofChecker::tryInferType(const ProofTerm& term,
         case ProofTerm::Kind::App: {
             // Infer types of common eliminator applications.
             auto [fn, args] = collectApp(term);
-            if (fn->kind != ProofTerm::Kind::Const || args.empty()) return nullptr;
+            if (args.empty()) return nullptr;
+            // FVar applied to arguments: thread the FVar's type through the args.
+            if (fn->kind == ProofTerm::Kind::FVar) {
+                auto it = ctx.find(fn->name);
+                if (it == ctx.end() || !it->second) return nullptr;
+                ast::Type* fnTy = it->second;
+                size_t argIdx = 0;
+                while (argIdx < args.size()) {
+                    auto* ft = dynamic_cast<ast::FunctionType*>(fnTy);
+                    if (!ft || ft->getParamTypes().empty()) return nullptr;
+                    // Advance through params of this FunctionType.
+                    size_t remaining = ft->getParamTypes().size();
+                    if (argIdx + remaining <= args.size()) {
+                        argIdx += remaining;
+                        fnTy = ft->getReturnType();
+                    } else {
+                        // Partial application — can't easily return a reduced FunctionType.
+                        return nullptr;
+                    }
+                }
+                return fnTy;  // the type after applying all args
+            }
+            if (fn->kind != ProofTerm::Kind::Const) return nullptr;
             const std::string& cname = fn->name;
             ast::Type* arg0Ty = tryInferType(*args[0], ctx, env);
             if (!arg0Ty) return nullptr;

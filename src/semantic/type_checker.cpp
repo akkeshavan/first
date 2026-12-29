@@ -8623,11 +8623,12 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
 
     case ast::TacticNode::Kind::Specialize: {
         // specialize h arg1 arg2...: instantiate function hypothesis with arguments.
-        // Emit Let(h, App(h, arg1, ...), body) so the kernel sees h rebound to the
-        // applied result. No typeAnnotation — the kernel oracle-accepts the Let and
-        // then oracle-accepts FVar(h) through the nullptr context entry.
+        // Emit Let(h : specializedType, App(h, arg1, ...), body) so the kernel fully
+        // verifies the specialized binding (typed Let, not oracle).
         if (tac.names.size() < 2) { errorReporter_.error(tac.loc, "specialize: need hypothesis name and at least one argument"); return; }
         const std::string& hname = tac.names[0];
+        // Collect the specialized type and update the hypothesis.
+        std::shared_ptr<ast::Type> specAnnot;
         for (auto& hyp : goal.hyps) {
             if (hyp.name == hname) {
                 for (size_t i = 1; i < tac.names.size(); ++i) {
@@ -8638,18 +8639,20 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                         return;
                     }
                 }
+                // Share ownership so the annotation outlives the lambda.
+                specAnnot = std::shared_ptr<ast::Type>(copyType(hyp.type.get()).release());
                 break;
             }
         }
         auto argNames = std::vector<std::string>(tac.names.begin() + 1, tac.names.end());
         auto oldContSpec = goal.cont;
         auto capturedHname = hname;
-        goal.cont = [oldContSpec, capturedHname, argNames](
+        goal.cont = [oldContSpec, capturedHname, argNames, specAnnot](
                 std::unique_ptr<proof::ProofTerm> body) {
             auto val = proof::ProofTerm::fvar(capturedHname);
             for (const auto& aname : argNames)
                 val = proof::ProofTerm::app(std::move(val), proof::ProofTerm::fvar(aname));
-            body = proof::ProofTerm::let_(capturedHname, std::move(val), std::move(body));
+            body = proof::ProofTerm::let_(capturedHname, std::move(val), std::move(body), specAnnot);
             if (oldContSpec) oldContSpec(std::move(body));
         };
         break;

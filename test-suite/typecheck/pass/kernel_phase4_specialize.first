@@ -1,0 +1,6 @@
+// Phase 4: tryInferType now handles FVar-App chains, so specialize proof terms
+// have typed Let bindings that the kernel can verify.
+theorem specializeKernel(h: function(Eq(1, 1)) -> Eq(1, 1), p: Eq(1, 1)) -> Eq(1, 1) by {
+  specialize h p;
+  assumption;
+}
