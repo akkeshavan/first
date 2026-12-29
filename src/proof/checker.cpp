@@ -117,16 +117,37 @@ bool ProofChecker::propsMatch(ast::Type* a, ast::Type* b) {
 
 ast::Type* ProofChecker::tryInferType(const ProofTerm& term,
                                        const Context& ctx,
-                                       const Environment& /*env*/) const {
+                                       const Environment& env) const {
     switch (term.kind) {
         case ProofTerm::Kind::FVar: {
             auto it = ctx.find(term.name);
             return (it != ctx.end()) ? it->second : nullptr;
         }
+        case ProofTerm::Kind::App: {
+            // Infer types of common eliminator applications.
+            auto [fn, args] = collectApp(term);
+            if (fn->kind != ProofTerm::Kind::Const || args.empty()) return nullptr;
+            const std::string& cname = fn->name;
+            ast::Type* arg0Ty = tryInferType(*args[0], ctx, env);
+            if (!arg0Ty) return nullptr;
+
+            // And.left : And P Q → P
+            if (cname == "And.left" && paramBase(arg0Ty) == "And") {
+                auto pp = paramArgs(arg0Ty);
+                return pp.size() >= 1 ? pp[0] : nullptr;
+            }
+            // And.right : And P Q → Q
+            if (cname == "And.right" && paramBase(arg0Ty) == "And") {
+                auto pp = paramArgs(arg0Ty);
+                return pp.size() >= 2 ? pp[1] : nullptr;
+            }
+            // Or.inl / Or.inr — type is Or P Q (the whole), not easily deducible here
+            // Eq.symm — type is Eq b a when arg0Ty = Eq a b; skip (Phase 2: type construction)
+            return nullptr;
+        }
         case ProofTerm::Kind::Hole:
         case ProofTerm::Kind::BVar:
         case ProofTerm::Kind::Const:
-        case ProofTerm::Kind::App:
         case ProofTerm::Kind::Lam:
         case ProofTerm::Kind::Pi:
         case ProofTerm::Kind::Let:
@@ -293,10 +314,21 @@ ProofChecker::checkConstApp(const std::string& cname,
     if (cname == "Or.elim") {
         if (args.size() < 3)
             return CheckResult::fail("Or.elim: needs 3 arguments");
-        // args[0] should prove Or<P,Q> — we can't check that without inferring its type.
-        // args[1] and args[2] should both prove goal (each as a function from P or Q).
-        auto r1 = check(*args[1], goal, ctx, env);
-        auto r2 = check(*args[2], goal, ctx, env);
+        // args[0] proves Or<P,Q> — oracle-trusted (can't infer Or type without elaboration).
+        // args[1] = Lam("h_left", body1) proves P → R;  check body1 against goal with binder.
+        // args[2] = Lam("h_right", body2) proves Q → R; check body2 against goal with binder.
+        // Calling check(Lam, goal) fails when goal isn't a function type, so we
+        // special-case Lam arguments and check their bodies directly.
+        auto checkBranch = [&](const ProofTerm* arg) -> CheckResult {
+            if (arg->kind == ProofTerm::Kind::Lam && !arg->children.empty()) {
+                Context extCtx = ctx;
+                extCtx[arg->name] = nullptr;  // binder type unknown (P or Q) — oracle-trusted
+                return check(*arg->children[0], goal, extCtx, env);
+            }
+            return check(*arg, goal, ctx, env);
+        };
+        auto r1 = checkBranch(args[1]);
+        auto r2 = checkBranch(args[2]);
         return r1.merge(r2).merge(CheckResult::success(1));  // +1 for Or hypothesis
     }
 
@@ -317,9 +349,18 @@ ProofChecker::checkConstApp(const std::string& cname,
             return CheckResult::fail("Iff.intro: goal is not Iff, got: " + base);
         if (gargs.size() < 2 || args.size() < 2)
             return CheckResult::fail("Iff.intro: needs 2 args, Iff needs 2 type args");
-        // Build function types P→Q and Q→P from gargs.
-        // We accept the sub-proofs as oracle (Phase 2 will check arrow directions).
-        return CheckResult::success(2);
+        // args[0] proves P → Q; args[1] proves Q → P.
+        // Check each branch like Or.elim: if it's a Lam, check the body directly.
+        auto* P = gargs[0]; auto* Q = gargs[1];
+        auto checkArrow = [&](const ProofTerm* arg, ast::Type* domain, ast::Type* codomain) {
+            if (arg->kind == ProofTerm::Kind::Lam && !arg->children.empty()) {
+                Context extCtx = ctx;
+                extCtx[arg->name] = domain;
+                return check(*arg->children[0], codomain, extCtx, env);
+            }
+            return CheckResult::success(1);  // oracle for non-Lam (e.g. function reference)
+        };
+        return checkArrow(args[0], P, Q).merge(checkArrow(args[1], Q, P));
     }
 
     // ---- Not.intro : (P → False) → Not P ----
