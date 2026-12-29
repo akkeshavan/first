@@ -7888,11 +7888,24 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         for (auto& h : goal.hyps)
             if (h.name != varName) baseHyps.push_back({h.name, copyType(h.type.get())});
 
-        // Create slot conts for each constructor case; assembler produces a Hole
-        // (full recursor term assembly is Phase 2, once kernel FFI is wired).
+        // Create slot conts for each constructor case.
+        // For Nat (2 constructors: zero base + succ step) emit actual Nat.rec term.
+        // Other ADTs still produce Hole until their recursors are wired.
         int nCtorsInd = static_cast<int>(adt->getConstructors().size());
+        auto capturedVarName = varName;
         auto indSlotConts = makeSlotConts(nCtorsInd, std::move(goal.cont),
-            [adtName](std::vector<std::unique_ptr<proof::ProofTerm>> /*s*/) {
+            [adtName, capturedVarName](std::vector<std::unique_ptr<proof::ProofTerm>> s) {
+                if (adtName == "Nat" && s.size() == 2) {
+                    // Nat.rec base_proof step_proof n
+                    // s[0] = base, s[1] = step (wrapped in Lam(n, Lam(ih, body)) below)
+                    return proof::ProofTerm::app(
+                        proof::ProofTerm::app(
+                            proof::ProofTerm::app(
+                                proof::ProofTerm::constant("Nat.rec"),
+                                std::move(s[0])),
+                            std::move(s[1])),
+                        proof::ProofTerm::fvar(capturedVarName));
+                }
                 return proof::ProofTerm::hole("induction:" + adtName);
             });
 
@@ -7936,6 +7949,31 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 sub.target = substituteInType(savedTarget.get(), varName, &ctorApp, *this);
             }
             sub.cont = std::move(indSlotConts[nCtorsInd - 1 - indCtorIdx]);
+
+            // For constructors with arguments, wrap the slot continuation in nested Lams
+            // so field variables and IH are properly bound in the proof term.
+            // E.g. for Nat.succ: Lam("n0", Lam("ih_n0", step_body))
+            if (!ctor->getArgumentTypes().empty()) {
+                std::vector<std::string> binderNames;
+                for (size_t i = 0; i < ctor->getArgumentTypes().size(); ++i) {
+                    std::string fn = varName + std::to_string(i);
+                    binderNames.push_back(fn);
+                    bool isRec = false;
+                    if (auto* gt = dynamic_cast<ast::GenericType*>(ctor->getArgumentTypes()[i].get()))
+                        isRec = (gt->getName() == adtName);
+                    else if (auto* pt2 = dynamic_cast<ast::ParameterizedType*>(ctor->getArgumentTypes()[i].get()))
+                        isRec = (pt2->getBaseName() == adtName);
+                    if (isRec) binderNames.push_back("ih_" + fn);
+                }
+                auto slotCont = std::move(sub.cont);
+                auto sharedNames = std::make_shared<std::vector<std::string>>(std::move(binderNames));
+                sub.cont = [slotCont, sharedNames](std::unique_ptr<proof::ProofTerm> body) {
+                    for (int i = static_cast<int>(sharedNames->size()) - 1; i >= 0; --i)
+                        body = proof::ProofTerm::lam((*sharedNames)[i], std::move(body));
+                    if (slotCont) slotCont(std::move(body));
+                };
+            }
+
             goals.insert(goals.begin(), std::move(sub));
         }
         break;

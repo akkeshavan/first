@@ -370,6 +370,40 @@ ProofChecker::checkConstApp(const std::string& cname,
         return CheckResult::success(1);
     }
 
+    // ---- Nat.rec : motive 0 → (∀ n, motive n → motive (n+1)) → ∀ n, motive n ----
+    // args[0] = base proof, args[1] = step proof (Lam(n, Lam(ih, body))), args[2] = target nat.
+    // Phase 2: substitute n=0/n=succ(k) and type-check exactly.
+    // Phase 1: oracle for base; structural check for step Lam body with n and ih in context.
+    if (cname == "Nat.rec") {
+        if (args.empty()) return CheckResult::success(0);
+        auto r = CheckResult::success(1);  // 1 oracle hole for base case (goal = P 0, not P n)
+        if (args.size() >= 2) {
+            const auto* stepArg = args[1];
+            if (stepArg->kind == ProofTerm::Kind::Lam && !stepArg->children.empty()) {
+                Context ctx1 = ctx;
+                ctx1[stepArg->name] = nullptr;  // n : Nat (oracle-typed)
+                const auto* innerLam = stepArg->children[0].get();
+                if (innerLam && innerLam->kind == ProofTerm::Kind::Lam &&
+                        !innerLam->children.empty()) {
+                    Context ctx2 = ctx1;
+                    ctx2[innerLam->name] = nullptr;  // ih : motive n (oracle-typed)
+                    // Structural check: goal is a placeholder (Phase 2: substituted goal P(n+1))
+                    auto stepResult = check(*innerLam->children[0], goal, ctx2, env);
+                    if (!stepResult.ok) return stepResult;
+                    r = r.merge(stepResult);
+                } else if (innerLam) {
+                    auto stepResult = check(*innerLam, goal, ctx1, env);
+                    if (!stepResult.ok) return stepResult;
+                    r = r.merge(stepResult);
+                }
+            } else {
+                r = r.merge(CheckResult::success(1));  // oracle for non-Lam step
+            }
+        }
+        if (args.size() >= 3) r = r.merge(CheckResult::success(1));  // oracle for n arg
+        return r;
+    }
+
     // ---- Generic: constant in environment, arguments accepted as oracles ----
     if (env.hasConst(cname)) {
         // Constant is known but we don't have a full CIC type to check against.
