@@ -5,6 +5,7 @@
 #include <vector>
 
 namespace first {
+namespace ast { class Type; }
 namespace proof {
 
 // CIC proof term — 8-constructor IR shared structurally with Lean 4's kernel.
@@ -23,9 +24,10 @@ struct ProofTerm {
     };
 
     Kind kind;
-    std::string name;      // FVar: hyp name; Const: global name; Lam/Pi/Let: binder
-    int idx = 0;           // BVar only
-    std::string holeDesc;  // Hole only
+    std::string name;           // FVar: hyp name; Const: global name; Lam/Pi/Let: binder
+    int idx = 0;                // BVar only
+    std::string holeDesc;       // Hole only
+    ast::Type* typeAnnotation = nullptr;  // Let only: declared type of bound value
 
     std::vector<std::unique_ptr<ProofTerm>> children;
 
@@ -39,7 +41,8 @@ struct ProofTerm {
                                            std::unique_ptr<ProofTerm> body);
     static std::unique_ptr<ProofTerm> let_(std::string binder,
                                             std::unique_ptr<ProofTerm> val,
-                                            std::unique_ptr<ProofTerm> body);
+                                            std::unique_ptr<ProofTerm> body,
+                                            ast::Type* typeAnnotation = nullptr);
     static std::unique_ptr<ProofTerm> hole(std::string desc);
 
     bool isComplete() const;        // true if no Hole anywhere in tree

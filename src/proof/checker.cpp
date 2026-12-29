@@ -2,6 +2,7 @@
 #include "first/ast/types.h"
 #include "first/ast/expressions.h"
 #include <sstream>
+#include <string>
 
 namespace first {
 namespace proof {
@@ -9,6 +10,23 @@ namespace proof {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+// Shallow structural equality for expressions appearing in EqType (rfl soundness).
+// Handles variables and literals; falls back to false for complex expressions.
+// Phase 2 will add full structural equality with beta-normal form comparison.
+static bool exprsShallowEqual(ast::Expr* a, ast::Expr* b) {
+    if (a == b) return true;
+    if (!a || !b) return false;
+    // Both are variable references with the same name.
+    auto* va = dynamic_cast<ast::VariableExpr*>(a);
+    auto* vb = dynamic_cast<ast::VariableExpr*>(b);
+    if (va && vb) return va->getName() == vb->getName();
+    // Both are literals with the same string representation.
+    auto* la = dynamic_cast<ast::LiteralExpr*>(a);
+    auto* lb = dynamic_cast<ast::LiteralExpr*>(b);
+    if (la && lb) return la->getValue() == lb->getValue();
+    return false;
+}
 
 std::pair<const ProofTerm*, std::vector<const ProofTerm*>>
 ProofChecker::collectApp(const ProofTerm& t) {
@@ -43,8 +61,18 @@ bool ProofChecker::propsMatch(ast::Type* a, ast::Type* b) {
     if (!a || !b) return a == b;
     // Same pointer — trivially equal.
     if (a == b) return true;
-    // EqType vs EqType — accept (Phase 2: compare lhs/rhs expressions)
-    if (dynamic_cast<ast::EqType*>(a) && dynamic_cast<ast::EqType*>(b)) return true;
+    // EqType vs EqType — compare lhs/rhs; fall back to oracle for complex exprs.
+    auto* ea = dynamic_cast<ast::EqType*>(a);
+    auto* eb = dynamic_cast<ast::EqType*>(b);
+    if (ea && eb) {
+        // If we can resolve both sides shallowly, require them to match.
+        bool lhsKnown = ea->getLhs() && eb->getLhs();
+        bool rhsKnown = ea->getRhs() && eb->getRhs();
+        if (lhsKnown && rhsKnown)
+            return exprsShallowEqual(ea->getLhs(), eb->getLhs()) &&
+                   exprsShallowEqual(ea->getRhs(), eb->getRhs());
+        return true;  // null operands = oracle-trusted
+    }
     // EqType vs ParameterizedType("Eq", ...) — also accept
     if (dynamic_cast<ast::EqType*>(a) && paramBase(b) == "Eq") return true;
     if (paramBase(a) == "Eq" && dynamic_cast<ast::EqType*>(b)) return true;
@@ -157,11 +185,13 @@ ProofChecker::checkLet(const ProofTerm& term,
     if (term.children.size() < 2)
         return CheckResult::fail("Let: missing children");
 
-    ast::Type* valType = tryInferType(*term.children[0], ctx, env);
-    // Always extend context with the new binder (even if type is unknown / oracle).
-    // nullptr type = oracle-trusted; FVar check accepts it with 1 hole.
+    // Prefer the explicit type annotation (set by have tactic) over inference.
+    ast::Type* valType = term.typeAnnotation
+                         ? term.typeAnnotation
+                         : tryInferType(*term.children[0], ctx, env);
+
     Context extCtx = ctx;
-    extCtx[term.name] = valType;  // may be nullptr = oracle-trusted
+    extCtx[term.name] = valType;  // nullptr = oracle-trusted
     auto bodyResult = check(*term.children[1], goal, extCtx, env);
     if (!valType) {
         // Add 1 hole for the oracle value whose type we couldn't infer.
@@ -185,9 +215,17 @@ ProofChecker::checkConstApp(const std::string& cname,
 
     // ---- Eq.refl : Eq a a ----
     if (cname == "Eq.refl") {
-        if (base != "Eq")
+        if (base != "Eq" && !dynamic_cast<ast::EqType*>(goal))
             return CheckResult::fail("rfl: goal is not Eq, got: " + base);
-        // We accept Eq goals — full term equality check is Phase 2.
+        // Check lhs == rhs when the goal is a first-class EqType node.
+        if (auto* et = dynamic_cast<ast::EqType*>(goal)) {
+            if (et->getLhs() && et->getRhs() &&
+                !exprsShallowEqual(et->getLhs(), et->getRhs())) {
+                // Expressions differ — oracle-accept (may be definitionally equal;
+                // Phase 2 adds beta/delta reduction to verify).
+                return CheckResult::success(1);
+            }
+        }
         return CheckResult::success();
     }
 

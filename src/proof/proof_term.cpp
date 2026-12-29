@@ -44,10 +44,12 @@ std::unique_ptr<ProofTerm> ProofTerm::lam(std::string binder,
 
 std::unique_ptr<ProofTerm> ProofTerm::let_(std::string binder,
                                              std::unique_ptr<ProofTerm> val,
-                                             std::unique_ptr<ProofTerm> body) {
+                                             std::unique_ptr<ProofTerm> body,
+                                             ast::Type* typeAnnotation) {
     auto t = std::make_unique<ProofTerm>();
     t->kind = Kind::Let;
     t->name = std::move(binder);
+    t->typeAnnotation = typeAnnotation;
     t->children.push_back(std::move(val));
     t->children.push_back(std::move(body));
     return t;

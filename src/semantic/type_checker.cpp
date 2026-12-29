@@ -7606,10 +7606,11 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             auto val = exprToPT(tac.term.get());
             // Share val across the closure (it must be copy-constructible for std::function).
             auto sharedVal = std::make_shared<std::unique_ptr<proof::ProofTerm>>(std::move(val));
-            goal.cont = [oldCont, hname, sharedVal](std::unique_ptr<proof::ProofTerm> body) {
+            ast::Type* htype = tac.type.get();  // declared type, stable for program lifetime
+            goal.cont = [oldCont, hname, sharedVal, htype](std::unique_ptr<proof::ProofTerm> body) {
                 if (oldCont)
                     oldCont(proof::ProofTerm::let_(hname,
-                        std::move(*sharedVal), std::move(body)));
+                        std::move(*sharedVal), std::move(body), htype));
             };
         }
         break;
