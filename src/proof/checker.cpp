@@ -11,22 +11,61 @@ namespace proof {
 // Helpers
 // ---------------------------------------------------------------------------
 
-// Shallow structural equality for expressions appearing in EqType (rfl soundness).
-// Handles variables and literals; falls back to false for complex expressions.
-// Phase 2 will add full structural equality with beta-normal form comparison.
-static bool exprsShallowEqual(ast::Expr* a, ast::Expr* b) {
+// Structural equality for expressions appearing in EqType (rfl / propsMatch soundness).
+// Handles variables, literals, function calls, constructor calls, field access, and binary ops.
+// Phase 2 will add beta-normal form comparison for definitional equality.
+static bool exprsEqual(ast::Expr* a, ast::Expr* b) {
     if (a == b) return true;
     if (!a || !b) return false;
-    // Both are variable references with the same name.
+    // VariableExpr: same name
     auto* va = dynamic_cast<ast::VariableExpr*>(a);
     auto* vb = dynamic_cast<ast::VariableExpr*>(b);
     if (va && vb) return va->getName() == vb->getName();
-    // Both are literals with the same string representation.
+    // LiteralExpr: same value string
     auto* la = dynamic_cast<ast::LiteralExpr*>(a);
     auto* lb = dynamic_cast<ast::LiteralExpr*>(b);
     if (la && lb) return la->getValue() == lb->getValue();
+    // FunctionCallExpr: same name, same arity, all args equal
+    auto* fa = dynamic_cast<ast::FunctionCallExpr*>(a);
+    auto* fb = dynamic_cast<ast::FunctionCallExpr*>(b);
+    if (fa && fb) {
+        if (fa->getName() != fb->getName()) return false;
+        const auto& aa = fa->getArgs();
+        const auto& ab = fb->getArgs();
+        if (aa.size() != ab.size()) return false;
+        for (size_t i = 0; i < aa.size(); ++i)
+            if (!exprsEqual(aa[i].get(), ab[i].get())) return false;
+        return true;
+    }
+    // ConstructorExpr: same constructor name, same arity, all args equal
+    auto* ca = dynamic_cast<ast::ConstructorExpr*>(a);
+    auto* cb = dynamic_cast<ast::ConstructorExpr*>(b);
+    if (ca && cb) {
+        if (ca->getConstructorName() != cb->getConstructorName()) return false;
+        const auto& aa = ca->getArguments();
+        const auto& ab = cb->getArguments();
+        if (aa.size() != ab.size()) return false;
+        for (size_t i = 0; i < aa.size(); ++i)
+            if (!exprsEqual(aa[i].get(), ab[i].get())) return false;
+        return true;
+    }
+    // FieldAccessExpr: same record and field name
+    auto* faa = dynamic_cast<ast::FieldAccessExpr*>(a);
+    auto* fab = dynamic_cast<ast::FieldAccessExpr*>(b);
+    if (faa && fab)
+        return faa->getFieldName() == fab->getFieldName() &&
+               exprsEqual(faa->getRecord(), fab->getRecord());
+    // BinaryExpr: same op and both operands equal
+    auto* ba = dynamic_cast<ast::BinaryExpr*>(a);
+    auto* bb = dynamic_cast<ast::BinaryExpr*>(b);
+    if (ba && bb)
+        return ba->getOp() == bb->getOp() &&
+               exprsEqual(ba->getLeft(), bb->getLeft()) &&
+               exprsEqual(ba->getRight(), bb->getRight());
     return false;
 }
+// Alias used at call sites that pre-date the rename.
+static bool exprsShallowEqual(ast::Expr* a, ast::Expr* b) { return exprsEqual(a, b); }
 
 std::pair<const ProofTerm*, std::vector<const ProofTerm*>>
 ProofChecker::collectApp(const ProofTerm& t) {
@@ -368,6 +407,17 @@ ProofChecker::checkConstApp(const std::string& cname,
         if (base != "Not")
             return CheckResult::fail("Not.intro: goal is not Not, got: " + base);
         return CheckResult::success(1);
+    }
+
+    // ---- Eq.mpr : α = β → β → α  (used by rw tactic) ----
+    // args[0] = equality proof, args[1] = proof of rewritten goal
+    // Phase 2: check args[1] against substituted goal type (P b, not P a).
+    // Phase 1: structural check of continuation against outer goal placeholder; +1 oracle for transform.
+    if (cname == "Eq.mpr") {
+        if (args.size() < 2) return CheckResult::success(static_cast<int>(args.size()));
+        auto contResult = check(*args[1], goal, ctx, env);
+        if (!contResult.ok) return contResult;
+        return contResult.merge(CheckResult::success(1));
     }
 
     // ---- Nat.rec : motive 0 → (∀ n, motive n → motive (n+1)) → ∀ n, motive n ----

@@ -7850,6 +7850,21 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 }
             }
         }
+        // Wrap continuation: Eq.mpr h (body) records the rewrite step in the proof term.
+        // Outermost application corresponds to the first lemma; innermost to the last.
+        {
+            auto rwLemmaNames = tac.rwLemmas;
+            auto oldContRw = goal.cont;
+            goal.cont = [oldContRw, rwLemmaNames](std::unique_ptr<proof::ProofTerm> body) {
+                for (int i = static_cast<int>(rwLemmaNames.size()) - 1; i >= 0; --i)
+                    body = proof::ProofTerm::app(
+                        proof::ProofTerm::app(
+                            proof::ProofTerm::constant("Eq.mpr"),
+                            proof::ProofTerm::fvar(rwLemmaNames[i])),
+                        std::move(body));
+                if (oldContRw) oldContRw(std::move(body));
+            };
+        }
         break;
     }
     case ast::TacticNode::Kind::Induction: {
@@ -8151,19 +8166,23 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 tac.loc, eq->getRhsShared(), eq->getLhsShared(),
                 eq->getBaseType() ? copyType(eq->getBaseType()) : nullptr);
             auto symName = "h" + hname + "_symm";
+            // Clone for the type annotation so the lambda keeps the type alive.
+            auto sharedSymAnnot = std::make_shared<std::unique_ptr<ast::Type>>(
+                copyType(newEq.get()));
             goal.hyps.push_back({symName, std::move(newEq)});
             // Wrap future proof in Let so h_symm is in kernel context.
-            // let h_symm := Eq.symm h in body
+            // let h_symm : Eq(b,a) := Eq.symm h in body
             {
                 auto oldCont = goal.cont;
                 auto capturedH = hname;
-                goal.cont = [oldCont, symName, capturedH](std::unique_ptr<proof::ProofTerm> body) {
+                goal.cont = [oldCont, symName, capturedH, sharedSymAnnot](
+                        std::unique_ptr<proof::ProofTerm> body) {
                     if (oldCont)
                         oldCont(proof::ProofTerm::let_(symName,
                             proof::ProofTerm::app(
                                 proof::ProofTerm::constant("Eq.symm"),
                                 proof::ProofTerm::fvar(capturedH)),
-                            std::move(body)));
+                            std::move(body), sharedSymAnnot->get()));
                 };
             }
         } else {
