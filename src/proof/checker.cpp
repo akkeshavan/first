@@ -581,9 +581,8 @@ ProofChecker::check(const ProofTerm& term,
             if (!it->second)
                 return CheckResult::success(1);
             if (!propsMatch(it->second, goalType)) {
-                // Soft mismatch — may be due to type aliases or generic instantiation.
-                // Accept (Phase 2: full definitional equality check).
-                return CheckResult::success(1);
+                return CheckResult::fail("type mismatch: hypothesis '" + term.name +
+                    "' has wrong type for this goal");
             }
             return CheckResult::success();
         }

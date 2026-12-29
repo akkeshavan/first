@@ -7418,12 +7418,38 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         break;
     }
     case ast::TacticNode::Kind::Assumption: {
+        // Two-pass search: prefer an exact structural match (important for EqType
+        // where isAssignable treats all equalities as interchangeable via proof
+        // irrelevance, which would pick the wrong hypothesis for the kernel).
+        auto tryClose = [&](std::string hname) {  // by value: goal.hyps is destroyed by erase
+            auto cont = std::move(goal.cont);
+            goals.erase(goals.begin());
+            if (cont) cont(proof::ProofTerm::fvar(std::move(hname)));
+        };
+        // Pass 1: exact match (structural equality of types including EqType sides).
+        for (auto& h : goal.hyps) {
+            if (!h.type || !goal.target) continue;
+            auto* heq = dynamic_cast<ast::EqType*>(h.type.get());
+            auto* geq = dynamic_cast<ast::EqType*>(goal.target.get());
+            if (heq && geq) {
+                // EqType: require both sides to match so the kernel can verify.
+                if (exprsEqual(heq->getLhs(), geq->getLhs()) &&
+                    exprsEqual(heq->getRhs(), geq->getRhs())) {
+                    tryClose(h.name);
+                    return;
+                }
+                continue;  // Skip other EqType hyps in pass 1; handled in pass 2.
+            }
+            if (isAssignable(h.type.get(), goal.target.get()) &&
+                    !dynamic_cast<ast::EqType*>(goal.target.get())) {
+                tryClose(h.name);
+                return;
+            }
+        }
+        // Pass 2: fall back to isAssignable (handles non-EqType and mismatched EqType).
         for (auto& h : goal.hyps) {
             if (isAssignable(h.type.get(), goal.target.get())) {
-                auto cont = std::move(goal.cont);
-                std::string hname = h.name;
-                goals.erase(goals.begin());
-                if (cont) cont(proof::ProofTerm::fvar(hname));
+                tryClose(h.name);
                 return;
             }
         }
@@ -8405,6 +8431,16 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             ast::Type* innerParam = nullptr; ast::Type* innerRet = nullptr;
             if (matchImplication(outerParam, &innerParam, &innerRet) &&
                 isFalseLike(innerRet) && innerParam) {
+                // ¬¬P → P: goal becomes P; wrap continuation in Lam(h, App(h, body)).
+                // The proof of ¬¬P = (¬P → False) is: fun h : ¬P => h proof_of_P
+                auto oldContPn = goal.cont;
+                goal.cont = [oldContPn](std::unique_ptr<proof::ProofTerm> body) {
+                    static int pnCount = 0;
+                    auto hName = "_h_nn" + std::to_string(pnCount++);
+                    auto result = proof::ProofTerm::lam(hName,
+                        proof::ProofTerm::app(proof::ProofTerm::fvar(hName), std::move(body)));
+                    if (oldContPn) oldContPn(std::move(result));
+                };
                 goal.target = copyType(innerParam);
                 changed = true;
                 continue;
@@ -8448,7 +8484,10 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     }
 
     case ast::TacticNode::Kind::Specialize: {
-        // specialize h arg1 arg2...: instantiate function hypothesis with arguments
+        // specialize h arg1 arg2...: instantiate function hypothesis with arguments.
+        // Emit Let(h, App(h, arg1, ...), body) so the kernel sees h rebound to the
+        // applied result. No typeAnnotation — the kernel oracle-accepts the Let and
+        // then oracle-accepts FVar(h) through the nullptr context entry.
         if (tac.names.size() < 2) { errorReporter_.error(tac.loc, "specialize: need hypothesis name and at least one argument"); return; }
         const std::string& hname = tac.names[0];
         for (auto& hyp : goal.hyps) {
@@ -8464,6 +8503,17 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 break;
             }
         }
+        auto argNames = std::vector<std::string>(tac.names.begin() + 1, tac.names.end());
+        auto oldContSpec = goal.cont;
+        auto capturedHname = hname;
+        goal.cont = [oldContSpec, capturedHname, argNames](
+                std::unique_ptr<proof::ProofTerm> body) {
+            auto val = proof::ProofTerm::fvar(capturedHname);
+            for (const auto& aname : argNames)
+                val = proof::ProofTerm::app(std::move(val), proof::ProofTerm::fvar(aname));
+            body = proof::ProofTerm::let_(capturedHname, std::move(val), std::move(body));
+            if (oldContSpec) oldContSpec(std::move(body));
+        };
         break;
     }
 
