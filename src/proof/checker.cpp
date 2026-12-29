@@ -359,12 +359,14 @@ ProofChecker::check(const ProofTerm& term,
         case ProofTerm::Kind::FVar: {
             auto it = ctx.find(term.name);
             if (it == ctx.end()) {
-                // Hypothesis introduced by a tactic (obtain, cases, induction) that
-                // didn't emit a Let node — oracle-trusted in Phase 1.
-                // Phase 2: add Let generation to obtain/cases and hard-fail here.
-                return CheckResult::success(1);
+                // All properly introduced hypotheses now carry Let/Lam bindings in
+                // the proof term (have→Let, intro→Lam, cases-and→Let, symm-h→Let,
+                // inject→Let). An unknown FVar means a tactic produced a bare FVar
+                // without a corresponding binding — this is a kernel violation.
+                return CheckResult::fail("unknown hypothesis '" + term.name +
+                    "' (tactic forgot to emit a Let/Lam binding)");
             }
-            // nullptr type = oracle-trusted hypothesis (introduced by have/obtain/cases)
+            // nullptr type = oracle-trusted hypothesis (oracle value in Let node)
             if (!it->second)
                 return CheckResult::success(1);
             if (!propsMatch(it->second, goalType)) {

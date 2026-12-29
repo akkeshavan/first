@@ -7725,6 +7725,24 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             goal.hyps.push_back({"h_snd", copyType(Q)});
             goal.hyps.erase(std::remove_if(goal.hyps.begin(), goal.hyps.end(),
                 [&hname](const TacticHyp& h) { return h.name == hname; }), goal.hyps.end());
+            // Wrap future proof in nested Let projections so h_fst/h_snd are in kernel context.
+            // let h_fst := And.left h in let h_snd := And.right h in body
+            {
+                auto oldCont = goal.cont;
+                auto capturedH = hname;
+                goal.cont = [oldCont, capturedH](std::unique_ptr<proof::ProofTerm> body) {
+                    if (oldCont)
+                        oldCont(proof::ProofTerm::let_("h_fst",
+                            proof::ProofTerm::app(
+                                proof::ProofTerm::constant("And.left"),
+                                proof::ProofTerm::fvar(capturedH)),
+                            proof::ProofTerm::let_("h_snd",
+                                proof::ProofTerm::app(
+                                    proof::ProofTerm::constant("And.right"),
+                                    proof::ProofTerm::fvar(capturedH)),
+                                std::move(body))));
+                };
+            }
         } else {
             // General ADT: look up type name
             std::string adtName2;
@@ -7937,11 +7955,27 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         const std::vector<std::unique_ptr<ast::Expr>>* la = getCtorArgs(eq->getLhs());
         const std::vector<std::unique_ptr<ast::Expr>>* ra = getCtorArgs(eq->getRhs());
         if (la && ra) {
+            std::vector<std::string> injNames;
             for (size_t i = 0; i < la->size() && i < ra->size(); ++i) {
                 auto lhsS = std::shared_ptr<ast::Expr>(cloneExpr((*la)[i].get()).release());
                 auto rhsS = std::shared_ptr<ast::Expr>(cloneExpr((*ra)[i].get()).release());
-                goal.hyps.push_back({"hinj" + std::to_string(i),
+                std::string nm = "hinj" + std::to_string(i);
+                goal.hyps.push_back({nm,
                     std::make_unique<ast::EqType>(tac.loc, lhsS, rhsS)});
+                injNames.push_back(nm);
+            }
+            if (!injNames.empty()) {
+                // Wrap future proof in nested Let nodes so each hinj_i is in kernel context.
+                // let hinj0 := Hole("inject:0") in ... let hinjN := Hole("inject:N") in body
+                auto oldCont = goal.cont;
+                auto sharedNames = std::make_shared<std::vector<std::string>>(std::move(injNames));
+                goal.cont = [oldCont, sharedNames](std::unique_ptr<proof::ProofTerm> body) {
+                    for (int i = static_cast<int>(sharedNames->size()) - 1; i >= 0; --i)
+                        body = proof::ProofTerm::let_((*sharedNames)[i],
+                            proof::ProofTerm::hole("inject:" + std::to_string(i)),
+                            std::move(body));
+                    if (oldCont) oldCont(std::move(body));
+                };
             }
         }
         break;
@@ -8078,8 +8112,22 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             auto newEq = std::make_unique<ast::EqType>(
                 tac.loc, eq->getRhsShared(), eq->getLhsShared(),
                 eq->getBaseType() ? copyType(eq->getBaseType()) : nullptr);
-            goal.hyps.push_back({"h" + hname + "_symm", std::move(newEq)});
-            // No continuation change: symm h just adds a hypothesis, doesn't close the goal.
+            auto symName = "h" + hname + "_symm";
+            goal.hyps.push_back({symName, std::move(newEq)});
+            // Wrap future proof in Let so h_symm is in kernel context.
+            // let h_symm := Eq.symm h in body
+            {
+                auto oldCont = goal.cont;
+                auto capturedH = hname;
+                goal.cont = [oldCont, symName, capturedH](std::unique_ptr<proof::ProofTerm> body) {
+                    if (oldCont)
+                        oldCont(proof::ProofTerm::let_(symName,
+                            proof::ProofTerm::app(
+                                proof::ProofTerm::constant("Eq.symm"),
+                                proof::ProofTerm::fvar(capturedH)),
+                            std::move(body)));
+                };
+            }
         } else {
             // symm: reverse the current equality goal; wrap future proof in Eq.symm application.
             auto* eq = dynamic_cast<ast::EqType*>(goal.target.get());
@@ -8190,12 +8238,43 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             goal.hyps.push_back({name2, copyType(Q)});
             goal.hyps.erase(std::remove_if(goal.hyps.begin(), goal.hyps.end(),
                 [&srcName](const TacticHyp& h) { return h.name == srcName; }), goal.hyps.end());
+            // Wrap future proof in nested Let projections so name1/name2 are in kernel context.
+            // let name1 := And.left src in let name2 := And.right src in body
+            {
+                auto oldCont = goal.cont;
+                auto capturedSrc = srcName;
+                std::string n1 = name1, n2 = name2;
+                goal.cont = [oldCont, capturedSrc, n1, n2](std::unique_ptr<proof::ProofTerm> body) {
+                    if (oldCont)
+                        oldCont(proof::ProofTerm::let_(n1,
+                            proof::ProofTerm::app(
+                                proof::ProofTerm::constant("And.left"),
+                                proof::ProofTerm::fvar(capturedSrc)),
+                            proof::ProofTerm::let_(n2,
+                                proof::ProofTerm::app(
+                                    proof::ProofTerm::constant("And.right"),
+                                    proof::ProofTerm::fvar(capturedSrc)),
+                                std::move(body))));
+                };
+            }
         } else {
-            // Fallback: add the first binding with the source type, remove source
+            // Fallback: add the first binding with the source type, remove source.
+            // Wrap in Let with oracle value so the name is in kernel context.
             const std::string& name1 = tac.names[0];
             goal.hyps.push_back({name1, copyType(srcTy)});
             goal.hyps.erase(std::remove_if(goal.hyps.begin(), goal.hyps.end(),
                 [&srcName](const TacticHyp& h) { return h.name == srcName; }), goal.hyps.end());
+            {
+                auto oldCont = goal.cont;
+                auto capturedSrc = srcName;
+                std::string n1 = name1;
+                goal.cont = [oldCont, capturedSrc, n1](std::unique_ptr<proof::ProofTerm> body) {
+                    if (oldCont)
+                        oldCont(proof::ProofTerm::let_(n1,
+                            proof::ProofTerm::hole("obtain-fallback:" + capturedSrc),
+                            std::move(body)));
+                };
+            }
         }
         break;
     }
