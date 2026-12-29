@@ -452,7 +452,7 @@ First's pure `function` fragment.  It proves:
 | Typeclass inheritance (`extends`) | ✅ Done | `class Monoid<A> extends Semigroup<A>` — parent methods required in instances; constraint satisfaction via parent chain |
 | Universe consistency enforcement | ✅ Done | `Type N : Type (N+1)` enforced at call sites; `T: Type 0` rejects `Type 0` as argument (level 1 > 0) |
 | `mutual theorem` blocks | ✅ Done | `mutual { theorem … theorem … }` flattened; two-pass checker handles cross-references |
-| Proof kernel (CIC) | 🔭 Future | Months of work; requires dependent type theory kernel |
+| Proof kernel (CIC) | ✅ In progress | LCF-style checker in `src/proof/checker.cpp`; 8-constructor ProofTerm IR (FVar/BVar/Const/App/Lam/Pi/Let/Hole); 20+ kernel rules verified (Eq.refl, Eq.symm, Eq.trans, Or.elim, False.elim, Not.intro, Nat.rec, And.intro/left/right, Or.inl/inr, True.intro, absurd, Classical.byContra, specialize, rw, intro, assumption, have, exfalso); arithmetic/decision-procedure tactics (simp, ring, omega, etc.) remain oracle-trusted (Hole) |
 | Quotient types | 🔭 Future | Needs proof-relevant code; blocked on proof kernel |
 | Coinduction / `codata` | 🔭 Future | Needs productivity checker |
 | Refinement ↔ theorem bridge | 🔭 Future | Auto-lift `{x:T | P}` proofs into `theorem` context |

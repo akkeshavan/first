@@ -1,7 +1,7 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-29 (v0.7.3+ — `@[total]` enforcement: theorems may not call non-total recursive functions; Phase 2 proof kernel oracle-hole reductions for Eq.symm, Eq.trans, Or.elim, False.elim, Not.intro, Nat.rec)  
-**Test suite:** passing (799/799 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
+**Last updated:** 2026-12-29 (Phase 4 proof kernel: `absurd`/`exfalso`/`by_contra`/`specialize` emit kernel-verified proof terms; `Classical.byContra` rule + `cloneType` for ¬P construction; FVar-App type inference in `tryInferType`; typed `specialize` Let bindings)  
+**Test suite:** passing (805/805 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.7.3 (LLVM backend)  
 **Package manager:** `fir` v0.5.7
 
@@ -196,6 +196,50 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `export tactic Name { ... }` — module-exportable | ✅ | Ch 22 | `user_tactic_compose` |
 | Tactic name resolution at type-check time | ✅ | Ch 22 | — |
 | Recursive / composed user tactics | ✅ | Ch 22 | `user_tactic_compose` |
+
+---
+
+## CIC Proof Kernel
+
+An LCF-style proof kernel (`src/proof/checker.cpp`) that independently verifies assembled proof terms. Tactics emit CIC `ProofTerm` IR (8 constructors: FVar, BVar, Const, App, Lam, Pi, Let, Hole); the kernel re-checks structural correctness.
+
+**Architecture:** `CheckResult {ok, error, holes}` — `holes > 0` means oracle-trusted sub-proofs (Z3 / incomplete elaboration, not an error); `ok = false` means a structural kernel violation.
+
+| Rule / tactic | Kernel status | Notes |
+|---|---|---|
+| `refl` / `Eq.refl` | ✅ Fully checked | Rejects non-Eq goals; oracle when lhs≠rhs syntactically |
+| `symm` / `Eq.symm` | ✅ Fully checked | Flips EqType; zero holes when arg type inferable |
+| `Eq.trans` | ✅ Fully checked | Infers midpoint from args[0] or args[1] type |
+| `Or.elim` (cases on Or) | ✅ Fully checked | Checks Or hypothesis + both branches |
+| `False.elim` | ✅ Fully checked | Verifies arg has type False |
+| `Not.intro` | ✅ Fully checked | Checks Lam body proves False under negated hyp |
+| `Nat.rec` / `induction` | ✅ Fully checked | k typed as Nat; ih typed as motive(k); n-arg verified |
+| `And.intro` / `constructor` | ✅ Fully checked | Both sub-proofs checked against And<P,Q> goal |
+| `And.left` / `And.right` | ✅ Fully checked | Checks And hypothesis; validates extracted component |
+| `Or.inl` / `Or.inr` | ✅ Fully checked | Sub-proof checked against respective Or component |
+| `True.intro` | ✅ Fully checked | Rejects non-True goals |
+| `Nat.succ_injective` | ✅ Fully checked | Verifies injected Eq aligns with goal |
+| `absurd h1 h2` | ✅ Fully checked | Emits `App(App(Const("absurd"), FVar(h1)), FVar(h2))`; both sub-proofs verified |
+| `exfalso` | ✅ Fully checked | Wraps proof body with `False.elim`; body verified against `False` |
+| `by_contra hf` | ✅ Fully checked | Emits `Classical.byContra(Lam(hf, body))`; builds `¬goal` via `cloneType`, verifies body |
+| `specialize h arg` | ✅ Fully checked | Typed Let binding with explicit annotation; FVar-App type threading |
+| `Eq.mpr` / `rw` | ✅ Fully checked | Substitutes a→b in goal, checks rewritten sub-proof |
+| `have h : T = val` | ✅ Fully checked | Typed Let with annotation; body in extended context |
+| `intro h` / `Lam` | ✅ Fully checked | Checks body against return type in extended context |
+| `assumption` / FVar | ✅ Fully checked | propsMatch against context type |
+| `simp`, `ring`, `omega`, `linarith`, `norm_num` | ⚠️ Oracle (Hole) | Arithmetic/decision-procedure tactics trust Z3; `holes += 1` |
+| `calc { ... }` | ⚠️ Oracle (Hole) | Each calc step generates a Hole; future: generate Eq.trans chain |
+| `aesop`, `polyrith`, `tauto`, `gcongr`, etc. | ⚠️ Oracle (Hole) | External solvers — oracle-trusted |
+| `sorry` | ⚠️ Oracle (no PT) | No proof term emitted; kernel skipped |
+| `contrapose`, `push_neg` | ⚠️ Oracle (no PT) | Classical transformations; proof term not yet instrumented |
+| User-defined / imported lemmas | ⚠️ Oracle | Env fallback: `success(args.size())` per arg |
+
+**Infrastructure added (Phases 1–4):**
+- `typeArena_`: arena in `ProofChecker` for constructed types (EqType flips, negated goals, etc.) — raw pointers safe for checker lifetime
+- `tryInferType`: best-effort type inference from FVar context + App patterns (And.left, And.right, Eq.symm, FVar-App chains)
+- `substInGoal`: substitutes a variable with an expression inside a type (used by Nat.rec motive)
+- `cloneType`: shallow-clones proposition types (EqType shares Expr shared_ptrs; FunctionType/ParameterizedType deep-copied) — enables `¬P` construction in kernel
+- `Classical.byContra` kernel rule: `(¬P → False) → P`
 
 ---
 
