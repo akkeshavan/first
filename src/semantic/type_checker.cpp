@@ -8226,7 +8226,17 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             errorReporter_.error(tac.loc, "absurd: hypothesis types don't match");
             return;
         }
-        goals.erase(goals.begin());
+        {
+            auto cont = std::move(goal.cont);
+            goals.erase(goals.begin());
+            // Emit proof term: App(App(Const("absurd"), FVar(h1)), FVar(h2))
+            auto pt = proof::ProofTerm::app(
+                proof::ProofTerm::app(
+                    proof::ProofTerm::constant("absurd"),
+                    proof::ProofTerm::fvar(tac.names[0])),
+                proof::ProofTerm::fvar(tac.names[1]));
+            if (cont) cont(std::move(pt));
+        }
         break;
     }
 
@@ -8343,7 +8353,14 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     }
 
     case ast::TacticNode::Kind::Exfalso: {
-        // Replace current goal with False
+        // Replace current goal with False; wrap future proof body in False.elim
+        auto oldCont = std::move(goal.cont);
+        goal.cont = [oldCont = std::move(oldCont)](std::unique_ptr<proof::ProofTerm> body) mutable {
+            // body proves False → App(Const("False.elim"), body) proves any goal
+            if (oldCont) oldCont(proof::ProofTerm::app(
+                proof::ProofTerm::constant("False.elim"),
+                std::move(body)));
+        };
         goal.target = std::make_unique<ast::GenericType>(tac.loc, "False");
         break;
     }
@@ -8476,8 +8493,16 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     }
 
     case ast::TacticNode::Kind::ByContra: {
-        // by_contra h: add h: ¬goal (function(goal) -> False), change goal to False
+        // by_contra h: add h: ¬goal (function(goal) -> False), change goal to False.
+        // Proof term: Classical.byContra(Lam(hname, body_proving_False))
         const std::string hname = tac.names.empty() ? std::string("h") : tac.names[0];
+        auto oldContBC = std::move(goal.cont);
+        goal.cont = [oldContBC = std::move(oldContBC), hname](
+                        std::unique_ptr<proof::ProofTerm> body) mutable {
+            if (oldContBC) oldContBC(proof::ProofTerm::app(
+                proof::ProofTerm::constant("Classical.byContra"),
+                proof::ProofTerm::lam(hname, std::move(body))));
+        };
         std::vector<std::unique_ptr<ast::Type>> paramTypes;
         paramTypes.push_back(copyType(goal.target.get()));
         auto negType = std::make_unique<ast::FunctionType>(

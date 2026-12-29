@@ -420,6 +420,8 @@ pass typecheck advanced_deep_pattern
 # Q. Additional fail tests
 fail typecheck fail_let_annotation_mismatch
 fail typecheck fail_import_nonexistent
+pass typecheck kernel_phase4_absurd_exfalso
+pass typecheck kernel_phase4_by_contra
 pass typecheck kernel_phase3_trans_symm
 pass typecheck kernel_phase3_or_elim
 pass typecheck kernel_phase3_and_proj

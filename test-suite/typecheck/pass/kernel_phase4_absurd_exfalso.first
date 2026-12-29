@@ -1,0 +1,11 @@
+// Phase 4: absurd and exfalso now emit real proof terms to the kernel.
+// absurd h1 h2 → App(App(Const("absurd"), FVar(h1)), FVar(h2))
+// exfalso → wraps continuation with App(Const("False.elim"), body)
+type False = Falsum;
+theorem absurdKernel(h1: Eq(1, 1), h2: function(Eq(1, 1)) -> False) -> Eq(2, 3) by {
+  absurd h1 h2;
+}
+theorem exfalsoKernel(h: False) -> Eq(1, 2) by {
+  exfalso;
+  exact h;
+}

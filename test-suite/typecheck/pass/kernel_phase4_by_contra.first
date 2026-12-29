@@ -1,0 +1,7 @@
+// Phase 4: by_contra now emits Classical.byContra(Lam(h, body)) proof term.
+// The kernel verifies h: ¬goal is in context and body proves False.
+type False = Falsum;
+theorem byContraKernel(h1: Eq(1, 1), h2: function(Eq(1, 1)) -> False) -> Eq(2, 3) by {
+  by_contra hf;
+  absurd h1 h2;
+}

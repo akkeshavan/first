@@ -96,6 +96,32 @@ std::vector<ast::Type*> ProofChecker::paramArgs(ast::Type* t) {
     return {};
 }
 
+// Minimal type clone for proposition types (clones enough for ¬P construction).
+// EqType shares its Expr operands (shared_ptr) with the original; other subterms are deep-copied.
+static std::unique_ptr<ast::Type> cloneType(const ast::Type* t) {
+    if (!t) return nullptr;
+    if (auto* g = dynamic_cast<const ast::GenericType*>(t))
+        return std::make_unique<ast::GenericType>(SourceLocation{}, g->getName());
+    if (auto* p = dynamic_cast<const ast::PrimitiveType*>(t))
+        return std::make_unique<ast::PrimitiveType>(SourceLocation{}, p->getKind());
+    if (auto* eq = dynamic_cast<const ast::EqType*>(t))
+        return std::make_unique<ast::EqType>(SourceLocation{}, eq->getLhsShared(), eq->getRhsShared());
+    if (auto* ft = dynamic_cast<const ast::FunctionType*>(t)) {
+        std::vector<std::unique_ptr<ast::Type>> params;
+        for (auto& p2 : ft->getParamTypes()) params.push_back(cloneType(p2.get()));
+        return std::make_unique<ast::FunctionType>(
+            SourceLocation{}, std::move(params), cloneType(ft->getReturnType()));
+    }
+    if (auto* pt = dynamic_cast<const ast::ParameterizedType*>(t)) {
+        std::vector<std::unique_ptr<ast::Type>> args;
+        for (auto& a : pt->getTypeArgs()) args.push_back(cloneType(a.get()));
+        return std::make_unique<ast::ParameterizedType>(
+            SourceLocation{}, pt->getBaseName(), std::move(args));
+    }
+    // Fallback for ADTType, ForallType, etc. — use name-only placeholder.
+    return std::make_unique<ast::GenericType>(SourceLocation{}, "?");
+}
+
 bool ProofChecker::propsMatch(ast::Type* a, ast::Type* b) {
     if (!a || !b) return a == b;
     // Same pointer — trivially equal.
@@ -518,6 +544,32 @@ ProofChecker::checkConstApp(const std::string& cname,
         if (!r0.ok) return r0;
         CheckResult r1 = p1Ty ? check(*args[1], p1Ty, ctx, env) : CheckResult::success(1);
         return r0.merge(r1);
+    }
+
+    // ---- Classical.byContra : (¬P → False) → P ----
+    // by_contra tactic wraps the False proof in Lam(hf, body) and applies this.
+    if (cname == "Classical.byContra") {
+        if (args.empty()) return CheckResult::success(1);
+        const auto* arg = args[0];
+        if (arg->kind == ProofTerm::Kind::Lam && !arg->children.empty()) {
+            // Build ¬goal = function(goal) -> False and add hf to context.
+            auto clonedGoal = cloneType(goal);
+            auto falseType  = std::make_unique<ast::GenericType>(SourceLocation{}, "False");
+            if (clonedGoal) {
+                std::vector<std::unique_ptr<ast::Type>> negParams;
+                negParams.push_back(std::move(clonedGoal));
+                auto negGoal = std::make_unique<ast::FunctionType>(
+                    SourceLocation{}, std::move(negParams), std::move(falseType));
+                Context extCtx = ctx;
+                extCtx[arg->name] = negGoal.get();
+                typeArena_.push_back(std::move(negGoal));
+                auto falseGoal = std::make_unique<ast::GenericType>(SourceLocation{}, "False");
+                auto res = check(*arg->children[0], falseGoal.get(), extCtx, env);
+                typeArena_.push_back(std::move(falseGoal));
+                return res;
+            }
+        }
+        return CheckResult::success(1);
     }
 
     // ---- Iff.intro : (P → Q) → (Q → P) → Iff P Q ----
