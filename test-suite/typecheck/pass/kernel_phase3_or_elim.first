@@ -1,0 +1,13 @@
+// Or.elim: cases on Or<P,Q> hypothesis; kernel now verifies the Or hypothesis itself.
+// Uses First's built-in Or matching via ParameterizedType("Or", [P, Q]).
+type Or<P, Q> = OrLeft(P) | OrRight(Q);
+theorem orCasesLeft(h: Or<Eq(1, 1), Eq(2, 2)>) -> Eq(1, 1) by {
+  cases h;
+  exact h_left;
+  refl;
+}
+theorem orCasesRight(h: Or<Eq(2, 2), Eq(1, 1)>) -> Eq(1, 1) by {
+  cases h;
+  refl;
+  exact h_right;
+}

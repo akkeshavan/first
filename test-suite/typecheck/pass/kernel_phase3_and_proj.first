@@ -1,0 +1,10 @@
+// And.left / And.right kernel rules: now fully checked, not oracle.
+type And<P, Q> = Conj(P, Q);
+theorem andLeft(h: And<Eq(1, 1), Eq(2, 2)>) -> Eq(1, 1) by {
+  obtain a b := h;
+  exact a;
+}
+theorem andRight(h: And<Eq(1, 1), Eq(2, 2)>) -> Eq(2, 2) by {
+  obtain a b := h;
+  exact b;
+}

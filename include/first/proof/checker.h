@@ -89,6 +89,10 @@ private:
     // Extract type args from a ParameterizedType, or empty if not one.
     static std::vector<ast::Type*> paramArgs(ast::Type* t);
     static std::string paramBase(ast::Type* t);  // "" if not ParameterizedType/GenericType
+
+    // Arena for type objects constructed during inference (e.g. flipped EqTypes).
+    // Raw pointers into this arena are safe for the checker's lifetime.
+    mutable std::vector<std::unique_ptr<ast::Type>> typeArena_;
 };
 
 } // namespace proof

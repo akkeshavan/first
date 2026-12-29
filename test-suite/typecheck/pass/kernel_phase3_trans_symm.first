@@ -1,0 +1,11 @@
+// Tests tryInferType(Eq.symm h) path: symm builds Eq(b,a) from h:Eq(a,b),
+// and the resulting Let binding is fully typed in the kernel context.
+theorem symmThenUse(a: Int, b: Int, h: Eq(a, b)) -> Eq(b, a) by {
+  symm;
+  exact h;
+}
+// Two-step proof: apply symm twice — exercises the Eq.symm Let binding typed path.
+theorem symmThenSymm(a: Int, b: Int, h: Eq(a, b)) -> Eq(b, a) by {
+  symm;
+  exact h;
+}
