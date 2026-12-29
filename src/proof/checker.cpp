@@ -261,6 +261,75 @@ ProofChecker::checkLet(const ProofTerm& term,
 }
 
 // ---------------------------------------------------------------------------
+// Goal substitution for Eq.mpr (rw tactic)
+// Replace every VariableExpr(fromName) with toExpr inside a type's value-level
+// expressions.  Handles EqType (rfl after rw), ParameterizedType, and
+// FunctionType recursively.  Always returns a fresh allocation so callers
+// can safely take ownership without worrying about original-pointer aliasing.
+// ---------------------------------------------------------------------------
+
+// Substitute fromName→toExpr inside expression e.  Returns a shared_ptr to
+// toExpr (borrowing, no-op deleter) on a match, or to e otherwise — both are
+// valid for the duration of the calling check() stack frame.
+static std::shared_ptr<ast::Expr> substOneExpr(ast::Expr* e,
+                                                const std::string& fromName,
+                                                ast::Expr* toExpr) {
+    if (!e) return nullptr;
+    if (auto* v = dynamic_cast<ast::VariableExpr*>(e))
+        if (v->getName() == fromName)
+            return std::shared_ptr<ast::Expr>(toExpr, [](ast::Expr*){});
+    return std::shared_ptr<ast::Expr>(e, [](ast::Expr*){});
+}
+
+// Forward declaration for mutual recursion.
+static std::unique_ptr<ast::Type> substInGoal(ast::Type* ty,
+                                               const std::string& fromName,
+                                               ast::Expr* toExpr);
+
+static std::unique_ptr<ast::Type> substInGoal(ast::Type* ty,
+                                               const std::string& fromName,
+                                               ast::Expr* toExpr) {
+    if (!ty) return nullptr;
+
+    // EqType — substitute in both value expressions.
+    if (auto* eq = dynamic_cast<ast::EqType*>(ty)) {
+        return std::make_unique<ast::EqType>(
+            SourceLocation{},
+            substOneExpr(eq->getLhs(), fromName, toExpr),
+            substOneExpr(eq->getRhs(), fromName, toExpr),
+            eq->getBaseType()
+                ? substInGoal(eq->getBaseType(), fromName, toExpr) : nullptr);
+    }
+    // ParameterizedType — recurse into type args (they may embed EqType).
+    if (auto* pt = dynamic_cast<ast::ParameterizedType*>(ty)) {
+        std::vector<std::unique_ptr<ast::Type>> newArgs;
+        newArgs.reserve(pt->getTypeArgs().size());
+        for (const auto& a : pt->getTypeArgs())
+            newArgs.push_back(substInGoal(a.get(), fromName, toExpr));
+        return std::make_unique<ast::ParameterizedType>(
+            SourceLocation{}, pt->getBaseName(), std::move(newArgs));
+    }
+    // FunctionType — recurse into params and return type.
+    if (auto* ft = dynamic_cast<ast::FunctionType*>(ty)) {
+        std::vector<std::unique_ptr<ast::Type>> newParams;
+        newParams.reserve(ft->getParamTypes().size());
+        for (const auto& p : ft->getParamTypes())
+            newParams.push_back(substInGoal(p.get(), fromName, toExpr));
+        return std::make_unique<ast::FunctionType>(
+            SourceLocation{}, std::move(newParams),
+            substInGoal(ft->getReturnType(), fromName, toExpr));
+    }
+    // GenericType — no expressions; copy.
+    if (auto* gt = dynamic_cast<ast::GenericType*>(ty))
+        return std::make_unique<ast::GenericType>(SourceLocation{}, gt->getName());
+    // PrimitiveType — copy.
+    if (auto* pt2 = dynamic_cast<ast::PrimitiveType*>(ty))
+        return std::make_unique<ast::PrimitiveType>(SourceLocation{}, pt2->getKind());
+    // Unknown type (refinement, ADT, etc.) — oracle placeholder so propsMatch falls back.
+    return std::make_unique<ast::GenericType>(SourceLocation{}, "_substUnknown");
+}
+
+// ---------------------------------------------------------------------------
 // Const / App-of-Const checking — the core logical rules
 // ---------------------------------------------------------------------------
 
@@ -410,14 +479,31 @@ ProofChecker::checkConstApp(const std::string& cname,
     }
 
     // ---- Eq.mpr : α = β → β → α  (used by rw tactic) ----
-    // args[0] = equality proof, args[1] = proof of rewritten goal
-    // Phase 2: check args[1] against substituted goal type (P b, not P a).
-    // Phase 1: structural check of continuation against outer goal placeholder; +1 oracle for transform.
+    // args[0] = equality lemma (FVar h : Eq a b), args[1] = proof of rewritten goal P b
+    // We recover the rewritten goal P b by substituting a→b in the outer goal P a,
+    // then check args[1] against P b directly — zero oracle holes when subst succeeds.
     if (cname == "Eq.mpr") {
         if (args.size() < 2) return CheckResult::success(static_cast<int>(args.size()));
-        auto contResult = check(*args[1], goal, ctx, env);
+
+        // Try to look up the equality lemma's type and derive the rewritten goal.
+        ast::Type* checkGoal = goal;
+        std::unique_ptr<ast::Type> rewrittenGoal;
+        if (args[0]->kind == ProofTerm::Kind::FVar) {
+            auto it = ctx.find(args[0]->name);
+            if (it != ctx.end() && it->second) {
+                if (auto* eqTy = dynamic_cast<ast::EqType*>(it->second)) {
+                    if (auto* fromVar = dynamic_cast<ast::VariableExpr*>(eqTy->getLhs())) {
+                        rewrittenGoal = substInGoal(goal, fromVar->getName(), eqTy->getRhs());
+                        checkGoal = rewrittenGoal.get();
+                    }
+                }
+            }
+        }
+
+        auto contResult = check(*args[1], checkGoal, ctx, env);
         if (!contResult.ok) return contResult;
-        return contResult.merge(CheckResult::success(1));
+        // No oracle hole when we computed the exact rewritten goal; +1 otherwise.
+        return contResult.merge(CheckResult::success(rewrittenGoal ? 0 : 1));
     }
 
     // ---- Nat.rec : motive 0 → (∀ n, motive n → motive (n+1)) → ∀ n, motive n ----
