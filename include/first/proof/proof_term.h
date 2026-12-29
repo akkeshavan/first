@@ -27,7 +27,8 @@ struct ProofTerm {
     std::string name;           // FVar: hyp name; Const: global name; Lam/Pi/Let: binder
     int idx = 0;                // BVar only
     std::string holeDesc;       // Hole only
-    ast::Type* typeAnnotation = nullptr;  // Let only: declared type of bound value
+    // Let only: declared type of bound value. Shared ownership so the type outlives lambdas.
+    std::shared_ptr<ast::Type> typeAnnotation;
 
     std::vector<std::unique_ptr<ProofTerm>> children;
 
@@ -42,7 +43,7 @@ struct ProofTerm {
     static std::unique_ptr<ProofTerm> let_(std::string binder,
                                             std::unique_ptr<ProofTerm> val,
                                             std::unique_ptr<ProofTerm> body,
-                                            ast::Type* typeAnnotation = nullptr);
+                                            std::shared_ptr<ast::Type> typeAnnotation = nullptr);
     static std::unique_ptr<ProofTerm> hole(std::string desc);
 
     bool isComplete() const;        // true if no Hole anywhere in tree

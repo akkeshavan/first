@@ -245,19 +245,23 @@ ProofChecker::checkLet(const ProofTerm& term,
     if (term.children.size() < 2)
         return CheckResult::fail("Let: missing children");
 
-    // Prefer the explicit type annotation (set by have tactic) over inference.
+    // Prefer the explicit type annotation (set by have / injection / symm tactics) over inference.
     ast::Type* valType = term.typeAnnotation
-                         ? term.typeAnnotation
+                         ? term.typeAnnotation.get()
                          : tryInferType(*term.children[0], ctx, env);
 
-    Context extCtx = ctx;
-    extCtx[term.name] = valType;  // nullptr = oracle-trusted
-    auto bodyResult = check(*term.children[1], goal, extCtx, env);
-    if (!valType) {
-        // Add 1 hole for the oracle value whose type we couldn't infer.
-        return bodyResult.merge(CheckResult::success(1));
+    // When the value's type is known, verify it. This catches bad `have h := proof` proofs
+    // while still oracle-accepting opaque values (Hole) or unknown lemma applications.
+    if (valType) {
+        auto valResult = check(*term.children[0], valType, ctx, env);
+        if (!valResult.ok) return valResult;
+        Context extCtx = ctx;
+        extCtx[term.name] = valType;
+        return check(*term.children[1], goal, extCtx, env).merge(valResult);
     }
-    return bodyResult;
+    Context extCtx = ctx;
+    extCtx[term.name] = nullptr;  // oracle-trusted value
+    return check(*term.children[1], goal, extCtx, env).merge(CheckResult::success(1));
 }
 
 // ---------------------------------------------------------------------------
@@ -540,6 +544,30 @@ ProofChecker::checkConstApp(const std::string& cname,
         return r;
     }
 
+    // ---- Nat.succ_injective : Eq(Succ a, Succ b) → Eq(a, b) ----
+    if (cname == "Nat.succ_injective") {
+        auto* goalEq = dynamic_cast<ast::EqType*>(goal);
+        if (!goalEq || args.empty()) return CheckResult::success(1);
+        ast::Type* argTy = tryInferType(*args[0], ctx, env);
+        auto* argEq = argTy ? dynamic_cast<ast::EqType*>(argTy) : nullptr;
+        if (!argEq) return CheckResult::success(1);
+        // Extract the inner argument of the Succ constructor on each side.
+        auto getInner = [](ast::Expr* e) -> ast::Expr* {
+            if (auto* fc = dynamic_cast<ast::FunctionCallExpr*>(e))
+                return fc->getArgs().size() >= 1 ? fc->getArgs()[0].get() : nullptr;
+            if (auto* ce = dynamic_cast<ast::ConstructorExpr*>(e))
+                return ce->getArguments().size() >= 1 ? ce->getArguments()[0].get() : nullptr;
+            return nullptr;
+        };
+        ast::Expr* innerL = getInner(argEq->getLhs());
+        ast::Expr* innerR = getInner(argEq->getRhs());
+        if (!innerL || !innerR) return CheckResult::success(1);
+        if (!exprsEqual(innerL, goalEq->getLhs()) || !exprsEqual(innerR, goalEq->getRhs()))
+            return CheckResult::fail(
+                "Nat.succ_injective: injected equality does not match goal");
+        return check(*args[0], argTy, ctx, env);
+    }
+
     // ---- Generic: constant in environment, arguments accepted as oracles ----
     if (env.hasConst(cname)) {
         // Constant is known but we don't have a full CIC type to check against.
@@ -612,7 +640,37 @@ ProofChecker::check(const ProofTerm& term,
             auto [fn, args] = collectApp(term);
             if (fn->kind == ProofTerm::Kind::Const)
                 return checkConstApp(fn->name, args, goalType, ctx, env);
-            // Non-constant function application — accept as oracle.
+            // FVar application: look up function type and verify each argument.
+            if (fn->kind == ProofTerm::Kind::FVar) {
+                auto it = ctx.find(fn->name);
+                if (it == ctx.end() || !it->second)
+                    return CheckResult::success(1 + static_cast<int>(args.size()));
+                CheckResult total = CheckResult::success();
+                ast::Type* fnTy = it->second;
+                size_t argIdx = 0;
+                while (argIdx < args.size()) {
+                    auto* ft = dynamic_cast<ast::FunctionType*>(fnTy);
+                    if (!ft) {
+                        total = total.merge(CheckResult::success(
+                            static_cast<int>(args.size() - argIdx) + 1));
+                        return total;
+                    }
+                    for (size_t pi = 0; pi < ft->getParamTypes().size() && argIdx < args.size();
+                            ++pi, ++argIdx) {
+                        if (!ft->getParamTypes()[pi]) continue;
+                        auto argResult = check(*args[argIdx],
+                            ft->getParamTypes()[pi].get(), ctx, env);
+                        if (!argResult.ok) return argResult;
+                        total = total.merge(argResult);
+                    }
+                    fnTy = ft->getReturnType();
+                }
+                if (fnTy && goalType && !propsMatch(fnTy, goalType))
+                    return CheckResult::fail("apply: function '" + fn->name +
+                        "' return type does not match goal");
+                return total;
+            }
+            // Other non-constant applications — oracle.
             return CheckResult::success(1 + static_cast<int>(args.size()));
         }
     }

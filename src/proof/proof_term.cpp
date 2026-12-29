@@ -45,11 +45,11 @@ std::unique_ptr<ProofTerm> ProofTerm::lam(std::string binder,
 std::unique_ptr<ProofTerm> ProofTerm::let_(std::string binder,
                                              std::unique_ptr<ProofTerm> val,
                                              std::unique_ptr<ProofTerm> body,
-                                             ast::Type* typeAnnotation) {
+                                             std::shared_ptr<ast::Type> typeAnnotation) {
     auto t = std::make_unique<ProofTerm>();
     t->kind = Kind::Let;
     t->name = std::move(binder);
-    t->typeAnnotation = typeAnnotation;
+    t->typeAnnotation = std::move(typeAnnotation);
     t->children.push_back(std::move(val));
     t->children.push_back(std::move(body));
     return t;
@@ -101,6 +101,7 @@ std::unique_ptr<ProofTerm> ProofTerm::clone() const {
     t->name = name;
     t->idx = idx;
     t->holeDesc = holeDesc;
+    t->typeAnnotation = typeAnnotation;  // shared_ptr copy: both share ownership
     for (const auto& c : children)
         t->children.push_back(c ? c->clone() : nullptr);
     return t;

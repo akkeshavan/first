@@ -7632,11 +7632,12 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             auto val = exprToPT(tac.term.get());
             // Share val across the closure (it must be copy-constructible for std::function).
             auto sharedVal = std::make_shared<std::unique_ptr<proof::ProofTerm>>(std::move(val));
-            ast::Type* htype = tac.type.get();  // declared type, stable for program lifetime
-            goal.cont = [oldCont, hname, sharedVal, htype](std::unique_ptr<proof::ProofTerm> body) {
+            // Clone the declared type so the Let binding owns it independently of tac.
+            auto sharedHtype = std::shared_ptr<ast::Type>(copyType(tac.type.get()).release());
+            goal.cont = [oldCont, hname, sharedVal, sharedHtype](std::unique_ptr<proof::ProofTerm> body) {
                 if (oldCont)
                     oldCont(proof::ProofTerm::let_(hname,
-                        std::move(*sharedVal), std::move(body), htype));
+                        std::move(*sharedVal), std::move(body), sharedHtype));
             };
         }
         break;
@@ -7936,16 +7937,21 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         auto capturedVarName = varName;
         auto indSlotConts = makeSlotConts(nCtorsInd, std::move(goal.cont),
             [adtName, capturedVarName](std::vector<std::unique_ptr<proof::ProofTerm>> s) {
-                if (adtName == "Nat" && s.size() == 2) {
-                    // Nat.rec base_proof step_proof n
-                    // s[0] = base, s[1] = step (wrapped in Lam(n, Lam(ih, body)) below)
+                // Build Rec.rec base_proof step_proof target for 2-constructor ADTs.
+                auto makeRec = [&](std::string recConst) {
                     return proof::ProofTerm::app(
                         proof::ProofTerm::app(
                             proof::ProofTerm::app(
-                                proof::ProofTerm::constant("Nat.rec"),
+                                proof::ProofTerm::constant(std::move(recConst)),
                                 std::move(s[0])),
                             std::move(s[1])),
                         proof::ProofTerm::fvar(capturedVarName));
+                };
+                if (s.size() == 2) {
+                    if (adtName == "Nat")    return makeRec("Nat.rec");
+                    if (adtName == "List")   return makeRec("List.rec");
+                    if (adtName == "Option") return makeRec("Option.rec");
+                    if (adtName == "Bool")   return makeRec("Bool.rec");
                 }
                 return proof::ProofTerm::hole("induction:" + adtName);
             });
@@ -8044,15 +8050,36 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 injNames.push_back(nm);
             }
             if (!injNames.empty()) {
-                // Wrap future proof in nested Let nodes so each hinj_i is in kernel context.
-                // let hinj0 := Hole("inject:0") in ... let hinjN := Hole("inject:N") in body
+                // Capture injected equality types as shared_ptrs — they outlive the lambda.
+                auto capturedH = tac.names[0];
+                auto ctorN = lhsName;
+                auto sharedInjTypes =
+                    std::make_shared<std::vector<std::shared_ptr<ast::Type>>>();
+                for (size_t i = 0; i < la->size() && i < ra->size(); ++i) {
+                    sharedInjTypes->push_back(std::shared_ptr<ast::Type>(
+                        std::make_unique<ast::EqType>(tac.loc,
+                            std::shared_ptr<ast::Expr>(cloneExpr((*la)[i].get()).release()),
+                            std::shared_ptr<ast::Expr>(cloneExpr((*ra)[i].get()).release())
+                        ).release()));
+                }
                 auto oldCont = goal.cont;
-                auto sharedNames = std::make_shared<std::vector<std::string>>(std::move(injNames));
-                goal.cont = [oldCont, sharedNames](std::unique_ptr<proof::ProofTerm> body) {
-                    for (int i = static_cast<int>(sharedNames->size()) - 1; i >= 0; --i)
+                auto sharedNames =
+                    std::make_shared<std::vector<std::string>>(std::move(injNames));
+                goal.cont = [oldCont, sharedNames, sharedInjTypes, capturedH, ctorN](
+                        std::unique_ptr<proof::ProofTerm> body) {
+                    // Nat.succ_injective is kernel-verified; other ctors use oracle const.
+                    std::string injConst = (ctorN == "Succ")
+                        ? "Nat.succ_injective" : ctorN + ".inj";
+                    for (int i = static_cast<int>(sharedNames->size()) - 1; i >= 0; --i) {
+                        std::shared_ptr<ast::Type> ty =
+                            (i < static_cast<int>(sharedInjTypes->size()))
+                            ? (*sharedInjTypes)[i] : nullptr;
                         body = proof::ProofTerm::let_((*sharedNames)[i],
-                            proof::ProofTerm::hole("inject:" + std::to_string(i)),
-                            std::move(body));
+                            proof::ProofTerm::app(
+                                proof::ProofTerm::constant(injConst),
+                                proof::ProofTerm::fvar(capturedH)),
+                            std::move(body), ty);
+                    }
                     if (oldCont) oldCont(std::move(body));
                 };
             }
@@ -8192,9 +8219,8 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 tac.loc, eq->getRhsShared(), eq->getLhsShared(),
                 eq->getBaseType() ? copyType(eq->getBaseType()) : nullptr);
             auto symName = "h" + hname + "_symm";
-            // Clone for the type annotation so the lambda keeps the type alive.
-            auto sharedSymAnnot = std::make_shared<std::unique_ptr<ast::Type>>(
-                copyType(newEq.get()));
+            // Shared ownership so the type outlives the lambda (typeAnnotation lifetime fix).
+            auto sharedSymAnnot = std::shared_ptr<ast::Type>(copyType(newEq.get()).release());
             goal.hyps.push_back({symName, std::move(newEq)});
             // Wrap future proof in Let so h_symm is in kernel context.
             // let h_symm : Eq(b,a) := Eq.symm h in body
@@ -8208,7 +8234,7 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                             proof::ProofTerm::app(
                                 proof::ProofTerm::constant("Eq.symm"),
                                 proof::ProofTerm::fvar(capturedH)),
-                            std::move(body), sharedSymAnnot->get()));
+                            std::move(body), sharedSymAnnot));
                 };
             }
         } else {
@@ -8546,7 +8572,11 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             errorReporter_.error(tac.loc, "calc: chain does not match goal");
             return;
         }
+        // Emit a Hole so the outer theorem's continuation chain is not broken.
+        // calc proofs are verified structurally above; the hole marks the composed term.
+        auto calcCont = std::move(goal.cont);
         goals.erase(goals.begin());
+        if (calcCont) calcCont(proof::ProofTerm::hole("calc"));
         break;
     }
 
