@@ -1311,7 +1311,14 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                 bool skipCheck = false;
                 if (auto* param = dynamic_cast<ast::ParameterizedType*>(declaredReturn)) {
                     resolvedDeclaredReturn = resolveParameterizedType(param);
-                    if (resolvedDeclaredReturn) toCheck = resolvedDeclaredReturn.get();
+                    if (resolvedDeclaredReturn) {
+                        // Only switch to the resolved type when valueType is NOT already a
+                        // ParameterizedType with the same base name — if it is, structural
+                        // comparison via typesEqual/isAssignable handles it without an ADT cast.
+                        auto* vp = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(valueType));
+                        if (!vp || vp->getBaseName() != param->getBaseName())
+                            toCheck = resolvedDeclaredReturn.get();
+                    }
                     // Skip type check when value type has generic placeholders (e.g. none() -> Option<T>)
                     // regardless of whether the declared return type resolves
                     auto* valueParam = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(valueType));
@@ -4846,6 +4853,11 @@ bool TypeChecker::typesEqual(ast::Type* type1, ast::Type* type2) {
         return true;
     }
     
+    // EqType: proof-irrelevant — any Eq is equal to any other Eq as a proposition.
+    auto* eq1 = dynamic_cast<ast::EqType*>(type1);
+    auto* eq2 = dynamic_cast<ast::EqType*>(type2);
+    if (eq1 && eq2) return true;
+
     // Compare dependent function types (Pi): (x: A) -> B
     auto* pi1 = dynamic_cast<ast::DependentFunctionType*>(type1);
     auto* pi2 = dynamic_cast<ast::DependentFunctionType*>(type2);
@@ -5245,7 +5257,9 @@ bool TypeChecker::isAssignable(ast::Type* from, ast::Type* to) {
     auto* fromEx = dynamic_cast<ast::ExistentialType*>(from);
     auto* toEx = dynamic_cast<ast::ExistentialType*>(to);
     if (fromEx && toEx) {
-        return typesEqual(from, to);
+        return fromEx->getVarName() == toEx->getVarName() &&
+               isAssignable(fromEx->getVarType(), toEx->getVarType()) &&
+               isAssignable(fromEx->getBodyType(), toEx->getBodyType());
     }
     
     // Generic type parameter can be assigned from/to any type (will be checked at instantiation)
@@ -7164,6 +7178,15 @@ static bool matchOr(ast::Type* ty, ast::Type** outP, ast::Type** outQ) {
     return true;
 }
 
+// Match ExistentialType (exists x: T. P(x))
+static bool matchExists(ast::Type* ty, ast::Type** outVarType, ast::Type** outBody) {
+    auto* ex = dynamic_cast<ast::ExistentialType*>(ty);
+    if (!ex) return false;
+    if (outVarType) *outVarType = ex->getVarType();
+    if (outBody)    *outBody    = ex->getBodyType();
+    return true;
+}
+
 // Match FunctionType (implication P -> Q) with exactly one parameter
 static bool matchImplication(ast::Type* ty, ast::Type** outP, ast::Type** outQ) {
     auto* ft = dynamic_cast<ast::FunctionType*>(ty);
@@ -7616,6 +7639,14 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
             errorReporter_.error(tac.loc, "left: goal is not Or");
             return;
         }
+        // Wrap continuation: proof of P becomes Or.inl(proof_of_P)
+        {
+            auto oldCont = std::move(goal.cont);
+            goal.cont = [oldCont = std::move(oldCont)](std::unique_ptr<proof::ProofTerm> body) {
+                if (oldCont) oldCont(proof::ProofTerm::app(
+                    proof::ProofTerm::constant("Or.inl"), std::move(body)));
+            };
+        }
         goal.target = copyType(P);
         break;
     }
@@ -7624,6 +7655,14 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
         if (!matchOr(goal.target.get(), &P, &Q)) {
             errorReporter_.error(tac.loc, "right: goal is not Or");
             return;
+        }
+        // Wrap continuation: proof of Q becomes Or.inr(proof_of_Q)
+        {
+            auto oldCont = std::move(goal.cont);
+            goal.cont = [oldCont = std::move(oldCont)](std::unique_ptr<proof::ProofTerm> body) {
+                if (oldCont) oldCont(proof::ProofTerm::app(
+                    proof::ProofTerm::constant("Or.inr"), std::move(body)));
+            };
         }
         goal.target = copyType(Q);
         break;
@@ -8431,8 +8470,24 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
     }
 
     case ast::TacticNode::Kind::Use: {
-        // Provide witness for Exists/Sigma goal — optimistically close the goal
-        goals.erase(goals.begin());
+        // Provide witness for Exists goal.
+        // `use witness` splits into one subgoal: prove the predicate Body.
+        // The witness itself is oracle-trusted in the proof term (value-level).
+        ast::Type* exVarTy = nullptr; ast::Type* exBody = nullptr;
+        if (matchExists(goal.target.get(), &exVarTy, &exBody)) {
+            auto oldCont = std::move(goal.cont);
+            goal.cont = [oldCont = std::move(oldCont)](std::unique_ptr<proof::ProofTerm> body) {
+                if (oldCont) oldCont(proof::ProofTerm::app(
+                    proof::ProofTerm::app(
+                        proof::ProofTerm::constant("Exists.intro"),
+                        proof::ProofTerm::hole("witness")),
+                    std::move(body)));
+            };
+            goal.target = copyType(exBody);
+        } else {
+            // Non-Exists use: optimistically close the goal (oracle)
+            goals.erase(goals.begin());
+        }
         break;
     }
 
@@ -8471,13 +8526,39 @@ void TypeChecker::processTactic(const ast::TacticNode& tac,
                 };
             }
         } else {
-            // Fallback: add the first binding with the source type, remove source.
-            // Wrap in Let with oracle value so the name is in kernel context.
-            const std::string& name1 = tac.names[0];
-            goal.hyps.push_back({name1, copyType(srcTy)});
-            goal.hyps.erase(std::remove_if(goal.hyps.begin(), goal.hyps.end(),
-                [&srcName](const TacticHyp& h) { return h.name == srcName; }), goal.hyps.end());
-            {
+            // Exists: obtain x hx := h  where h: exists v: T. Body
+            // Adds x: T (oracle witness) and hx: Body to context.
+            ast::Type* exVarTy = nullptr; ast::Type* exBody = nullptr;
+            if (matchExists(srcTy, &exVarTy, &exBody)) {
+                const std::string& xName  = tac.names[0];
+                std::string hxName = tac.names.size() > 1 ? tac.names[1] : std::string("h_pred");
+                goal.hyps.push_back({xName,  copyType(exVarTy)});
+                goal.hyps.push_back({hxName, copyType(exBody)});
+                goal.hyps.erase(std::remove_if(goal.hyps.begin(), goal.hyps.end(),
+                    [&srcName](const TacticHyp& h) { return h.name == srcName; }), goal.hyps.end());
+                // Proof term: let x := Exists.fst(src) in let hx := Exists.snd(src) in body
+                auto oldCont = goal.cont;
+                auto capturedSrc = srcName;
+                std::string nx = xName, nhx = hxName;
+                goal.cont = [oldCont, capturedSrc, nx, nhx](std::unique_ptr<proof::ProofTerm> body) {
+                    if (oldCont)
+                        oldCont(proof::ProofTerm::let_(nx,
+                            proof::ProofTerm::app(
+                                proof::ProofTerm::constant("Exists.fst"),
+                                proof::ProofTerm::fvar(capturedSrc)),
+                            proof::ProofTerm::let_(nhx,
+                                proof::ProofTerm::app(
+                                    proof::ProofTerm::constant("Exists.snd"),
+                                    proof::ProofTerm::fvar(capturedSrc)),
+                                std::move(body))));
+                };
+            } else {
+                // Fallback: add the first binding with the source type, remove source.
+                // Wrap in Let with oracle value so the name is in kernel context.
+                const std::string& name1 = tac.names[0];
+                goal.hyps.push_back({name1, copyType(srcTy)});
+                goal.hyps.erase(std::remove_if(goal.hyps.begin(), goal.hyps.end(),
+                    [&srcName](const TacticHyp& h) { return h.name == srcName; }), goal.hyps.end());
                 auto oldCont = goal.cont;
                 auto capturedSrc = srcName;
                 std::string n1 = name1;

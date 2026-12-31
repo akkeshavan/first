@@ -118,6 +118,10 @@ static std::unique_ptr<ast::Type> cloneType(const ast::Type* t) {
         return std::make_unique<ast::ParameterizedType>(
             SourceLocation{}, pt->getBaseName(), std::move(args));
     }
+    if (auto* ex = dynamic_cast<const ast::ExistentialType*>(t))
+        return std::make_unique<ast::ExistentialType>(
+            SourceLocation{}, ex->getVarName(),
+            cloneType(ex->getVarType()), cloneType(ex->getBodyType()));
     // Fallback for ADTType, ForallType, etc. — use name-only placeholder.
     return std::make_unique<ast::GenericType>(SourceLocation{}, "?");
 }
@@ -153,6 +157,13 @@ bool ProofChecker::propsMatch(ast::Type* a, ast::Type* b) {
             if (!propsMatch(aa[i].get(), ab[i].get())) return false;
         return true;
     }
+    // Both are ExistentialType.
+    auto* ea2 = dynamic_cast<ast::ExistentialType*>(a);
+    auto* eb2 = dynamic_cast<ast::ExistentialType*>(b);
+    if (ea2 && eb2)
+        return ea2->getVarName() == eb2->getVarName() &&
+               propsMatch(ea2->getVarType(),  eb2->getVarType())  &&
+               propsMatch(ea2->getBodyType(), eb2->getBodyType());
     // Both are GenericType (bare name like "True", "False", a type variable).
     auto* ga = dynamic_cast<ast::GenericType*>(a);
     auto* gb = dynamic_cast<ast::GenericType*>(b);
@@ -457,6 +468,52 @@ ProofChecker::checkConstApp(const std::string& cname,
         if (args.empty())
             return CheckResult::fail("Or.inr: needs 1 argument");
         return check(*args[0], gargs[1], ctx, env);
+    }
+
+    // ---- Exists.intro : T → Body → exists x: T. Body ----
+    // The witness (args[0]) is a value-level term — oracle-trusted.
+    // The predicate proof (args[1]) is checked when possible.
+    if (cname == "Exists.intro") {
+        auto* ex = dynamic_cast<ast::ExistentialType*>(goal);
+        if (!ex)
+            return CheckResult::fail("Exists.intro: goal is not an existential type");
+        // args[0] = witness (oracle), args[1] = predicate proof
+        if (args.size() < 2) return CheckResult::success(static_cast<int>(2 - args.size()));
+        // Check the predicate proof against the body type (witness substitution is oracle).
+        auto r = check(*args[1], ex->getBodyType(), ctx, env);
+        return r.merge(CheckResult::success(1));  // +1 hole for the witness
+    }
+
+    // ---- Exists.elim : (exists x: T. P) → (∀ x: T, P → R) → R ----
+    if (cname == "Exists.elim") {
+        if (args.size() < 2)
+            return CheckResult::fail("Exists.elim: needs 2 arguments");
+        // args[0] : exists x: T. P — oracle-check
+        // args[1] : Lam(x, Lam(hx, body)) : function(T, P) -> R
+        const auto* elim = args[1];
+        if (elim->kind == ProofTerm::Kind::Lam && !elim->children.empty()) {
+            Context extCtx = ctx;
+            extCtx[elim->name] = nullptr;  // x: T (oracle type for witness)
+            const auto* inner = elim->children[0].get();
+            if (inner && inner->kind == ProofTerm::Kind::Lam && !inner->children.empty()) {
+                Context extCtx2 = extCtx;
+                extCtx2[inner->name] = nullptr;  // hx: P (oracle)
+                return check(*inner->children[0], goal, extCtx2, env)
+                       .merge(CheckResult::success(1));
+            }
+            return check(*elim->children[0], goal, extCtx, env).merge(CheckResult::success(1));
+        }
+        return CheckResult::success(2);  // oracle fallback
+    }
+
+    // ---- Exists.fst : (exists x: T. P) → T  (oracle — value-level witness) ----
+    if (cname == "Exists.fst") {
+        return CheckResult::success(1);  // witness is oracle-trusted
+    }
+
+    // ---- Exists.snd : (exists x: T. P) → P  (oracle — predicate proof) ----
+    if (cname == "Exists.snd") {
+        return CheckResult::success(1);  // oracle
     }
 
     // ---- Eq.symm : Eq a b → Eq b a ----

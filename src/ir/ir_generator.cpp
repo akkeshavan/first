@@ -1146,33 +1146,45 @@ void IRGenerator::visitPropagateExpr(ast::PropagateExpr* node) {
 }
 
 void IRGenerator::visitByExpr(ast::ByExpr* node) {
-    // Proof terms have no runtime content.
-    // If the enclosing function return type is EqType, emit i64 1 (proof-irrelevant).
-    // Otherwise emit i1 1 (Bool).
-    bool isEqReturn = false;
+    // Proof terms have no runtime content — emit a type-matched zero/null constant.
     if (currentFunctionDecl_) {
         auto* retTy = currentFunctionDecl_->getReturnType();
-        if (retTy && dynamic_cast<ast::EqType*>(retTy)) isEqReturn = true;
+        if (retTy) {
+            if (dynamic_cast<ast::EqType*>(retTy)) {
+                currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1);
+                return;
+            }
+            if (llvm::Type* llvmRetTy = convertType(retTy)) {
+                currentValue_ = llvm::Constant::getNullValue(llvmRetTy);
+                return;
+            }
+        }
     }
-    if (isEqReturn) {
-        currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1);
-    } else {
-        currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt1Ty(context_), 1);
-    }
+    currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1);
 }
 
 void IRGenerator::visitTacticBlockExpr(ast::TacticBlockExpr* /*node*/) {
     // Tactic blocks are proof-irrelevant at runtime.
-    bool isEqReturn = false;
+    // Emit a type-matched zero/null constant so the LLVM return instruction
+    // agrees with the function's declared return type.
     if (currentFunctionDecl_) {
         auto* retTy = currentFunctionDecl_->getReturnType();
-        if (retTy && dynamic_cast<ast::EqType*>(retTy)) isEqReturn = true;
+        if (retTy) {
+            if (dynamic_cast<ast::EqType*>(retTy)) {
+                // Propositional equality — canonical proof-irrelevant i64 1.
+                currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1);
+                return;
+            }
+            // Any other Prop-sorted type (Or, And, Exists, …): emit null/zero of
+            // the correct LLVM type so the verifier accepts the ret instruction.
+            if (llvm::Type* llvmRetTy = convertType(retTy)) {
+                currentValue_ = llvm::Constant::getNullValue(llvmRetTy);
+                return;
+            }
+        }
     }
-    if (isEqReturn) {
-        currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1);
-    } else {
-        currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt1Ty(context_), 1);
-    }
+    // Fallback: generic proof-irrelevant i64 1.
+    currentValue_ = llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1);
 }
 
 void IRGenerator::visitForInStmt(ast::ForInStmt* node) {

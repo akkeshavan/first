@@ -16,11 +16,6 @@ type Or<P, Q> = OrLeft(P) | OrRight(Q);
 // Iff<P, Q>: biconditional (P ↔ Q). Holds when P → Q and Q → P.
 type Iff<P, Q> = IffIntro(function(P) -> Q, function(Q) -> P);
 
-// Introduction for True
-export function trueIntro() -> True {
-  return TrueIntro;
-}
-
 // Introduction for And
 export function andIntro<P, Q>(p: P, q: Q) -> And<P, Q> {
   return Conj(p, q);
