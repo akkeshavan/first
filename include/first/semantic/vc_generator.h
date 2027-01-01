@@ -10,11 +10,17 @@
 namespace first {
 namespace semantic {
 
-// Generates proof-obligation theorems for functions annotated with
-// @[requires(P)] / @[ensures(Q)].
+// Generates proof-obligation theorems for functions and interactions annotated
+// with @[requires(P)] / @[ensures(Q)].
 //
-// For each function with ensures, generates:
+// Phase 1 (functions):
 //   theorem funcName__spec(params...)(h_req_i: Eq(req_i, true)) -> Eq(ens_j, true) by { sorry; }
+//
+// Phase 2 (State<S> interactions):
+//   theorem intName__spec(params..., old_state: S, state: S)
+//       (h_req_i: Eq(req_i, true)) -> Eq(ens_j, true) by { sorry; }
+//   `old_state` = pre-state, `state` = post-state in both requires and ensures.
+//   `result` in ensures is replaced by intName(params...).
 //
 // The sorry placeholder is always a warning; override by providing the real proof.
 class VCGenerator {
@@ -29,6 +35,7 @@ private:
     ErrorReporter& reporter_;
 
     void generateVC(ast::Program& program, ast::FunctionDecl* func);
+    void generateInteractionVC(ast::Program& program, ast::InteractionDecl* decl);
 
     // Deep-clone a type (for copying parameter types into spec theorem).
     std::unique_ptr<ast::Type> cloneType(const ast::Type* t);

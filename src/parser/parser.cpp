@@ -431,19 +431,38 @@
         SourceLocation loc = current().loc;
         expect(TokenKind::KwInteraction, "expected 'interaction'");
 
-        // Optional effect row: interaction<IO, DB> name(...)
+        // Optional effect row: interaction<IO, DB> or interaction<State<S>, IO> name(...)
         // Effect rows appear BEFORE the function name (distinct from generic type params
         // which appear after the name: interaction name<T>(...)).
         std::vector<std::string> effectRowNames;
+        std::vector<ast::InteractionDecl::EffectRef> typedEffectRefs;
         if (current().kind == TokenKind::OpLt) {
             advance(); // consume '<'
             while (current().kind == TokenKind::Identifier) {
-                effectRowNames.push_back(current().lexeme);
+                std::string eName = current().lexeme;
                 advance();
+                ast::InteractionDecl::EffectRef ref;
+                ref.name = eName;
+                effectRowNames.push_back(eName);
+                // Handle parameterized effect: State<BankState>
+                if (current().kind == TokenKind::OpLt) {
+                    advance(); // consume inner '<'
+                    if (current().kind == TokenKind::Identifier) {
+                        ref.typeArg = current().lexeme;
+                        advance();
+                    }
+                    // Inner '>': may be standalone OpGt or part of '>>' (OpThen)
+                    if (current().kind == TokenKind::OpGt) {
+                        advance(); // consume inner '>'
+                    } else if (current().kind == TokenKind::OpThen) {
+                        tokens_.splitDoubleGt(); // split '>>' → leaves one '>' as current
+                    }
+                }
+                typedEffectRefs.push_back(std::move(ref));
                 if (!match(TokenKind::Comma)) break;
             }
             if (current().kind == TokenKind::OpGt) {
-                advance(); // consume '>'
+                advance(); // consume outer '>'
             } else {
                 reportSyntaxError("expected '>' after effect row");
             }
@@ -571,6 +590,16 @@
                 std::move(retType), std::move(body), false);
             if (!effectRowNames.empty())
                 decl->setEffectRow(std::move(effectRowNames));
+            for (auto& ref : typedEffectRefs)
+                decl->addTypedEffect(std::move(ref));
+            for (auto& spec : pendingSpecs_) {
+                if (spec.isEnsures)
+                    decl->addEnsures(std::move(spec.expr), spec.loc);
+                else
+                    decl->addRequires(std::move(spec.expr), spec.loc);
+            }
+            pendingSpecs_.clear();
+            pendingAttrs_.clear();
             program.addInteraction(std::move(decl));
         }
         break;

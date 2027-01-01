@@ -1,0 +1,24 @@
+import * "Prelude";
+import * "Prop";
+
+type Counter = { count: Int };
+
+// Concrete non-generic State effect for Counter.
+// VCGenerator detects "State" prefix with type arg "Counter" from the effect row.
+effect State {
+    getState() -> Counter;
+    putState(s: Counter) -> Unit;
+}
+
+// @[requires] references old_state; @[ensures] references old_state and state.
+// Generated theorem: increment__spec(old_state: Counter, state: Counter)(h_req_0) -> Eq(ens, true)
+@[requires(old_state.count >= 0)]
+@[ensures(state.count == old_state.count + 1)]
+interaction<State<Counter>> increment() -> Unit {
+    let c = getState();
+    putState({ count: c.count + 1 });
+}
+
+export interaction main() -> Unit {
+    println("State spec test compiled OK");
+}

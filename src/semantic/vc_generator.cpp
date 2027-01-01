@@ -9,7 +9,7 @@ namespace semantic {
 VCGenerator::VCGenerator(ErrorReporter& reporter) : reporter_(reporter) {}
 
 void VCGenerator::run(ast::Program& program) {
-    // Collect specs first; don't modify while iterating.
+    // Phase 1: pure functions.
     std::vector<ast::FunctionDecl*> specFuncs;
     for (const auto& f : program.getFunctions()) {
         if (f && !f->isTheorem() && f->hasSpecs() && !f->getEnsures().empty())
@@ -17,6 +17,15 @@ void VCGenerator::run(ast::Program& program) {
     }
     for (auto* func : specFuncs)
         generateVC(program, func);
+
+    // Phase 2: interactions with specs.
+    std::vector<ast::InteractionDecl*> specInteractions;
+    for (const auto& d : program.getInteractions()) {
+        if (d && d->hasSpecs() && !d->getEnsures().empty())
+            specInteractions.push_back(d.get());
+    }
+    for (auto* d : specInteractions)
+        generateInteractionVC(program, d);
 }
 
 std::unique_ptr<ast::Type> VCGenerator::cloneType(const ast::Type* t) {
@@ -203,6 +212,112 @@ void VCGenerator::generateVC(ast::Program& program, ast::FunctionDecl* func) {
     theorem->setTheorem(true);
 
     reporter_.warning(loc, "Unverified spec for '" + func->getName() +
+        "': implement theorem " + specName + " to discharge this obligation");
+
+    program.addFunction(std::move(theorem));
+}
+
+void VCGenerator::generateInteractionVC(ast::Program& program, ast::InteractionDecl* decl) {
+    const auto& reqs = decl->getRequires();
+    const auto& enss = decl->getEnsures();
+    SourceLocation loc = decl->getLocation();
+    std::string specName = decl->getName() + "__spec";
+
+    // Find State<S> type arg, if any.
+    std::string stateTypeName;
+    for (const auto& ref : decl->getTypedEffectRow()) {
+        if (ref.name == "State" && !ref.typeArg.empty()) {
+            stateTypeName = ref.typeArg;
+            break;
+        }
+    }
+
+    // Build spec parameters: original params, then (if State effect) old_state + state.
+    std::vector<std::unique_ptr<ast::Parameter>> specParams;
+    for (const auto& p : decl->getParameters()) {
+        auto ty = cloneType(p->getType());
+        if (!ty) {
+            reporter_.warning(loc, "Skipping VC generation for '" + decl->getName() +
+                "': cannot clone parameter type");
+            return;
+        }
+        specParams.push_back(std::make_unique<ast::Parameter>(p->getLocation(), p->getName(), std::move(ty)));
+    }
+
+    if (!stateTypeName.empty()) {
+        // old_state: StateType
+        auto oldStateTy = std::make_unique<ast::GenericType>(loc, stateTypeName);
+        specParams.push_back(std::make_unique<ast::Parameter>(loc, "old_state", std::move(oldStateTy)));
+        // state: StateType
+        auto stateTy = std::make_unique<ast::GenericType>(loc, stateTypeName);
+        specParams.push_back(std::make_unique<ast::Parameter>(loc, "state", std::move(stateTy)));
+    }
+
+    // h_req_i parameters.
+    for (size_t i = 0; i < reqs.size(); ++i) {
+        std::string hName = "h_req_" + std::to_string(i);
+        auto reqClone = cloneExpr(reqs[i].expr.get(), "", nullptr, loc, false);
+        if (!reqClone) {
+            reporter_.warning(reqs[i].loc, "Skipping VC generation for '" + decl->getName() +
+                "': cannot clone requires expression");
+            return;
+        }
+        auto trueExpr  = std::make_shared<ast::LiteralExpr>(loc, ast::LiteralExpr::LiteralType::Bool, "true");
+        auto reqShared = std::shared_ptr<ast::Expr>(reqClone.release());
+        auto eqTy = std::make_unique<ast::EqType>(loc, reqShared, trueExpr);
+        specParams.push_back(std::make_unique<ast::Parameter>(loc, hName, std::move(eqTy)));
+    }
+
+    // Return type: Eq(ens_subst, true) — substitute 'result' with decl->getName()(params).
+    const auto* paramsPtr = &decl->getParameters();
+    std::vector<std::unique_ptr<ast::Type>> ensTypes;
+    for (const auto& ens : enss) {
+        auto ensClone = cloneExpr(ens.expr.get(), decl->getName(), paramsPtr, loc, true);
+        if (!ensClone) {
+            reporter_.warning(ens.loc, "Skipping VC generation for '" + decl->getName() +
+                "': cannot clone ensures expression");
+            return;
+        }
+        auto trueExpr  = std::make_shared<ast::LiteralExpr>(loc, ast::LiteralExpr::LiteralType::Bool, "true");
+        auto ensShared = std::shared_ptr<ast::Expr>(ensClone.release());
+        ensTypes.push_back(std::make_unique<ast::EqType>(loc, ensShared, trueExpr));
+    }
+
+    std::unique_ptr<ast::Type> retType;
+    if (ensTypes.size() == 1) {
+        retType = std::move(ensTypes[0]);
+    } else {
+        retType = std::move(ensTypes.back());
+        ensTypes.pop_back();
+        while (!ensTypes.empty()) {
+            std::vector<std::unique_ptr<ast::Type>> andArgs;
+            andArgs.push_back(std::move(ensTypes.back()));
+            andArgs.push_back(std::move(retType));
+            retType = std::make_unique<ast::ParameterizedType>(loc, "And", std::move(andArgs));
+            ensTypes.pop_back();
+        }
+    }
+
+    // Build body: return by { sorry; }
+    ast::TacticNode sorryTac;
+    sorryTac.kind = ast::TacticNode::Kind::Sorry;
+    sorryTac.loc  = loc;
+    std::vector<ast::TacticNode> tactics;
+    tactics.push_back(std::move(sorryTac));
+    auto tacBlock = std::make_unique<ast::TacticBlockExpr>(loc, std::move(tactics));
+    std::vector<std::unique_ptr<ast::Stmt>> body;
+    body.push_back(std::make_unique<ast::ReturnStmt>(loc, std::move(tacBlock)));
+
+    auto theorem = std::make_unique<ast::FunctionDecl>(
+        loc, specName,
+        std::vector<ast::GenericParam>{},
+        std::move(specParams),
+        std::move(retType),
+        std::move(body),
+        /*exported=*/false);
+    theorem->setTheorem(true);
+
+    reporter_.warning(loc, "Unverified spec for '" + decl->getName() +
         "': implement theorem " + specName + " to discharge this obligation");
 
     program.addFunction(std::move(theorem));

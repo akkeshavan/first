@@ -216,6 +216,30 @@ public:
     // Called by type checker to strip resolved effect names from genericParams_
     void setGenericParamsFiltered(std::vector<GenericParam> params) { genericParams_ = std::move(params); }
 
+    // Typed effect row: each entry records the effect name and optional type argument
+    // (e.g. State<BankState> → name="State", typeArg="BankState").
+    struct EffectRef {
+        std::string name;
+        std::string typeArg; // empty if not parameterized
+    };
+    void addTypedEffect(EffectRef e) { typedEffectRow_.push_back(std::move(e)); }
+    const std::vector<EffectRef>& getTypedEffectRow() const { return typedEffectRow_; }
+
+    // Spec annotations: @[requires(expr)] / @[ensures(expr)]
+    struct SpecExpr {
+        std::unique_ptr<Expr> expr;
+        SourceLocation loc;
+    };
+    void addRequires(std::unique_ptr<Expr> e, SourceLocation loc) {
+        requires_.push_back({std::move(e), loc});
+    }
+    void addEnsures(std::unique_ptr<Expr> e, SourceLocation loc) {
+        ensures_.push_back({std::move(e), loc});
+    }
+    const std::vector<SpecExpr>& getRequires() const { return requires_; }
+    const std::vector<SpecExpr>& getEnsures() const { return ensures_; }
+    bool hasSpecs() const { return !requires_.empty() || !ensures_.empty(); }
+
     void accept(ASTVisitor& visitor) override {
         visitor.visitInteractionDecl(this);
     }
@@ -231,6 +255,9 @@ private:
     bool isExported_;
     bool isExtern_;
     std::vector<std::string> effectRow_; // empty = unrestricted
+    std::vector<EffectRef> typedEffectRow_;
+    std::vector<SpecExpr> requires_;
+    std::vector<SpecExpr> ensures_;
 };
 
 // Type declaration: type Name = Type; or type Name<T,...> = Type; (alias or sum type)

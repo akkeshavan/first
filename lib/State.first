@@ -1,0 +1,9 @@
+// State<S>: algebraic effect for stateful interactions.
+// get() reads the current state; put(s) replaces it; modify(f) transforms it.
+module State;
+
+export effect State<S> {
+    get() -> S;
+    put(s: S) -> Unit;
+    modify(f: function(S) -> S) -> Unit;
+}
