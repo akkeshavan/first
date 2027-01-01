@@ -4780,6 +4780,62 @@ static Z3_ast exprToZ3(Z3_context ctx, ast::Expr* expr,
     }
     return nullptr;
 }
+
+// Map-based expression encoder: substitutes multiple variable names → Z3 ASTs.
+// Used by dischargeRefinement to properly handle function parameters in the rhs.
+static Z3_ast exprToZ3M(Z3_context ctx, ast::Expr* expr,
+                          const std::map<std::string, Z3_ast>& vars) {
+    if (!expr) return nullptr;
+    Z3_sort intSort  = Z3_mk_int_sort(ctx);
+    Z3_sort realSort = Z3_mk_real_sort(ctx);
+    if (auto* lit = dynamic_cast<ast::LiteralExpr*>(expr)) {
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Int)
+            return Z3_mk_int64(ctx, std::stoll(lit->getValue()), intSort);
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Float)
+            return Z3_mk_numeral(ctx, lit->getValue().c_str(), realSort);
+        if (lit->getType() == ast::LiteralExpr::LiteralType::Bool)
+            return lit->getValue() == "true" ? Z3_mk_true(ctx) : Z3_mk_false(ctx);
+        return nullptr;
+    }
+    if (auto* var = dynamic_cast<ast::VariableExpr*>(expr)) {
+        auto it = vars.find(var->getName());
+        return (it != vars.end()) ? it->second : nullptr;
+    }
+    if (auto* unary = dynamic_cast<ast::UnaryExpr*>(expr)) {
+        Z3_ast inner = exprToZ3M(ctx, unary->getOperand(), vars);
+        if (!inner) return nullptr;
+        if (unary->getOp() == ast::UnaryExpr::Op::Neg) {
+            Z3_sort s = Z3_get_sort(ctx, inner);
+            Z3_ast zero = (Z3_get_sort_kind(ctx, s) == Z3_REAL_SORT)
+                ? Z3_mk_numeral(ctx, "0", realSort) : Z3_mk_int64(ctx, 0, intSort);
+            Z3_ast args[2] = {zero, inner};
+            return Z3_mk_sub(ctx, 2, args);
+        }
+        if (unary->getOp() == ast::UnaryExpr::Op::Not)
+            return Z3_mk_not(ctx, inner);
+        return nullptr;
+    }
+    if (auto* bin = dynamic_cast<ast::BinaryExpr*>(expr)) {
+        Z3_ast left  = exprToZ3M(ctx, bin->getLeft(),  vars);
+        Z3_ast right = exprToZ3M(ctx, bin->getRight(), vars);
+        if (!left || !right) return nullptr;
+        switch (bin->getOp()) {
+            case ast::BinaryExpr::Op::Gt:  return Z3_mk_gt(ctx, left, right);
+            case ast::BinaryExpr::Op::Ge:  return Z3_mk_ge(ctx, left, right);
+            case ast::BinaryExpr::Op::Lt:  return Z3_mk_lt(ctx, left, right);
+            case ast::BinaryExpr::Op::Le:  return Z3_mk_le(ctx, left, right);
+            case ast::BinaryExpr::Op::Eq:  return Z3_mk_eq(ctx, left, right);
+            case ast::BinaryExpr::Op::Ne:  return Z3_mk_not(ctx, Z3_mk_eq(ctx, left, right));
+            case ast::BinaryExpr::Op::Add: { Z3_ast a[2]={left,right}; return Z3_mk_add(ctx,2,a); }
+            case ast::BinaryExpr::Op::Sub: { Z3_ast a[2]={left,right}; return Z3_mk_sub(ctx,2,a); }
+            case ast::BinaryExpr::Op::Mul: { Z3_ast a[2]={left,right}; return Z3_mk_mul(ctx,2,a); }
+            case ast::BinaryExpr::Op::And: { Z3_ast a[2]={left,right}; return Z3_mk_and(ctx,2,a); }
+            case ast::BinaryExpr::Op::Or:  { Z3_ast a[2]={left,right}; return Z3_mk_or(ctx,2,a);  }
+            default: return nullptr;
+        }
+    }
+    return nullptr;
+}
 #endif // FIRST_HAS_Z3
 
 // --- End proof obligation helpers ---
@@ -6681,36 +6737,74 @@ void TypeChecker::dischargeRefinement(ast::RefinementType* refType,
     Z3_del_config(cfg);
 
     Z3_sort varSort = isFloat ? Z3_mk_real_sort(ctx) : Z3_mk_int_sort(ctx);
-    Z3_symbol sym   = Z3_mk_string_symbol(ctx, varName.c_str());
-    Z3_ast varConst = Z3_mk_const(ctx, sym, varSort);
+    // Use a synthetic name for the result var to avoid aliasing with function parameter
+    // names that may share the same spelling as the refinement's bound variable.
+    Z3_ast retConst = Z3_mk_const(ctx, Z3_mk_string_symbol(ctx, "$ret"), varSort);
 
-    Z3_ast predZ3 = exprToZ3(ctx, pred, varName, varConst);
-    Z3_ast rhsZ3  = exprToZ3(ctx, rhs,  varName, varConst);
+    // Encode predicate: substitute the refinement's bound variable with retConst.
+    Z3_ast predZ3 = exprToZ3(ctx, pred, varName, retConst);
+
+    // Build a variable map for encoding rhs:
+    //   - each numeric function parameter → a fresh Z3 variable
+    //   - collect parameter refinement predicates as hypotheses
+    std::map<std::string, Z3_ast> rhsVars;
+    std::vector<Z3_ast> paramHyps;
+    if (currentFunction_) {
+        for (const auto& param : currentFunction_->getParameters()) {
+            const std::string& pname = param->getName();
+            auto* pRef  = resolveToRefinementType(param->getType());
+            auto* pBase = pRef ? pRef->getBaseType() : getEffectiveType(param->getType());
+            auto* pPrim = dynamic_cast<ast::PrimitiveType*>(pBase);
+            bool pIsInt   = pPrim && pPrim->getKind() == ast::PrimitiveType::Kind::Int;
+            bool pIsFloat = pPrim && pPrim->getKind() == ast::PrimitiveType::Kind::Float;
+            if (!pIsInt && !pIsFloat) continue;
+            Z3_sort ps = pIsFloat ? Z3_mk_real_sort(ctx) : Z3_mk_int_sort(ctx);
+            Z3_ast  pz = Z3_mk_const(ctx, Z3_mk_string_symbol(ctx, pname.c_str()), ps);
+            rhsVars[pname] = pz;
+            if (pRef) {
+                Z3_ast hyp = exprToZ3(ctx, pRef->getPredicate(), pRef->getVariableName(), pz);
+                if (hyp) paramHyps.push_back(hyp);
+            }
+        }
+    }
+
+    // Encode rhs using the parameter variable map.
+    Z3_ast rhsZ3 = exprToZ3M(ctx, rhs, rhsVars);
 
     if (predZ3 && rhsZ3) {
         Z3_solver solver = Z3_mk_solver(ctx);
         Z3_solver_inc_ref(ctx, solver);
-        // Assert var == rhs
-        Z3_solver_assert(ctx, solver, Z3_mk_eq(ctx, varConst, rhsZ3));
-        // Assert NOT predicate (search for violation)
+        // Assert parameter refinement hypotheses.
+        for (Z3_ast hyp : paramHyps)
+            Z3_solver_assert(ctx, solver, hyp);
+        // Assert retConst == rhs.
+        Z3_solver_assert(ctx, solver, Z3_mk_eq(ctx, retConst, rhsZ3));
+        // Assert NOT predicate (search for violation).
         Z3_solver_assert(ctx, solver, Z3_mk_not(ctx, predZ3));
         Z3_lbool result = Z3_solver_check(ctx, solver);
         if (result == Z3_L_TRUE) {
             // SAT: found a value that violates the predicate.
-            // 1. Try to get the offending value from the Z3 model.
+            // Evaluate the return variable directly from the model for a clean value.
             std::string gotValue;
             Z3_model model = Z3_solver_get_model(ctx, solver);
             if (model) {
                 Z3_model_inc_ref(ctx, model);
-                gotValue = simplifyZ3Model(Z3_model_to_string(ctx, model));
+                Z3_ast retEval = nullptr;
+                if (Z3_model_eval(ctx, model, retConst, true, &retEval) && retEval) {
+                    gotValue = simplifyZ3Model(Z3_ast_to_string(ctx, retEval));
+                }
+                if (gotValue.empty()) {
+                    // Fall back to parsing the full model string.
+                    gotValue = simplifyZ3Model(Z3_model_to_string(ctx, model));
+                }
                 Z3_model_dec_ref(ctx, model);
             }
-            // 2. Fall back to the source literal if Z3 gave nothing useful.
-            if (gotValue.empty() || gotValue == varName) {
+            // Fall back to source literal if Z3 gave nothing useful.
+            if (gotValue.empty() || gotValue == "$ret") {
                 if (auto* lit = dynamic_cast<ast::LiteralExpr*>(rhs))
                     gotValue = lit->getValue();
             }
-            // 3. Build the error: show predicate and offending value.
+            // Build the error: show predicate and offending value.
             std::string predStr = predicateToString(pred);
             std::string msg = "Refinement predicate not satisfied: "
                               + (gotValue.empty() ? "value" : gotValue)
