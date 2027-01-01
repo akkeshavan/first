@@ -1,6 +1,6 @@
 # First Language — Feature Status
 
-**Last updated:** 2027-01-01 (Verification Phase 1+2: `@[requires]`/`@[ensures]` on pure `function` and `State<S>` `interaction` declarations; VCGenerator generates sorry-bodied `__spec` theorems; `old_state`/`state`/`result` in spec context; `lib/State.first` stdlib module)  
+**Last updated:** 2027-01-01 (Verification Phase 1+2+3: `@[requires]`/`@[ensures]` on `function` and `State<S>` `interaction`; `--strict-specs` flag makes unverified obligations hard errors; `lib/State.first`)  
 **Test suite:** passing (805/805 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.7.3 (LLVM backend)  
 **Package manager:** `fir` v0.5.7
@@ -124,6 +124,7 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `@[requires]`/`@[ensures]` on `State<S>` `interaction` declarations | ✅ | — | `state_spec` |
 | `old_state` / `state` in spec context (pre/post-state for State<S>) | ✅ | — | `state_spec` |
 | `lib/State.first`: `State<S>` effect with `get`/`put`/`modify` | ✅ | — | `state_spec` |
+| `--strict-specs` flag: unverified `__spec` obligations → hard error (CI/prod) | ✅ | — | — |
 | Theorems may not call non-total recursive functions | ✅ | Ch 15 | `theorem_calls_total`, `fail_theorem_calls_nontotal` |
 | Type-level integers in generics `Vec<T, 3>` | ✅ | Ch 12 | `vec_basic` |
 | Generic type class auto-resolution in tactics | ⚠️ In progress | Ch 22 | — |
