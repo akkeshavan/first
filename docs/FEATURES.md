@@ -1,6 +1,6 @@
 # First Language — Feature Status
 
-**Last updated:** 2026-12-29 (Phase 4 proof kernel: `absurd`/`exfalso`/`by_contra`/`specialize` emit kernel-verified proof terms; `Classical.byContra` rule + `cloneType` for ¬P construction; FVar-App type inference in `tryInferType`; typed `specialize` Let bindings)  
+**Last updated:** 2027-01-01 (Verification Phase 1: `@[requires(expr)]` / `@[ensures(expr)]` annotations on pure `function` declarations; VCGenerator emits sorry-bodied companion `funcName__spec` theorem with warning; `result` in ensures substituted with function call)  
 **Test suite:** passing (805/805 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.7.3 (LLVM backend)  
 **Package manager:** `fir` v0.5.7
@@ -118,6 +118,9 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `mutual { function/theorem/axiom ... }` block | ✅ | Ch 8 | `mutual_functions` |
 | `total` annotation for termination checking | ✅ | — | `total_sum` |
 | `@[total]` attribute (synonym for `total function`) | ✅ | — | `theorem_calls_total` |
+| `@[requires(expr)]` precondition annotation on `function` | ✅ | — | `basic_spec`, `ensures_result` |
+| `@[ensures(expr)]` postcondition annotation on `function` (`result` = return value) | ✅ | — | `basic_spec`, `ensures_result` |
+| VCGenerator: generates `funcName__spec` sorry-bodied theorem + warning | ✅ | — | `basic_spec`, `ensures_result` |
 | Theorems may not call non-total recursive functions | ✅ | Ch 15 | `theorem_calls_total`, `fail_theorem_calls_nontotal` |
 | Type-level integers in generics `Vec<T, 3>` | ✅ | Ch 12 | `vec_basic` |
 | Generic type class auto-resolution in tactics | ⚠️ In progress | Ch 22 | — |
