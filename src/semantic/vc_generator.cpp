@@ -136,6 +136,12 @@ void VCGenerator::generateVC(ast::Program& program, ast::FunctionDecl* func) {
     SourceLocation loc = func->getLocation();
     std::string specName = func->getName() + "__spec";
 
+    // If the user already wrote their own __spec theorem, honour it — no sorry generated.
+    for (const auto& f : program.getFunctions()) {
+        if (f && f->getName() == specName && f->isTheorem())
+            return;
+    }
+
     // Build spec theorem parameters: original params + one h_req_i per requires clause
     std::vector<std::unique_ptr<ast::Parameter>> specParams;
     for (const auto& p : func->getParameters()) {
@@ -227,6 +233,12 @@ void VCGenerator::generateInteractionVC(ast::Program& program, ast::InteractionD
     const auto& enss = decl->getEnsures();
     SourceLocation loc = decl->getLocation();
     std::string specName = decl->getName() + "__spec";
+
+    // If the user already wrote their own __spec theorem, honour it — no sorry generated.
+    for (const auto& f : program.getFunctions()) {
+        if (f && f->getName() == specName && f->isTheorem())
+            return;
+    }
 
     // Find State<S> type arg, if any.
     std::string stateTypeName;
