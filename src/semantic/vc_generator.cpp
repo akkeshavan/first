@@ -6,7 +6,8 @@
 namespace first {
 namespace semantic {
 
-VCGenerator::VCGenerator(ErrorReporter& reporter) : reporter_(reporter) {}
+VCGenerator::VCGenerator(ErrorReporter& reporter, bool strictSpecs)
+    : reporter_(reporter), strictSpecs_(strictSpecs) {}
 
 void VCGenerator::run(ast::Program& program) {
     // Phase 1: pure functions.
@@ -211,8 +212,12 @@ void VCGenerator::generateVC(ast::Program& program, ast::FunctionDecl* func) {
         /*exported=*/false);
     theorem->setTheorem(true);
 
-    reporter_.warning(loc, "Unverified spec for '" + func->getName() +
-        "': implement theorem " + specName + " to discharge this obligation");
+    if (strictSpecs_)
+        reporter_.error(loc, "Unverified spec for '" + func->getName() +
+            "': implement theorem " + specName + " to discharge this obligation (--strict-specs)");
+    else
+        reporter_.warning(loc, "Unverified spec for '" + func->getName() +
+            "': implement theorem " + specName + " to discharge this obligation");
 
     program.addFunction(std::move(theorem));
 }
@@ -317,8 +322,12 @@ void VCGenerator::generateInteractionVC(ast::Program& program, ast::InteractionD
         /*exported=*/false);
     theorem->setTheorem(true);
 
-    reporter_.warning(loc, "Unverified spec for '" + decl->getName() +
-        "': implement theorem " + specName + " to discharge this obligation");
+    if (strictSpecs_)
+        reporter_.error(loc, "Unverified spec for '" + decl->getName() +
+            "': implement theorem " + specName + " to discharge this obligation (--strict-specs)");
+    else
+        reporter_.warning(loc, "Unverified spec for '" + decl->getName() +
+            "': implement theorem " + specName + " to discharge this obligation");
 
     program.addFunction(std::move(theorem));
 }

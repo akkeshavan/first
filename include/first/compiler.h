@@ -71,6 +71,10 @@ public:
     // When true, allow `var` in pure functions (opt-out of default purity enforcement).
     void setLenient(bool b) { lenient_ = b; }
 
+    // When true, any unverified @[requires]/@[ensures] spec obligation (sorry-bodied __spec
+    // theorem) is a hard compile error instead of a warning (--strict-specs).
+    void setStrictSpecs(bool b) { strictSpecs_ = b; }
+
     // Position-keyed (1-based line, 1-based col) → hover type text.
     // Populated after a successful type-check pass (typeCheckOnly or generateIR mode).
     using HoverIndex = std::map<std::pair<size_t, size_t>, std::string>;
@@ -118,6 +122,7 @@ private:
     bool typeCheckOnly_ = false;
     bool strictEffects_ = false;
     bool lenient_ = false;
+    bool strictSpecs_ = false;
     HoverIndex hoverIndex_;
     // Shared LLVM context for all modules produced/linked by this Compiler instance.
     // Must outlive any llvm::Module owned by this Compiler.

@@ -69,6 +69,7 @@ void printUsage(const char* programName) {
     std::cout << "  --link-obj <path> Add an extra .o file to the link step (repeatable)\n";
     std::cout << "  --verbose        Enable verbose output\n";
     std::cout << "  --force-effects    Require an explicit effect row on every interaction declaration\n";
+    std::cout << "  --strict-specs     Make unverified @[requires]/@[ensures] obligations a hard error\n";
     std::cout << "  --allow-var        Allow `var` in pure functions (opt-out of default purity enforcement)\n";
     std::cout << "  --format         Pretty-print source file to stdout (AST-based formatter)\n";
     std::cout << "  --ai-errors           Use an LLM to add friendly explanations to errors\n";
@@ -114,6 +115,7 @@ int main(int argc, char* argv[]) {
     bool aiErrors = false;
     bool forceEffects = false;
     bool allowVar = false;
+    bool strictSpecs = false;
     std::string aiProvider;
     std::string aiModel;
     std::vector<std::string> libPaths;
@@ -134,6 +136,8 @@ int main(int argc, char* argv[]) {
             verbose = true;
         } else if (arg == "--force-effects") {
             forceEffects = true;
+        } else if (arg == "--strict-specs") {
+            strictSpecs = true;
         } else if (arg == "--allow-var") {
             allowVar = true;
         } else if (arg == "--ai-errors") {
@@ -294,6 +298,7 @@ int main(int argc, char* argv[]) {
     for (const auto& o : linkObjs) compiler.addLinkObj(o);
     compiler.setForceEffects(forceEffects);
     if (allowVar) compiler.setLenient(true);
+    if (strictSpecs) compiler.setStrictSpecs(true);
 
     if (verbose) {
         std::cout << "Compiling: " << sourceFile << "\n";

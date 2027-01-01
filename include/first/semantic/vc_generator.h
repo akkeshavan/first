@@ -22,10 +22,11 @@ namespace semantic {
 //   `old_state` = pre-state, `state` = post-state in both requires and ensures.
 //   `result` in ensures is replaced by intName(params...).
 //
-// The sorry placeholder is always a warning; override by providing the real proof.
+// The sorry placeholder is a warning by default. With strictSpecs=true it becomes
+// an error, making unverified obligations block compilation (--strict-specs flag).
 class VCGenerator {
 public:
-    explicit VCGenerator(ErrorReporter& reporter);
+    explicit VCGenerator(ErrorReporter& reporter, bool strictSpecs = false);
 
     // Run on a fully parsed (but not yet type-checked) program.
     // Appends generated sorry-bodied theorems to program.functions.
@@ -33,6 +34,7 @@ public:
 
 private:
     ErrorReporter& reporter_;
+    bool strictSpecs_;
 
     void generateVC(ast::Program& program, ast::FunctionDecl* func);
     void generateInteractionVC(ast::Program& program, ast::InteractionDecl* decl);

@@ -294,7 +294,7 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
 
         // 3.1pre: Generate proof-obligation theorems for @[requires]/@[ensures] specs.
         {
-            semantic::VCGenerator vcGen(*errorReporter_);
+            semantic::VCGenerator vcGen(*errorReporter_, strictSpecs_);
             vcGen.run(*ast_);
         }
 
