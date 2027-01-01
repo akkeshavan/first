@@ -7,6 +7,7 @@
 #include "first/semantic/semantic_checker.h"
 #include "first/semantic/module_resolver.h"
 #include "first/semantic/derive_pass.h"
+#include "first/semantic/vc_generator.h"
 #include "first/ir/ir_generator.h"
 #include "first/macro/macro_expander.h"
 #include <fstream>
@@ -289,6 +290,12 @@ bool Compiler::compileFromStringNoModules(const std::string& source, const std::
                 macroExpander.setModuleResolver(moduleResolverPtr);
             macroExpander.expand(ast_.get());
             if (errorReporter_->hasErrors()) return false;
+        }
+
+        // 3.1pre: Generate proof-obligation theorems for @[requires]/@[ensures] specs.
+        {
+            semantic::VCGenerator vcGen(*errorReporter_);
+            vcGen.run(*ast_);
         }
 
         // 3.1/3.2: Type checking and semantic restrictions (including multi-module:

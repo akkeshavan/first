@@ -1,0 +1,13 @@
+import * "Prelude";
+import * "Prop";
+
+// A pure function with requires/ensures — generates double__spec theorem (sorry-bodied).
+@[requires(n > 0)]
+@[ensures(result > 0)]
+function double(n: Int) -> Int {
+    return n * 2;
+}
+
+export interaction main() -> Unit {
+    println(intToString(double(3)));
+}

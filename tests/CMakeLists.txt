@@ -61,6 +61,7 @@ target_sources(test_compiler PRIVATE
     ${CMAKE_SOURCE_DIR}/src/semantic/type_checker.cpp
     ${CMAKE_SOURCE_DIR}/src/semantic/semantic_checker.cpp
     ${CMAKE_SOURCE_DIR}/src/semantic/module_resolver.cpp
+    ${CMAKE_SOURCE_DIR}/src/semantic/vc_generator.cpp
     ${CMAKE_SOURCE_DIR}/src/ir/ir_generator.cpp
     ${CMAKE_SOURCE_DIR}/src/macro/macro_expander.cpp
     ${CMAKE_SOURCE_DIR}/src/format/pretty_printer.cpp

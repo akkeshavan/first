@@ -71,6 +71,13 @@
      std::string filename_;
      std::vector<std::string> pendingAttrs_;  // @[attr, ...] buffered before next decl
 
+     struct PendingSpec {
+         bool isEnsures;
+         std::unique_ptr<ast::Expr> expr;
+         SourceLocation loc;
+     };
+     std::vector<PendingSpec> pendingSpecs_;  // @[requires(e)/ensures(e)] buffered
+
      // User-defined infix operators: infixl/infixr N opName := funcName
      struct UserOp {
          std::string funcName;

@@ -373,9 +373,21 @@
              advance(); // consume '['
              while (current().kind != TokenKind::RBracket &&
                     current().kind != TokenKind::EndOfFile) {
-                 if (current().kind == TokenKind::Identifier)
-                     pendingAttrs_.push_back(current().lexeme);
-                 advance();
+                 if (current().kind == TokenKind::Identifier &&
+                     (current().lexeme == "requires" || current().lexeme == "ensures") &&
+                     tokens_.lookahead(1).kind == TokenKind::LParen) {
+                     bool isEns = (current().lexeme == "ensures");
+                     SourceLocation specLoc = current().loc;
+                     advance(); // consume 'requires'/'ensures'
+                     advance(); // consume '('
+                     auto specExpr = parseExpression();
+                     if (current().kind == TokenKind::RParen) advance(); // consume ')'
+                     if (specExpr) pendingSpecs_.push_back({isEns, std::move(specExpr), specLoc});
+                 } else {
+                     if (current().kind == TokenKind::Identifier)
+                         pendingAttrs_.push_back(current().lexeme);
+                     advance();
+                 }
                  if (current().kind == TokenKind::Comma) advance();
              }
              if (current().kind == TokenKind::RBracket) advance(); // consume ']'
@@ -825,9 +837,21 @@
                  advance(); // '['
                  while (current().kind != TokenKind::RBracket &&
                         current().kind != TokenKind::EndOfFile) {
-                     if (current().kind == TokenKind::Identifier)
-                         pendingAttrs_.push_back(current().lexeme);
-                     advance();
+                     if (current().kind == TokenKind::Identifier &&
+                         (current().lexeme == "requires" || current().lexeme == "ensures") &&
+                         tokens_.lookahead(1).kind == TokenKind::LParen) {
+                         bool isEns = (current().lexeme == "ensures");
+                         SourceLocation specLoc = current().loc;
+                         advance(); // consume 'requires'/'ensures'
+                         advance(); // consume '('
+                         auto specExpr = parseExpression();
+                         if (current().kind == TokenKind::RParen) advance(); // consume ')'
+                         if (specExpr) pendingSpecs_.push_back({isEns, std::move(specExpr), specLoc});
+                     } else {
+                         if (current().kind == TokenKind::Identifier)
+                             pendingAttrs_.push_back(current().lexeme);
+                         advance();
+                     }
                      if (current().kind == TokenKind::Comma) advance();
                  }
                  if (current().kind == TokenKind::RBracket) advance();
@@ -1175,6 +1199,13 @@
     if (isTheorem || isExample) funcDecl->setTheorem(true);
     for (const auto& attr : pendingAttrs_) funcDecl->addAttribute(attr);
     pendingAttrs_.clear();
+    for (auto& spec : pendingSpecs_) {
+        if (spec.isEnsures)
+            funcDecl->addEnsures(std::move(spec.expr), spec.loc);
+        else
+            funcDecl->addRequires(std::move(spec.expr), spec.loc);
+    }
+    pendingSpecs_.clear();
     for (auto& c : pendingConstraints) funcDecl->addConstraint(std::move(c));
     program.addFunction(std::move(funcDecl));
  }
@@ -1246,6 +1277,7 @@ void FirstParser::parseAxiomDecl(ast::Program& program, bool exported) {
     funcDecl->setAxiom(true);
     for (const auto& attr : pendingAttrs_) funcDecl->addAttribute(attr);
     pendingAttrs_.clear();
+    pendingSpecs_.clear();
     program.addFunction(std::move(funcDecl));
 }
 

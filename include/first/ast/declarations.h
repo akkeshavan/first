@@ -102,6 +102,21 @@ public:
     }
     const std::vector<std::string>& getAttributes() const { return attributes_; }
 
+    // Spec annotations: @[requires(expr)] / @[ensures(expr)]
+    struct SpecExpr {
+        std::unique_ptr<Expr> expr;
+        SourceLocation loc;
+    };
+    void addRequires(std::unique_ptr<Expr> e, SourceLocation loc) {
+        requires_.push_back({std::move(e), loc});
+    }
+    void addEnsures(std::unique_ptr<Expr> e, SourceLocation loc) {
+        ensures_.push_back({std::move(e), loc});
+    }
+    const std::vector<SpecExpr>& getRequires() const { return requires_; }
+    const std::vector<SpecExpr>& getEnsures() const { return ensures_; }
+    bool hasSpecs() const { return !requires_.empty() || !ensures_.empty(); }
+
     // Class constraints: [Show<A>] on a generic function parameter
     struct ClassConstraint {
         std::string className;
@@ -129,6 +144,8 @@ private:
     bool isAxiom_ = false;
     std::vector<std::string> attributes_;
     std::vector<ClassConstraint> constraints_;
+    std::vector<SpecExpr> requires_;
+    std::vector<SpecExpr> ensures_;
 };
 
 // Effect operation signature (inside an effect declaration)

@@ -1,0 +1,14 @@
+import * "Prelude";
+import * "Prop";
+
+// result in ensures is replaced with succ(n) (the call) in the generated theorem.
+// Generated: theorem succ__spec(n: Int)(h_req_0: Eq(n > 0, true)) -> Eq(succ(n) > n, true) by { sorry; }
+@[requires(n > 0)]
+@[ensures(result > n)]
+function succ(n: Int) -> Int {
+    return n + 1;
+}
+
+export interaction main() -> Unit {
+    println(intToString(succ(5)));
+}

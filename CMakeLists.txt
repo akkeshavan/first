@@ -248,6 +248,7 @@ set(COMPILER_LIB_SOURCES
     src/semantic/semantic_checker.cpp
     src/semantic/module_resolver.cpp
     src/semantic/derive_pass.cpp
+    src/semantic/vc_generator.cpp
     src/ir/ir_generator.cpp
     src/format/pretty_printer.cpp
     src/macro/macro_expander.cpp
