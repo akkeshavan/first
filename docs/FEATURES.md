@@ -1,6 +1,6 @@
 # First Language — Feature Status
 
-**Last updated:** 2027-01-01 (Verification Phase 1: `@[requires(expr)]` / `@[ensures(expr)]` annotations on pure `function` declarations; VCGenerator emits sorry-bodied companion `funcName__spec` theorem with warning; `result` in ensures substituted with function call)  
+**Last updated:** 2027-01-01 (Verification Phase 1+2: `@[requires]`/`@[ensures]` on pure `function` and `State<S>` `interaction` declarations; VCGenerator generates sorry-bodied `__spec` theorems; `old_state`/`state`/`result` in spec context; `lib/State.first` stdlib module)  
 **Test suite:** passing (805/805 test cases; 68-check local regression suite across Mac + Ubuntu + Debian)  
 **Compiler:** `firstc` v0.7.3 (LLVM backend)  
 **Package manager:** `fir` v0.5.7
@@ -121,6 +121,9 @@ It is `.gitignore`d and must be updated whenever a new feature lands.
 | `@[requires(expr)]` precondition annotation on `function` | ✅ | — | `basic_spec`, `ensures_result` |
 | `@[ensures(expr)]` postcondition annotation on `function` (`result` = return value) | ✅ | — | `basic_spec`, `ensures_result` |
 | VCGenerator: generates `funcName__spec` sorry-bodied theorem + warning | ✅ | — | `basic_spec`, `ensures_result` |
+| `@[requires]`/`@[ensures]` on `State<S>` `interaction` declarations | ✅ | — | `state_spec` |
+| `old_state` / `state` in spec context (pre/post-state for State<S>) | ✅ | — | `state_spec` |
+| `lib/State.first`: `State<S>` effect with `get`/`put`/`modify` | ✅ | — | `state_spec` |
 | Theorems may not call non-total recursive functions | ✅ | Ch 15 | `theorem_calls_total`, `fail_theorem_calls_nontotal` |
 | Type-level integers in generics `Vec<T, 3>` | ✅ | Ch 12 | `vec_basic` |
 | Generic type class auto-resolution in tactics | ⚠️ In progress | Ch 22 | — |
