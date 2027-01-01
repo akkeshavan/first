@@ -1320,12 +1320,15 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                             toCheck = resolvedDeclaredReturn.get();
                     }
                     // Skip type check when value type has generic placeholders (e.g. none() -> Option<T>)
-                    // regardless of whether the declared return type resolves
+                    // regardless of whether the declared return type resolves.
+                    // Exception: Vec return types always check — nat indices must match.
                     auto* valueParam = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(valueType));
                     if (valueParam && valueParam->getBaseName() == param->getBaseName() &&
                         valueParam->getTypeArgs().size() == param->getTypeArgs().size()) {
-                        for (const auto& arg : valueParam->getTypeArgs()) {
-                            if (arg && dynamic_cast<ast::GenericType*>(arg.get())) { skipCheck = true; break; }
+                        if (param->getBaseName() != "Vec") {
+                            for (const auto& arg : valueParam->getTypeArgs()) {
+                                if (arg && dynamic_cast<ast::GenericType*>(arg.get())) { skipCheck = true; break; }
+                            }
                         }
                     } else if (!resolvedDeclaredReturn) {
                         // Declared type unresolvable and value is structurally different → skip
@@ -1339,6 +1342,38 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
                         valueType,
                         declaredReturn
                     );
+                }
+                // Vec nat-index check: catch returning Vec<T, P> for Vec<T, Q> when P ≠ Q.
+                // isAssignable skips nat indices (they're flexible in overload matching).
+                // Here we check strictly: if "from" nat is a definitive value (nat_var or
+                // concrete) and natsEqual says it can't match "to", that's a type error.
+                if (!skipCheck) {
+                    auto* fromPT = dynamic_cast<ast::ParameterizedType*>(getEffectiveType(valueType));
+                    auto* toPT   = dynamic_cast<ast::ParameterizedType*>(toCheck);
+                    if (fromPT && toPT && fromPT->getBaseName() == "Vec" &&
+                        toPT->getBaseName() == "Vec" &&
+                        fromPT->getTypeArgs().size() >= 2 && toPT->getTypeArgs().size() >= 2) {
+                        auto* fromN = dynamic_cast<ast::GenericType*>(fromPT->getTypeArgs()[1].get());
+                        auto* toN   = dynamic_cast<ast::GenericType*>(toPT->getTypeArgs()[1].get());
+                        if (fromN && toN && fromN->getName() != toN->getName()) {
+                            const std::string& fn = fromN->getName();
+                            const std::string& tn = toN->getName();
+                            // $nat_var on "to" = open type param, anything is assignable
+                            bool toIsVar = (tn.size() >= 9 && tn.substr(0,9) == "$nat_var:");
+                            if (!toIsVar) {
+                                bool fromIsVar  = (fn.size() >= 9 && fn.substr(0,9) == "$nat_var:");
+                                bool fromIsConc = (fn.size() >= 5 && fn.substr(0,5) == "$nat:");
+                                if ((fromIsVar || fromIsConc) && !natsEqual(fn, tn, {})) {
+                                    reportTypeError(
+                                        retStmt->getLocation(),
+                                        "Return type mismatch",
+                                        valueType,
+                                        declaredReturn
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
                 // Discharge refinement predicate on return value against declared return type.
                 if (!skipCheck) {
@@ -5083,7 +5118,9 @@ bool TypeChecker::isAssignable(ast::Type* from, ast::Type* to) {
             if (fromPT2 && fromPT2->getBaseName() == "Array" && fromPT2->getTypeArgs().size() == 1)
                 return isAssignable(fromPT2->getTypeArgs()[0].get(), toVecElem);
         }
-        // Vec<T,n> → Vec<T,m>: treat as same (length already discharged at var-decl)
+        // Vec<T,n> → Vec<T,m>: check element types only.
+        // Strict nat-index checking for return types is done in the return-statement handler;
+        // isAssignable is also used for overload matching where nat_expr params are flexible.
         if (fromVecElem && toVecElem)
             return isAssignable(fromVecElem, toVecElem);
     }
