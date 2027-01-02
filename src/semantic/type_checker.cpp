@@ -31,6 +31,8 @@ static void visitStmtsForTermination(
     std::map<std::string, std::string> subtermsOf,
     bool& hasRecursion, bool& decreases);
 
+static bool exprAlwaysReturns(ast::Expr* e);
+
 // ---------------------------------------------------------------------------
 // Proof-term helpers (Category-1 kernel checking)
 // ---------------------------------------------------------------------------
@@ -671,11 +673,23 @@ void TypeChecker::checkFunction(ast::FunctionDecl* func) {
         return;
     }
     
-    // Type check function body
+    // Type check function body, accumulating early-return guard conditions.
+    size_t guardBase = pathConditions_.size();
     for (const auto& stmt : func->getBody()) {
         checkStatement(stmt.get());
+        // Early-return guard: if (cond) { return ...; } with no else
+        // means NOT(cond) holds for all subsequent statements.
+        if (auto* es = dynamic_cast<ast::ExprStmt*>(stmt.get())) {
+            if (auto* ifx = dynamic_cast<ast::IfExpr*>(es->getExpr())) {
+                if (!ifx->getElseBranch() && ifx->getThenBranch() &&
+                    exprAlwaysReturns(ifx->getThenBranch())) {
+                    pushPathConds(ifx->getCondition(), true);
+                }
+            }
+        }
     }
-    
+    pathConditions_.resize(guardBase);
+
     // If function returns non-Unit, all paths must end in a return statement.
     // Helper: returns true if stmts contain a return on every control-flow path.
     std::function<bool(const std::vector<std::unique_ptr<ast::Stmt>>&)> allPathsReturn;
@@ -778,9 +792,19 @@ void TypeChecker::checkInteraction(ast::InteractionDecl* interaction) {
             param->getName(), param->getLocation(), std::move(typeCopy)));
     }
 
+    size_t guardBaseI = pathConditions_.size();
     for (const auto& stmt : interaction->getBody()) {
         checkStatement(stmt.get());
+        if (auto* es = dynamic_cast<ast::ExprStmt*>(stmt.get())) {
+            if (auto* ifx = dynamic_cast<ast::IfExpr*>(es->getExpr())) {
+                if (!ifx->getElseBranch() && ifx->getThenBranch() &&
+                    exprAlwaysReturns(ifx->getThenBranch())) {
+                    pushPathConds(ifx->getCondition(), true);
+                }
+            }
+        }
     }
+    pathConditions_.resize(guardBaseI);
 
     symbolTable_.exitScope();
     currentInteraction_ = nullptr;
@@ -1489,6 +1513,21 @@ void TypeChecker::checkStatement(ast::Stmt* stmt) {
             if (branch->getStatement()) checkStatement(branch->getStatement());
         }
     }
+}
+
+void TypeChecker::pushPathConds(ast::Expr* cond, bool negated) {
+    if (!cond) return;
+    // Decompose AND conjuncts for non-negated conditions so Z3 gets individual facts.
+    if (!negated) {
+        if (auto* bin = dynamic_cast<ast::BinaryExpr*>(cond)) {
+            if (bin->getOp() == ast::BinaryExpr::Op::And) {
+                pushPathConds(bin->getLeft(),  false);
+                pushPathConds(bin->getRight(), false);
+                return;
+            }
+        }
+    }
+    pathConditions_.push_back({cond, negated});
 }
 
 std::string TypeChecker::typeToString(ast::Type* type) {
@@ -2217,9 +2256,21 @@ ast::Type* TypeChecker::inferMethodCall(ast::MethodCallExpr* expr) {
 
 ast::Type* TypeChecker::inferBlockExpr(ast::BlockExpr* expr) {
     symbolTable_.enterScope();
+    size_t guardBase = pathConditions_.size();
     for (const auto& stmt : expr->getStatements()) {
         checkStatement(stmt.get());
+        // Early-return guard: if (cond) { return ...; } with no else
+        // adds NOT(cond) as a hypothesis for all subsequent statements.
+        if (auto* es = dynamic_cast<ast::ExprStmt*>(stmt.get())) {
+            if (auto* ifx = dynamic_cast<ast::IfExpr*>(es->getExpr())) {
+                if (!ifx->getElseBranch() && ifx->getThenBranch() &&
+                    exprAlwaysReturns(ifx->getThenBranch())) {
+                    pushPathConds(ifx->getCondition(), true);
+                }
+            }
+        }
     }
+    pathConditions_.resize(guardBase);
     std::unique_ptr<ast::Type> resultCopy;
     if (expr->hasValueExpr()) {
         ast::Type* resultType = inferType(expr->getValueExpr());
@@ -2244,13 +2295,24 @@ ast::Type* TypeChecker::inferIfExpr(ast::IfExpr* expr) {
     }
     ast::Type* condType = inferType(expr->getCondition());
     if (!condType) return nullptr;
+    ast::Expr* cond = expr->getCondition();
+
+    // Then-branch: condition is true (decompose && into individual conjuncts).
+    size_t prevSize = pathConditions_.size();
+    pushPathConds(cond, false);
     ast::Type* thenType = thenBranch ? inferType(thenBranch) : nullptr;
+    pathConditions_.resize(prevSize);
     if (!thenType) return nullptr;
     // Copy then type before inferring else: inferType(elseBranch) can be a nested IfExpr
     // and may invalidate thenType (e.g. scope/type state changed).
     std::unique_ptr<ast::Type> thenCopy = copyType(thenType);
     if (!thenCopy) return nullptr;
+
+    // Else-branch: condition is false.
+    prevSize = pathConditions_.size();
+    pushPathConds(cond, true);
     ast::Type* elseType = inferType(elseBranch);
+    pathConditions_.resize(prevSize);
     if (!elseType) return nullptr;
     std::unique_ptr<ast::Type> elseCopy = copyType(elseType);
     if (!elseCopy) return nullptr;
@@ -4859,6 +4921,33 @@ static bool indexExprsEqual(ast::Expr* a, ast::Expr* b) {
     return false;
 }
 
+// Returns true when every control-flow path through e ends in a return statement.
+// Used to detect early-return guard patterns:
+//   if (n <= 0) { return 1; }   → NOT(n <= 0) holds for all subsequent statements.
+static bool exprAlwaysReturns(ast::Expr* e) {
+    if (!e) return false;
+    if (auto* blk = dynamic_cast<ast::BlockExpr*>(e)) {
+        for (const auto& s : blk->getStatements()) {
+            if (dynamic_cast<ast::ReturnStmt*>(s.get())) return true;
+            if (auto* es = dynamic_cast<ast::ExprStmt*>(s.get()))
+                if (exprAlwaysReturns(es->getExpr())) return true;
+        }
+        return false;
+    }
+    if (auto* ifx = dynamic_cast<ast::IfExpr*>(e)) {
+        if (!ifx->getElseBranch()) return false;
+        return exprAlwaysReturns(ifx->getThenBranch()) &&
+               exprAlwaysReturns(ifx->getElseBranch());
+    }
+    if (auto* mx = dynamic_cast<ast::MatchExpr*>(e)) {
+        if (mx->getCases().empty()) return false;
+        for (const auto& mc : mx->getCases())
+            if (!exprAlwaysReturns(mc->getBody())) return false;
+        return true;
+    }
+    return false;
+}
+
 bool TypeChecker::typesEqual(ast::Type* type1, ast::Type* type2) {
     if (!type1 || !type2) {
         return type1 == type2; // Both null or both non-null
@@ -6049,8 +6138,13 @@ ast::Type* TypeChecker::inferMatch(ast::MatchExpr* expr) {
         // Enter scope and bind pattern variables so the body can reference them
         symbolTable_.enterScope();
         bindPatternVariables(matchCase->getPattern(), stableMatchedType);
+        // Push match arm guard as a path condition hypothesis.
+        size_t prevPCSize = pathConditions_.size();
+        if (matchCase->hasGuard())
+            pushPathConds(matchCase->getGuard(), false);
         // Infer body type (may point into current scope's symbols)
         ast::Type* bodyType = inferType(matchCase->getBody());
+        pathConditions_.resize(prevPCSize);
         // Copy before exiting scope so we don't use-after-free
         std::unique_ptr<ast::Type> bodyTypeCopy = bodyType ? copyType(bodyType) : nullptr;
         symbolTable_.exitScope();
@@ -6766,6 +6860,14 @@ void TypeChecker::dischargeRefinement(ast::RefinementType* refType,
                 if (hyp) paramHyps.push_back(hyp);
             }
         }
+    }
+
+    // Add path conditions (branch guards, early-return guards, match arm guards) as hypotheses.
+    for (const auto& pc : pathConditions_) {
+        Z3_ast pcZ3 = exprToZ3M(ctx, pc.expr, rhsVars);
+        if (!pcZ3) continue;
+        if (pc.negated) pcZ3 = Z3_mk_not(ctx, pcZ3);
+        paramHyps.push_back(pcZ3);
     }
 
     // Encode rhs using the parameter variable map.

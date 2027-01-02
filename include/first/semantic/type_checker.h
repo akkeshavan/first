@@ -124,6 +124,12 @@ private:
     // Theorems may not call these: calling a potentially-looping function breaks soundness.
     std::set<std::string> nonTotalRecursiveFns_;
 
+    // Path-sensitive conditions accumulated during statement/expression checking.
+    // Each entry is an AST expression (boolean-valued) known to hold at the current
+    // program point, optionally negated.
+    struct PathCond { ast::Expr* expr; bool negated; };
+    std::vector<PathCond> pathConditions_;
+
     // --strict mode: bare interaction (no effect row) is an error
     bool strictEffects_ = false;
     // row size warning threshold
@@ -151,6 +157,7 @@ private:
     void checkClassDecl(ast::ClassDecl* cls);
     void checkInstanceDecl(ast::InstanceDecl* inst);
     void checkStatement(ast::Stmt* stmt);
+    void pushPathConds(ast::Expr* cond, bool negated);
     ast::Type* inferExpression(ast::Expr* expr);
     ast::Type* inferLiteral(ast::LiteralExpr* expr);
     ast::Type* inferBinary(ast::BinaryExpr* expr);
